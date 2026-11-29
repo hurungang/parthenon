@@ -691,6 +691,12 @@ async def query_result_tool(
                 "execution_session_id": str(output.execution_session_id),
                 "field_values": output.field_values,
                 "validation_status": output.validation_status.value,
+                # Task 3.12: declared result type rides typed-output reads.
+                "result_type": (
+                    output.result_type.value
+                    if getattr(output, "result_type", None)
+                    else None
+                ),
                 "raw_output": output.raw_output,
                 "created_at": output.created_at.isoformat() if output.created_at else None,
             })
@@ -935,6 +941,12 @@ async def get_output_tool(
                         "data_type_id": str(r.data_type_id) if r.data_type_id else None,
                         "field_values": r.field_values,
                         "validation_status": r.validation_status.value if r.validation_status else None,
+                        # Task 3.12: the declared result type rides typed-output
+                        # reads so tool consumers classify without inspecting
+                        # the payload (historical rows were backfilled typed).
+                        "result_type": (
+                            r.result_type.value if getattr(r, "result_type", None) else None
+                        ),
                         "raw_output": r.raw_output,
                         "created_at": r.created_at.isoformat() if r.created_at else None,
                     }
@@ -1555,7 +1567,7 @@ async def list_decision_tools_internal(
                 id=str(t.id),
                 name=t.name,
                 description=t.description,
-                input_schema=build_input_schema(t),
+                input_schema=await build_input_schema(db, t),
                 enabled=t.enabled,
                 provider_type=info.get("provider_type"),
                 provider_display_name=info.get("provider_display_name"),

@@ -782,7 +782,19 @@ class TestOptimizationSystemTools:
     async def test_generate_optimized_plan_persists_ready_plan(
         self, internal_client, agent_type_plan, db_session
     ):
+        """A fully_scripted claim persists only when every boundary qualifies.
+
+        Plan validation is the BINDING authority on `fully_scripted`: the
+        claim is accepted when every step declares typed/json contracts and
+        the agent's declared output boundary is typed/json (this fixture uses
+        a `json` agent — scriptable without a data type). A markdown agent
+        with undeclared contracts is rejected by name (see
+        TestOptimizedPlanContractValidation).
+        """
         agent_type_id, plan_id = agent_type_plan
+        agent_type = await db_session.get(AgentType, agent_type_id)
+        agent_type.output_type = AgentOutputType.json
+        await db_session.commit()
         generated = await _call(
             internal_client, "generate-script",
             {
@@ -801,6 +813,8 @@ class TestOptimizationSystemTools:
                 "python_source": _GOOD_SOURCE,
                 "script_version_id": version_id,
                 "output_mode": "deterministic",
+                "input_contract": {"result_type": "json"},
+                "output_contract": {"result_type": "json"},
             },
         ]
         plan_result = await _call(

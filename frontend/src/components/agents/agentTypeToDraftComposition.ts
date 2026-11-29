@@ -1,6 +1,7 @@
 import type {
   AgentDraftComposition,
   AgentDraftGuardrails,
+  AgentOutputType,
   AgentType,
 } from '../../types'
 
@@ -59,10 +60,24 @@ export function agentTypeToDraftComposition(agent: AgentType): AgentDraftComposi
       order: b.order,
     })),
     inputType: agent.input_type,
+    inputDataTypeId: agent.input_data_type_id ?? null,
     inputSchema: agent.input_schema ? { ...agent.input_schema } : null,
-    outputType: agent.output_type,
+    outputType: normaliseStoredResultType(agent),
     outputSchema: agent.output_schema ? { ...agent.output_schema } : null,
     outputDataTypeId: agent.output_data_type_id ?? null,
+    legacyAuto: agent.output_type === 'auto',
     modelId: agent.model_id ?? null,
   }
+}
+
+/**
+ * Normalises the stored result type for drafting: legacy `auto` / `markdown` /
+ * `json` all draft as `text` with `legacyAuto` set for the legacy `auto` value
+ * — the stored value itself is never rewritten.
+ */
+export function normaliseStoredResultType(agent: AgentType): AgentOutputType {
+  if (agent.output_type === 'auto' || agent.output_type === 'markdown' || agent.output_type === 'json') {
+    return 'text'
+  }
+  return agent.output_type
 }

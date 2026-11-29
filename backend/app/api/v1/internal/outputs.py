@@ -162,6 +162,7 @@ async def create_internal_output(
         validation_status=body.validation_status,
         raw_output=body.raw_output,
         tenant_id=tenant_ctx.tenant_id,
+        result_type=body.result_type,
     )
 
     return AgentOutputResponse(
@@ -173,6 +174,9 @@ async def create_internal_output(
         validation_status=output.validation_status.value,
         raw_output=output.raw_output,
         created_at=output.created_at,
+        result_type=(
+            output.result_type.value if getattr(output, "result_type", None) else None
+        ),
         data_type_name=data_type.name,
         agent_type_name=agent_type.name,
     )
@@ -239,6 +243,11 @@ async def query_internal_outputs(
                 validation_status=output.validation_status.value,
                 raw_output=output.raw_output,
                 created_at=output.created_at,
+                result_type=(
+                    output.result_type.value
+                    if getattr(output, "result_type", None)
+                    else None
+                ),
                 data_type_name=data_type_name,
                 agent_type_name=agent_type_name,
             )

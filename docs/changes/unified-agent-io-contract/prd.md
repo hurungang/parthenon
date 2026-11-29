@@ -24,7 +24,8 @@ Parthenon agents have no agreed contract for what goes in and what comes out. A 
 ## User Stories
 
 - As an agent designer, I want every agent result to come back in one consistent shape, so that I can consume it without knowing which execution path produced it.
-- As an agent designer, I want to choose an explicit result type (text, markdown, JSON, or typed) for an agent, so that the contract is deliberate rather than inferred from whichever setting happened to win.
+- As an agent designer, I want to choose an explicit result type (text or typed) for a task agent, so that the contract is deliberate rather than inferred from whichever setting happened to win.
+- As an agent designer, I want conversational agents to be contract-fixed to text automatically (rendered as markdown), so that I cannot configure a chat agent with a typed contract the chat surface cannot honour.
 - As an agent designer, I want business fields to stay separate from the platform's own runtime bookkeeping, so that my result structure never collides with the envelope.
 - As an agent designer, I want to pick one data type and have it define both the agent's input and output, so that I define a contract once instead of maintaining two disagreeing definitions.
 - As an agent designer, I want to define a reusable child data type and reference it from a parent field as a single value or a list, so that structures like a passenger list are described in the product instead of hand-written.
@@ -51,7 +52,8 @@ Parthenon agents have no agreed contract for what goes in and what comes out. A 
 
 ### Declared result type drives scriptability
 
-- The result type is an explicit setting on the agent type (text, markdown, JSON, typed); it is no longer inferred from the presence of a data type or from a legacy free-text schema.
+- The result type is an explicit setting on a task agent type (text, markdown, JSON, typed); it is no longer inferred from the presence of a data type or from a legacy free-text schema.
+- Conversational agents are the deliberate exception: they expose no result-type setting, every conversational turn is declared markdown automatically, and a result-type or data-type contract cannot be attached to them.
 - Selecting "typed" requires a data type; without one the configuration cannot be saved, and the user is told why.
 - Attaching a data type while the result type is anything other than "typed" is prevented rather than being silently converted into typed output.
 - Delegation records the delegated agent's declared result type with the hand-off, so a parent step can distinguish a parseable payload from free text.
@@ -118,6 +120,7 @@ Parthenon agents have no agreed contract for what goes in and what comes out. A 
 - Any change to agent identity, role, or permission semantics.
 - Redesigning conversation UX: a failed conversational turn carries the envelope internally and in logs only, and the existing chat error surface is unchanged.
 - Typed inputs, structured input entry, or typed outputs for conversational turns beyond carrying a consistent result shape.
+- A configurable result type for conversational turns; they are fixed to markdown automatically and expose no selector.
 - A review queue, approval workflow, or operator triage surface for legacy free-text schemas; the migration path is documented, not worked off as a backlog.
 - Data type versioning, schema history, or retroactive revalidation of past results.
 - Production data loss: legacy input and output schema definitions remain readable and are never dropped by this epic.
@@ -133,5 +136,25 @@ Parthenon agents have no agreed contract for what goes in and what comes out. A 
 - **Existing consumers must be migrated together.** Execution logs, the result repository, delegation, script results, plan contracts, reference-execution inspection, third-party delivery, and decision tools each currently assume their own result shape; the envelope is only real when all of them read it.
 - **Legacy definitions stay readable.** Legacy free-text input and output schemas remain supported on read; the documented migration path must be available to operators before any editing surface stops offering them.
 - **Compatibility over purity.** Where a legacy definition cannot be expressed in the new model, the platform keeps it working and adds a read-only migration note rather than blocking the upgrade.
+
+## Operator Amendment — Contract Vocabulary Simplification (Phase 8)
+
+Operator-approved simplification of the vocabulary introduced above (backend landed first, frontend follows; see `implementation-plan.md` Phase 8 and `spec-change.md`):
+
+- **Result-type vocabulary is exactly `typed` / `text`.** `json` and `markdown` are gone from every selector and badge; legacy stored `auto`, `markdown`, and `json` all read as `text` (text results render as markdown, which is what those legacy values produced). Nothing stored is rewritten.
+- **Conversational output is fixed `text`** ("Text — automatic") — the output section collapses entirely for conversational agents instead of declaring markdown.
+- **New `text` input type.** A task agent may take free-text input described by a required `input_description`; the launch form shows a required textarea labelled by that description and submits `{ text: … }`.
+- **New `text` data-type field type** — a multi-line free-text string (`x-parthenon-multiline`) rendered as a textarea in input forms.
+- **Field name AND description** are shown for every field in structured input forms and typed output rendering.
+- **No pattern support.** Unknown schema keywords are stripped server-side; the guided editor's pattern-unrepresentable path is effectively unreachable (kept only for nested objects / non-string enums).
 - **Explainability.** Every rejection (missing data type, unsupported nesting, cross-tenant child, invalid input, non-convertible legacy schema) must state what the user must change; silent coercion between result types is not acceptable.
 - **No new configuration burden.** No new setting, licence dimension, or deployment change is introduced; the change is confined to how contracts are defined, enforced, and consumed.
+
+## Operator Amendment — Skill-Scoped Lazy Tool Loading (Phase 9)
+
+Operator-approved dispatcher pattern (see `implementation-plan.md` Phase 9 and `spec-change.md`):
+
+- **Skills lazy-load.** Agents see only skill summaries in context; a skill's full instructions and its bound tools' schemas load on demand via `load_skill`, and its tools are invoked through `use_skill_tool`. One consistent pattern for inherent and user-defined skills.
+- **Structural visibility.** A tool is reachable only through its owning loaded skill — no name-based filtering anywhere; permission is enforced structurally per invocation in Control Center.
+- **SOPs are not lazy.** Bound-SOP instructions stay fully injected (procedures, not capabilities).
+- **Optimization runs unchanged.** Optimize-and-verify command runs and optimization-mode conversations auto-load the inherent skills at init; `request_live_test` keeps its optimization-conversation-only gating.

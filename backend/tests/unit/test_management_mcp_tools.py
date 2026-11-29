@@ -274,7 +274,12 @@ def test_enum_fields_carry_exact_model_values() -> None:
 
     at = SystemToolRegistry.get("create_agent_type").parameters["properties"]["data"]["properties"]
     assert at["input_type"]["enum"] == [e.value for e in AgentInputType]
-    assert at["output_type"]["enum"] == [e.value for e in AgentOutputType]
+    # Legacy ``auto`` remains readable but is never offered for a new or edited
+    # configuration (unified-agent-io-contract task 2.8). Order is not
+    # semantically meaningful in a JSON-schema enum.
+    assert sorted(at["output_type"]["enum"]) == sorted(
+        e.value for e in AgentOutputType if e is not AgentOutputType.auto
+    )
     assert at["guardrail_token_enforcement_mode"]["enum"] == [
         e.value for e in GuardrailTokenEnforcementMode
     ]

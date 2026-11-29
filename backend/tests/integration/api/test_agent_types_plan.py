@@ -404,8 +404,9 @@ async def test_list_agent_types_does_not_include_plan_field(authed_client: Async
             "/api/v1/agents/types",
             json={
                 "name": f"ListPlanCheckAgent-{uuid.uuid4().hex[:6]}",
-                "input_type": "typed",
-                "output_type": "markdown",
+                "input_type": "text",
+                "input_description": "A natural-language query about the data.",
+                "output_type": "text",
                 "is_active": True,
             },
         )
@@ -647,8 +648,9 @@ async def test_create_agent_type_never_schedules_plan_generation(
                 "name": f"no-autogen-{uuid.uuid4().hex[:8]}",
                 "role_id": str(role_id),
                 "skill_bindings": [{"skill_id": str(skill_id), "order": 1}],
-                "input_type": "typed",
-                "output_type": "markdown",
+                "input_type": "text",
+                "input_description": "A natural-language query about the data.",
+                "output_type": "text",
                 "is_active": True,
             },
         )

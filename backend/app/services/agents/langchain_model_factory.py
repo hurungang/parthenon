@@ -171,7 +171,7 @@ class LangChainModelFactory:
             return self._create_azure_openai(model_id, api_key, base_url, max_tokens, output_json_schema)
 
         if provider_key in _OPENAI_COMPAT_PROVIDERS:
-            return self._create_openai_compat(provider_key, model_id, api_key, base_url, max_tokens, output_json_schema)
+            return self._create_openai_compat(provider_key, model_id, api_key, base_url, max_tokens, output_json_schema, disable_thinking=disable_thinking)
 
         if provider_key == "anthropic":
             return self._create_anthropic(model_id, api_key, base_url, max_tokens)
@@ -191,6 +191,7 @@ class LangChainModelFactory:
         max_tokens: int = 4096,
         output_json_schema: dict[str, Any] | None = None,
         callbacks: list[Any] | None = None,
+        disable_thinking: bool = False,
     ) -> BaseChatModel:
         """Create a ChatModel from a context dict (AR path — no DB access).
 
@@ -229,6 +230,7 @@ class LangChainModelFactory:
         base_url: str | None,
         max_tokens: int,
         output_json_schema: dict[str, Any] | None,
+        disable_thinking: bool = False,
     ) -> BaseChatModel:
         """Create ChatOpenAI for any OpenAI-compatible provider."""
         from langchain_openai import ChatOpenAI
@@ -247,6 +249,16 @@ class LangChainModelFactory:
             # FIX-20261031-091657: bounded HTTP completion requests.
             "request_timeout": _conversation_llm_timeout(),
         }
+
+        # DeepSeek-class OpenAI-compat models enable thinking/reasoning by
+        # default, which rejects forced tool_choice (structured output). When
+        # the caller disables thinking (typed contract enforced), switch it
+        # off at the provider level (vLLM/DeepSeek chat-template convention);
+        # providers that do not understand the key ignore it harmlessly.
+        if disable_thinking:
+            kwargs["extra_body"] = {
+                "chat_template_kwargs": {"thinking": False},
+            }
 
         async_client = _shared_async_http_client()
         if async_client is not None:

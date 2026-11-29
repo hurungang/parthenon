@@ -152,6 +152,16 @@ async def test_assistant_agent_type_update_full_flow(cc_client, cc_app, allow_al
 
     # ── Step 0: seed the prior state (role + conversational agent type) ──────
     role = await _invoke(cc_client, "create_agent_role", {"name": "e2e-role", "data": {}})
+    input_dt = await _invoke(
+        cc_client,
+        "create_data_type",
+        {"name": "e2e-input-dt", "data": {"slug": "e2e-input-dt", "fields": [{"name": "q", "type": "string"}]}},
+    )
+    output_dt = await _invoke(
+        cc_client,
+        "create_data_type",
+        {"name": "e2e-output-dt", "data": {"slug": "e2e-output-dt", "fields": [{"name": "a", "type": "string"}]}},
+    )
     agent = await _invoke(
         cc_client,
         "create_agent_type",
@@ -168,7 +178,9 @@ async def test_assistant_agent_type_update_full_flow(cc_client, cc_app, allow_al
     approved_fields = {
         "role_id": role["record"]["name"],  # assistant resolves id-or-name
         "input_type": "typed",
+        "input_data_type_id": input_dt["record"]["id"],
         "output_type": "typed",
+        "output_data_type_id": output_dt["record"]["id"],
         "system_instruction": "new instructions",
     }
     preview = _canonical_preview(current["record"], approved_fields, "e2e-agent")

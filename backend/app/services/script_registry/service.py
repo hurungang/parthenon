@@ -25,7 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.db.models.agents import AgentPlan
+from app.db.models.agents import AgentPlan, AgentPlanStatus, AgentType
 from app.db.models.script_execution import (
     ScriptExecutionOutcome,
     ScriptExecutionRecord,
@@ -1110,6 +1110,23 @@ class ScriptRegistryService:
             and optimized.updated_at <= base_plan.updated_at
         ):
             return None
+        # Config staleness: the agent configuration (instructions, bindings,
+        # data types) changed after the base plan was generated → the whole
+        # composition is retired; the dispatcher serves nothing and the run
+        # takes the plain LLM path.
+        from app.services.agents.plan_generation_service import (
+            PlanGenerationService,
+        )
+
+        agent_type_row = await db.get(AgentType, agent_type_id)
+        if agent_type_row is not None and base_plan.agent_config_hash:
+            current_signature = (
+                await PlanGenerationService.compute_config_signature(
+                    db, agent_type_row
+                )
+            )
+            if base_plan.agent_config_hash != current_signature:
+                return None
         return {
             "optimized_plan_id": optimized.id,
             "status": optimized.status.value,
@@ -1182,7 +1199,37 @@ class ScriptRegistryService:
         Powers the ``script____<name>`` virtual-tool surface: the Agent
         Runtime exposes each entry as a tool the agent LLM can invoke, and
         the AR script-execution endpoint resolves the payload by name.
+
+        Config staleness gate: when the agent configuration (instructions,
+        bindings, data types) changed after the implementation plan was
+        generated, NO script is invocable — the whole script chain (plan →
+        optimized plan → scripts) is retired until the operator regenerates
+        it. Scripts compiled from a stale composition must never be
+        advertised to the model.
         """
+        from app.services.agents.plan_generation_service import (
+            PlanGenerationService,
+        )
+
+        agent_type_row = await db.get(AgentType, agent_type_id)
+        if agent_type_row is not None:
+            plan = (
+                await db.execute(
+                    select(AgentPlan).where(
+                        AgentPlan.agent_type_id == agent_type_id,
+                        AgentPlan.generation_status == AgentPlanStatus.success,
+                    )
+                )
+            ).scalar_one_or_none()
+            if plan is not None and plan.agent_config_hash:
+                current_signature = (
+                    await PlanGenerationService.compute_config_signature(
+                        db, agent_type_row
+                    )
+                )
+                if plan.agent_config_hash != current_signature:
+                    return []
+
         result = await db.execute(
             select(ScriptDefinition).where(
                 ScriptDefinition.agent_type_id == agent_type_id,

@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from app.core.internal_http import internal_httpx_client
+from app.schemas.result_envelope import ResultEnvelope
 
 logger = logging.getLogger(__name__)
 
@@ -410,6 +411,8 @@ class ControlCenterDataClient:
             "agent_type_id": str(agent_type_id),
             "execution_session_id": str(session_id),
             "validation_status": validation_status,
+            # A typed output record is always the typed result (task 3.3).
+            "result_type": "typed",
         }
         if field_values is not None:
             body["field_values"] = field_values
@@ -463,18 +466,32 @@ class ControlCenterDataClient:
         await self._patch(f"/sessions/{session_id}/status", body)
 
     async def mark_session_completed(
-        self, session_id: uuid.UUID, output_data: dict[str, Any] | str
+        self, session_id: uuid.UUID, output_data: "ResultEnvelope | dict[str, Any] | str"
     ) -> None:
         """Transition a session to completed and persist output data.
 
-        ``output_data`` may be a plain string (raw render output from a
-        script path) or a dict payload; it is persisted as-is either way.
+        ``output_data`` may be:
+
+        * a :class:`ResultEnvelope` — the canonical result shape (tasks 3.2/3.5).
+          The serialised envelope is persisted as the session payload and the
+          envelope facts (``result_type``, ``validation_status``) are sent as
+          extra optional fields; Control Center may ignore them until task 3.8
+          owns the CC-side persistence.
+        * a plain string (raw render output from a script path) or a dict —
+          persisted as-is (legacy shape).
 
         Calls ``PATCH /internal/data/sessions/{session_id}/status``.
         """
+        body: dict[str, Any] = {"status": "completed"}
+        if isinstance(output_data, ResultEnvelope):
+            body["output_data"] = output_data.model_dump(mode="json")
+            body["result_type"] = output_data.result_type.value
+            body["validation_status"] = output_data.validation_status.value
+        else:
+            body["output_data"] = output_data
         await self._patch(
             f"/sessions/{session_id}/status",
-            {"status": "completed", "output_data": output_data},
+            body,
         )
 
     async def mark_session_failed(
@@ -484,8 +501,14 @@ class ControlCenterDataClient:
         stop_category: str | None = None,
         stop_reason: str | None = None,
         stop_details: dict[str, Any] | None = None,
+        envelope: "ResultEnvelope | None" = None,
     ) -> None:
         """Transition a session to failed and record the error.
+
+        When ``envelope`` is supplied (task 3.10), the serialised failure
+        envelope is persisted as the session payload and the envelope facts
+        (``result_type``, ``validation_status``) ride the status update so
+        Control Center can record them on the row (task 3.8).
 
         Calls ``PATCH /internal/data/sessions/{session_id}/status``.
         """
@@ -493,6 +516,10 @@ class ControlCenterDataClient:
             "status": "failed",
             "error_message": error_message,
         }
+        if envelope is not None:
+            payload["output_data"] = envelope.model_dump(mode="json")
+            payload["result_type"] = envelope.result_type.value
+            payload["validation_status"] = envelope.validation_status.value
         if stop_category is not None:
             payload["stop_category"] = stop_category
         if stop_reason is not None:
@@ -502,16 +529,30 @@ class ControlCenterDataClient:
         await self._patch(f"/sessions/{session_id}/status", payload)
 
     async def save_output(
-        self, session_id: uuid.UUID, output_data: dict[str, Any]
+        self,
+        session_id: uuid.UUID,
+        output_data: dict[str, Any],
+        *,
+        result_type: str | None = None,
+        validation_status: str | None = None,
     ) -> None:
         """Submit execution result to Control Center.
 
         Calls ``POST /internal/data/sessions/{session_id}/result``.
         Transitions the session to completed and persists the output.
+
+        ``result_type`` / ``validation_status`` carry the envelope facts on the
+        result-write path (task 3.8); legacy callers omit them and the type is
+        resolved at read time.
         """
+        body: dict[str, Any] = {"output_data": output_data}
+        if result_type is not None:
+            body["result_type"] = result_type
+        if validation_status is not None:
+            body["validation_status"] = validation_status
         await self._post(
             f"/sessions/{session_id}/result",
-            {"output_data": output_data},
+            body,
         )
 
     # ── Execution logging ─────────────────────────────────────────────────────

@@ -140,9 +140,8 @@ class TestRuntimeToolChoiceFallback:
         patch.object(factory_module.LangChainModelFactory, "get_model_from_config_dict", lambda self, **kw: SimpleNamespace()), \
         patch.object(tool_wrapper_module, "build_langchain_tools_for_ar_path", lambda **kwargs: []), \
         patch.object(lc_agents, "create_agent", _fake_create_agent):
-            output = await executor._run_task_loop_ar(job_data, context, data_client)
-
-        assert output.get("result") == "done after retry"
+            output_envelope = await executor._run_task_loop_ar(job_data, context, data_client)
+        assert output_envelope.result == "done after retry"
         assert agent.calls == 2
         # First build used ToolStrategy; retry rebuilt without structured output.
         assert isinstance(captured_response_formats[0], ToolStrategy)

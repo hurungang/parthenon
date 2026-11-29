@@ -188,6 +188,8 @@ Demo cases for this change: `docs/changes/software-3.0-agent-framework/demo-case
 
 Delegation-depth demo cases: `docs/changes/remove-delegation-depth-cap/demo-cases.md` — run with `--cases docs/changes/remove-delegation-depth-cap/demo-cases.md`.
 
+Unified Agent I/O Contract demo cases: `docs/changes/unified-agent-io-contract/demo-cases.md` — run with `--cases docs/changes/unified-agent-io-contract/demo-cases.md`. Journeys: data type editor (child/list + source view), agent contract form (declared result type + conversational fixed markdown), structured launch (repeatable child rows), envelope result rendering (semantic vs scriptable).
+
 ## Prerequisites
 
 - App must be running (see `/start-app`)

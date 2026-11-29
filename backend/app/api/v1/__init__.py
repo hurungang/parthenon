@@ -28,6 +28,7 @@ from app.api.v1.internal.bootstrap import InternalBootstrapRouter
 from app.api.v1.internal.certificates import InternalCertificatesRouter
 from app.api.v1.internal.llm_mocking import InternalLLMMockRouter
 from app.api.v1.internal.mcp_proxy import InternalMcpProxyRouter
+from app.api.v1.internal.skills_dispatch import SkillsDispatchRouter
 from app.api.v1.internal.outputs import InternalOutputsRouter
 from app.api.v1.internal.scripts import InternalScriptsRouter
 from app.api.v1.internal.session_data import InternalSessionDataRouter
@@ -126,6 +127,7 @@ router.include_router(InternalManagementToolsMetaRouter)
 router.include_router(InternalManagementToolsRouter)
 router.include_router(InternalOutputsRouter)
 router.include_router(InternalMcpProxyRouter)
+router.include_router(SkillsDispatchRouter)
 router.include_router(InternalScriptsRouter)
 router.include_router(InternalLLMMockRouter)
 router.include_router(InternalTokenHealthRouter)

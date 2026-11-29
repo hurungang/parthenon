@@ -28,6 +28,10 @@ class AgentOutputCreate(BaseModel):
     field_values: dict | None = None
     validation_status: str = "valid"  # valid | validation_error
     raw_output: str | None = None
+    # Declared result type recorded at execution time (task 3.3). A typed
+    # output record is always `typed`; the default keeps existing callers
+    # valid while the envelope supplies the value explicitly.
+    result_type: str = "typed"
 
 
 class AgentOutputResponse(BaseModel):
@@ -43,6 +47,10 @@ class AgentOutputResponse(BaseModel):
     validation_status: str
     raw_output: str | None
     created_at: datetime
+    # Task 3.12: declared result type surfaced as a first-class field so
+    # lists can filter without parsing the payload. Historical rows were
+    # backfilled as ``typed`` (Phase 1 migration), so every row reads a type.
+    result_type: str | None = None
 
     # Resolved names (populated at query time)
     data_type_name: str | None = None
@@ -77,6 +85,11 @@ class AutoOutputItem(BaseModel):
     agent_type_name: str | None
     output_preview: str | None  # First 200 chars of output_data['result']
     created_at: datetime
+    # Task 3.12/3.13: envelope facts resolved at read time (recorded fact
+    # first, legacy adapter for historical rows) so the list can filter
+    # without parsing the payload.
+    result_type: str | None = None
+    validation_status: str | None = None
 
 
 class AutoOutputListResponse(BaseModel):

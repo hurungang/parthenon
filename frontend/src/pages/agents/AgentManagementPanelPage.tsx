@@ -35,6 +35,7 @@ import { PanelTopologyCanvas } from '../../components/agents/panel/PanelTopology
 import {
   AgentTypeForm,
   defaultAgentTypeFormValues,
+  validateAgentTypeContract,
   type AgentTypeFormValues,
 } from './AgentTypeForm'
 import { AgentJobLaunchDialog } from './AgentJobLaunchDialog'
@@ -159,6 +160,15 @@ export function AgentManagementPanelPage() {
         setDialogError(new Error(t('agents.types.bindings.validationRequired')))
         return
       }
+      const contractErrors = validateAgentTypeContract(form)
+      if (Object.keys(contractErrors).length > 0) {
+        setDialogError(new Error(
+          t('agents.types.contract.saveBlocked', {
+            defaultValue: 'Resolve the declared result type and input contract before saving.',
+          }),
+        ))
+        return
+      }
       const body = {
         name: form.name,
         description: form.description || null,
@@ -167,9 +177,9 @@ export function AgentManagementPanelPage() {
         model_id: form.model_id || null,
         system_instruction: form.system_instruction || null,
         input_type: form.input_type,
-        input_schema: form.input_schema ? JSON.parse(form.input_schema) : null,
+        input_description: form.input_description.trim() || null,
+        input_data_type_id: form.input_data_type_id || null,
         output_type: form.output_type,
-        output_schema: form.output_schema ? JSON.parse(form.output_schema) : null,
         output_data_type_id: form.output_data_type_id || null,
         sop_bindings: form.sop_bindings,
         skill_bindings: form.skill_bindings,
@@ -246,9 +256,11 @@ export function AgentManagementPanelPage() {
           try {
             const { data: created } = await apiClient.get<AgentDataType>(`/data-types/${result.id}`)
             draftApi.setInputType('typed')
+            draftApi.setInputDataType(result.id)
             draftApi.setInputSchema(dataTypeToInputSchema(created))
           } catch {
             draftApi.setInputType('typed')
+            draftApi.setInputDataType(result.id)
           }
         })()
         break

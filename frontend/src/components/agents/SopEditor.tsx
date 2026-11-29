@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  Tooltip,
   Box,
   Button,
     CircularProgress,
@@ -25,7 +26,8 @@ import {
 import CloseIcon from '@mui/icons-material/Close'
 import AddIcon from '@mui/icons-material/Add'
 import DeleteIcon from '@mui/icons-material/Delete'
-import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward'
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator'
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward' 
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import apiClient from '../../api/apiClient'
@@ -159,6 +161,19 @@ export function SopEditor({ open, sop, mode = 'create', onClose, onSaved }: SopE
     setSteps((prev) => prev.filter((s) => s.localId !== localId).map((s, i) => ({ ...s, order: i })))
   }
 
+  // Drag-to-reorder step cards (HTML5 DnD), consistent with the data type
+  // field editor: a drag handle per card plus the existing arrow buttons.
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const reorderSteps = (from: number, to: number) => {
+    setSteps((prev) => {
+      if (from === to) return prev
+      const next = [...prev]
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved)
+      return next.map((s, i) => ({ ...s, order: i }))
+    })
+    setDragIdx(null)
+  }
   const moveStep = (localId: string, dir: -1 | 1) => {
     setSteps((prev) => {
       const idx = prev.findIndex((s) => s.localId === localId)
@@ -369,8 +384,36 @@ export function SopEditor({ open, sop, mode = 'create', onClose, onSaved }: SopE
             </Typography>
             <Stack spacing={1}>
               {steps.map((step, idx) => (
-                <Card key={step.localId} variant="outlined" sx={{ p: 1 }}>
+                <Card
+                  key={step.localId}
+                  variant="outlined"
+                  onDragOver={(e) => {
+                    if (dragIdx !== null && dragIdx !== idx) e.preventDefault()
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    if (dragIdx !== null && dragIdx !== idx && !isViewMode) reorderSteps(dragIdx, idx)
+                  }}
+                  sx={{ p: 1, opacity: dragIdx === idx ? 0.5 : 1 }}
+                >
                   <Box display="flex" alignItems="flex-start" gap={1}>
+                    {!isViewMode && (
+                      <Tooltip title={t('sops.editor.dragStep', { defaultValue: 'Drag to reorder' })}>
+                        <Box
+                          draggable
+                          onDragStart={(e) => {
+                            setDragIdx(idx)
+                            e.dataTransfer.effectAllowed = 'move'
+                            e.dataTransfer.setData('text/plain', String(idx))
+                          }}
+                          onDragEnd={() => setDragIdx(null)}
+                          data-testid={`step-drag-handle-${idx}`}
+                          sx={{ cursor: 'grab', display: 'flex', alignItems: 'center', color: 'text.secondary', mt: 0.5 }}
+                        >
+                          <DragIndicatorIcon fontSize="small" />
+                        </Box>
+                      </Tooltip>
+                    )}
                     <Box display="flex" flexDirection="column" alignItems="center">
                       <Typography variant="caption" color="text.secondary" fontWeight={600}>
                         {idx + 1}

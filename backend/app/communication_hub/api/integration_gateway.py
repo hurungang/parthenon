@@ -111,6 +111,9 @@ async def get_config(
         "agent_type_name": ctx.get("agent_type_name"),
         "agent_type_input_type": ctx.get("agent_type_input_type"),
         "agent_type_input_schema": ctx.get("agent_type_input_schema"),
+        # Task 6.1 — resolved input contract relayed verbatim from Control
+        # Center (CH performs no contract interpretation of its own).
+        "input_contract": ctx.get("input_contract"),
         "key_type": ctx.get("key_type"),
         "tenant_slug": ctx.get("tenant_slug"),
         "tenant_name": ctx.get("tenant_name"),

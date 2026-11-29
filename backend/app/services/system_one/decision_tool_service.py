@@ -375,20 +375,71 @@ async def resolve_virtual_tool_id(
     return None
 
 
-def build_input_schema(tool: DecisionTool) -> dict[str, Any] | None:
+async def build_input_schema(
+    db: AsyncSession, tool: DecisionTool
+) -> dict[str, Any] | None:
     """Build the JSON-schema input contract from the referenced input data type.
 
-    Used at the MCP surface (bridge catalog / internal list route) — the
-    schema is derived, never stored.
+    Task 6.4 (unified-agent-io-contract): resolution uses the canonical
+    definition — one-level child references are expanded (a list-of-child
+    field yields the child's resolved properties) and list markers are
+    honoured. Pre-change rows without a stored definition derive one from the
+    guided projection through the same canonicalizer. The schema is derived,
+    never stored.
     """
-    fields = _field_names(tool.input_data_type)
-    if not fields:
+    from app.services.agents.io_contract import expand_child_references
+    from app.services.data_types import schema_canonicalizer as canonical
+
+    data_type = tool.input_data_type
+    if data_type is None:
         return None
-    return {
-        "type": "object",
-        "properties": {name: {"type": "string"} for name in fields},
-        "required": fields,
-    }
+
+    raw_schema = getattr(data_type, "schema", None)
+    fields = getattr(data_type, "fields", None)
+    if isinstance(raw_schema, dict) and raw_schema:
+        definition = raw_schema
+    elif isinstance(fields, list) and fields:
+        # Legacy row: derive the definition through the shared canonicalizer.
+        try:
+            definition = canonical.fields_to_schema(fields, strict=False)
+        except canonical.SchemaDefinitionError:
+            return None
+    else:
+        return None
+
+    children = await _child_data_type_rows(db, data_type.id)
+    expanded = expand_child_references(definition, children)
+    return expanded or {"type": "object", "properties": {}}
+
+
+async def _child_data_type_rows(
+    db: AsyncSession, parent_id: uuid.UUID
+) -> dict[str, Any]:
+    """Resolve the one-level child data types referenced by a parent data type.
+
+    Returns ``{child_id: row}`` for the snapshot child expansion; lookup
+    failures degrade to an empty map (the reference extension stays intact).
+    """
+    from app.db.models.agent_data_type import (
+        AgentDataType,
+        AgentDataTypeChildReference,
+    )
+
+    try:
+        rows = await db.execute(
+            select(AgentDataTypeChildReference.child_data_type_id).where(
+                AgentDataTypeChildReference.parent_data_type_id == parent_id
+            )
+        )
+        child_ids = [row[0] for row in rows.fetchall()]
+        if not child_ids:
+            return {}
+        child_rows = await db.execute(
+            select(AgentDataType).where(AgentDataType.id.in_(child_ids))
+        )
+        return {str(child.id): child for child in child_rows.scalars().all()}
+    except Exception:  # noqa: BLE001 — expansion is best-effort
+        return {}
 
 
 def generate_tool_description(tool: DecisionTool) -> str:

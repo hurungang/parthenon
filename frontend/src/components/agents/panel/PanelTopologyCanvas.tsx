@@ -94,10 +94,13 @@ export interface PanelTopologyLabels {
   inputNone: string
   /** Label of the conversational input type (matches the editor dialog). */
   inputConversation: string
+  /** Label of the free-text input type (matches the editor dialog). */
+  inputText: string
   /** Label of the locked output slot (conversational agents). */
   outputLocked: string
   /** Label of the auto/unset output type (matches the editor dialog). */
   outputAuto: string
+  outputText: string
   /** Agent boundary caption for typed-output agents. */
   boundaryTyped: string
   /** Agent boundary caption for conversational agents. */
@@ -398,7 +401,9 @@ export function buildPanelTopology(
       ? labels.inputNone
       : draft.inputType === 'conversation'
         ? labels.inputConversation
-        : null
+        : draft.inputType === 'text'
+          ? labels.inputText
+          : null
   const inputPending = hasInputSchema && names.inputDataTypeName == null && pending.dataTypes
   nodes.push({
     id: 'input_data_type',
@@ -414,11 +419,15 @@ export function buildPanelTopology(
   })
 
   // Output slot: the conversational lock wins; a typed output without a
-  // data type is unfilled (empty placeholder); `auto` / `markdown` / unset
-  // output types are deliberately set and show the editor's "Auto" label.
+  // data type is unfilled (empty placeholder); the declared result type
+  // (`typed` / `text`) renders the editor's vocabulary label.
   const outputLocked = draft.inputType === 'conversation'
   const outputUnfilled = !outputLocked && draft.outputType === 'typed' && draft.outputDataTypeId == null
   const outputRef = resolveRef(draft.outputDataTypeId, names.dataTypeNames, pending.dataTypes)
+  const declaredResultLabel =
+    draft.outputType === 'typed'
+      ? null // typed-without-datatype falls through to the empty/auto states
+      : labels.outputText
   nodes.push({
     id: 'output_data_type',
     type: 'output_data_type',
@@ -428,7 +437,7 @@ export function buildPanelTopology(
         ? refLabel(outputRef, draft.outputDataTypeId, labels.loading)
         : outputUnfilled
           ? labels.empty.output_data_type
-          : labels.outputAuto,
+          : (declaredResultLabel ?? labels.outputAuto),
     zone: 'config',
     containedIn: 'agent',
     usage: outputLocked ? 'locked' : draft.outputDataTypeId ? undefined : outputUnfilled ? 'empty' : undefined,
@@ -1010,8 +1019,10 @@ export function PanelTopologyCanvas({ agentName, draft, isDirty, onNodeClick }: 
         inputSchemaLabel: t('agents.types.inputSchema'),
         inputNone: t('agents.panel.noInputType'),
         inputConversation: t('agents.panel.inputTypeConversation'),
+        inputText: t('agents.types.inputText', { defaultValue: 'Text' }),
         outputLocked: t('agents.panel.topologyOutputLocked'),
         outputAuto: t('agents.types.outputAuto', { defaultValue: 'Auto' }),
+        outputText: t('agents.types.contract.resultText', { defaultValue: 'Text' }),
         boundaryTyped: t('agents.plan.boundaryTyped'),
         boundaryConversational: t('agents.plan.boundaryConversational'),
         sections: {

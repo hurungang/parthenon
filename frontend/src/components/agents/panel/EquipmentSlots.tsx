@@ -560,6 +560,7 @@ function SlotBody({
       none: t('agents.panel.noInputType'),
       typed: t('agents.types.inputTyped'),
       conversation: t('agents.panel.inputTypeConversation'),
+      text: t('agents.types.inputText'),
     }
     const appliedType = dataTypes.find(
       (dt) => JSON.stringify(dataTypeToInputSchema(dt)) === JSON.stringify(draft.inputSchema),
@@ -577,6 +578,7 @@ function SlotBody({
             <MenuItem value="none">{inputTypeLabels.none}</MenuItem>
             <MenuItem value="typed">{inputTypeLabels.typed}</MenuItem>
             <MenuItem value="conversation">{inputTypeLabels.conversation}</MenuItem>
+            <MenuItem value="text">{inputTypeLabels.text}</MenuItem>
           </Select>
         </FormControl>
         {draft.inputType === 'typed' &&

@@ -6,97 +6,132 @@ Implement the unified Agent Result Envelope and the data-type-as-contract model 
 
 ### Phase 1 — Data-type and contract schema foundation
 
-- [ ] 1.1 — Add the canonical definition and child-reference entity to the data-type model
-- [ ] 1.2 — Add result-type, input-contract, and validation-status columns to agent type, job, and output models
-- [ ] 1.3 — Generate and hand-review the structure Alembic revision
-- [ ] 1.4 — Apply and verify the structure revision
-- [ ] 1.5 — Write, apply, and verify the idempotent backfill revision
-- [ ] 1.6 — Implement the schema canonicalizer and guided-field projection module
-- [ ] 1.7 — Extend data-type Pydantic schemas for canonical definitions, list flags, and child references
-- [ ] 1.8 — Rework the data-type write path to regenerate the projection and enforce child rules
-- [ ] 1.9 — Extend data-type delete protection and consumer listing to child references and input assignments
-- [ ] 1.10 — Add the projection drift reconcile/repair path
-- [ ] 1.11 — Extend the data-type REST API for canonical schema, source validation, and expanded usage
-- [ ] 1.12 — Backend tests for canonical definitions, child rules, list fields, and delete protection
+- [x] 1.1 — Add the canonical definition and child-reference entity to the data-type model
+- [x] 1.2 — Add result-type, input-contract, and validation-status columns to agent type, job, and output models
+- [x] 1.3 — Generate and hand-review the structure Alembic revision
+- [x] 1.4 — Apply and verify the structure revision
+- [x] 1.5 — Write, apply, and verify the idempotent backfill revision
+- [x] 1.6 — Implement the schema canonicalizer and guided-field projection module
+- [x] 1.7 — Extend data-type Pydantic schemas for canonical definitions, list flags, and child references
+- [x] 1.8 — Rework the data-type write path to regenerate the projection and enforce child rules
+- [x] 1.9 — Extend data-type delete protection and consumer listing to child references and input assignments
+- [x] 1.10 — Add the projection drift reconcile/repair path
+- [x] 1.11 — Extend the data-type REST API for canonical schema, source validation, and expanded usage
+- [x] 1.12 — Backend tests for canonical definitions, child rules, list fields, and delete protection
 
 ### Phase 2 — Contract resolution, legacy adapter, and agent I/O configuration
 
-- [ ] 2.1 — Create the pure contract module with declared-result-type normalisation
-- [ ] 2.2 — Implement the backward-compat adapter for legacy result types and legacy schemas
-- [ ] 2.3 — Build the read-only contract snapshot with one-level child expansion
-- [ ] 2.4 — Implement the scriptability classifier for boundaries and result types
-- [ ] 2.5 — Define the envelope models for build, normalise, and validate
-- [ ] 2.6 — Enforce contract invariants on the agent-type write path
-- [ ] 2.7 — Expose the resolved contract on the agent-type read path
-- [ ] 2.8 — Enforce conversational restrictions and retire implicit auto for new configurations
-- [ ] 2.9 — Support data-type source editing and guided-representability in the registry service
-- [ ] 2.10 — Backend tests for resolution, legacy adapter, invariants, and scriptability
+- [x] 2.1 — Create the pure contract module with declared-result-type normalisation
+- [x] 2.2 — Implement the backward-compat adapter for legacy result types and legacy schemas
+- [x] 2.3 — Build the read-only contract snapshot with one-level child expansion
+- [x] 2.4 — Implement the scriptability classifier for boundaries and result types
+- [x] 2.5 — Define the envelope models for build, normalise, and validate
+- [x] 2.6 — Enforce contract invariants on the agent-type write path
+- [x] 2.7 — Expose the resolved contract on the agent-type read path
+- [x] 2.8 — Enforce conversational restrictions and retire implicit auto for new configurations
+- [x] 2.9 — Support data-type source editing and guided-representability in the registry service
+- [x] 2.10 — Backend tests for resolution, legacy adapter, invariants, and scriptability
 
 ### Phase 3 — Envelope on every execution path
 
-- [ ] 3.1 — Return the contract snapshot from the internal agent-context endpoint
-- [ ] 3.2 — Build the envelope after the Agent Runtime LLM loop
-- [ ] 3.3 — Drive typed persistence from the envelope and stop flattening business fields
-- [ ] 3.4 — Derive provider structured-output and schema prompts from the resolved contract
-- [ ] 3.5 — Add step-contract checking to the fully-scripted dispatch path
-- [ ] 3.6 — Carry the envelope and declared result type through delegation hand-offs
-- [ ] 3.7 — Keep the Communication Hub a pass-through for envelope results
-- [ ] 3.8 — Persist envelope facts on session completion in Control Center
-- [ ] 3.9 — Derive one content type per result in the result repository
-- [ ] 3.10 — Persist envelopes for failed and terminated runs
-- [ ] 3.11 — Build internal-only envelopes for conversational turns and failures
-- [ ] 3.12 — Return envelopes from the result, output, and execution-log read paths
-- [ ] 3.13 — Backward-compat read adapter for historical rows and results
+- [x] 3.1 — Return the contract snapshot from the internal agent-context endpoint
+- [x] 3.2 — Build the envelope after the Agent Runtime LLM loop
+- [x] 3.3 — Drive typed persistence from the envelope and stop flattening business fields
+- [x] 3.4 — Derive provider structured-output and schema prompts from the resolved contract
+- [x] 3.5 — Add step-contract checking to the fully-scripted dispatch path
+- [x] 3.6 — Carry the envelope and declared result type through delegation hand-offs
+- [x] 3.7 — Keep the Communication Hub a pass-through for envelope results
+- [x] 3.8 — Persist envelope facts on session completion in Control Center
+- [x] 3.9 — Derive one content type per result in the result repository
+- [x] 3.10 — Persist envelopes for failed and terminated runs
+- [x] 3.11 — Build internal-only envelopes for conversational turns and failures
+- [x] 3.12 — Return envelopes from the result, output, and execution-log read paths
+- [x] 3.13 — Backward-compat read adapter for historical rows and results
 
 ### Phase 4 — Optimization integration
 
-- [ ] 4.1 — Expose the reference result and declared contract from the execution-log tool
-- [ ] 4.2 — Validate step contracts when an optimized plan is generated
-- [ ] 4.3 — Reject fully-scripted claims across text or markdown boundaries
-- [ ] 4.4 — Check the result contract during script replay verification
-- [ ] 4.5 — Resolve script input validation from the input contract, not the legacy schema
-- [ ] 4.6 — Record the declared result type per step and per hand-off in plan payloads
-- [ ] 4.7 — Update optimizer mission and mode prompts with contract guidance
-- [ ] 4.8 — Tests for verdicts, step-contract rejection, and reference-result exposure
+- [x] 4.1 — Expose the reference result and declared contract from the execution-log tool
+- [x] 4.2 — Validate step contracts when an optimized plan is generated
+- [x] 4.3 — Reject fully-scripted claims across text or markdown boundaries
+- [x] 4.4 — Check the result contract during script replay verification
+- [x] 4.5 — Resolve script input validation from the input contract, not the legacy schema
+- [x] 4.6 — Record the declared result type per step and per hand-off in plan payloads
+- [x] 4.7 — Update optimizer mission and mode prompts with contract guidance
+- [x] 4.8 — Tests for verdicts, step-contract rejection, and reference-result exposure
 
 ### Phase 5 — Frontend
 
-- [ ] 5.1 — Extend frontend types for result types, input contracts, canonical schemas, and child references
-- [ ] 5.2 — Extend the data-type hooks for new payload fields and invalidation
-- [ ] 5.3 — Extend the data-types page with consumers, agent usage, and legacy markers
-- [ ] 5.4 — Add guided and schema-source tabs to the data-type editor
-- [ ] 5.5 — Add child data-type selection with one-level constraints
-- [ ] 5.6 — Add the per-field list toggle and keep the enum editor consistent
-- [ ] 5.7 — Handle source-only definitions without silent loss
-- [ ] 5.8 — Show consumer warnings and blocked deletion with named dependents
-- [ ] 5.9 — Add the input contract slot and explicit result type to the agent type form
-- [ ] 5.10 — Add read-only input and output schema preview inside the agent type dialog
-- [ ] 5.11 — Build the structured input form for agents with an input data type
-- [ ] 5.12 — Render results from the envelope with a visible result type
-- [ ] 5.13 — Show result type and validation status in the repository and outputs pages
-- [ ] 5.14 — Present legacy agents and legacy results in the new vocabulary
-- [ ] 5.15 — Frontend tests for the editor, contract form, structured input, and rendering
+- [x] 5.1 — Extend frontend types for result types, input contracts, canonical schemas, and child references
+- [x] 5.2 — Extend the data-type hooks for new payload fields and invalidation
+- [x] 5.3 — Extend the data-types page with consumers, agent usage, and legacy markers
+- [x] 5.4 — Add guided and schema-source tabs to the data-type editor
+- [x] 5.5 — Add child data-type selection with one-level constraints
+- [x] 5.6 — Add the per-field list toggle and keep the enum editor consistent
+- [x] 5.7 — Handle source-only definitions without silent loss
+- [x] 5.8 — Show consumer warnings and blocked deletion with named dependents
+- [x] 5.9 — Add the input contract slot and explicit result type to the agent type form
+- [x] 5.10 — Add read-only input and output schema preview inside the agent type dialog
+- [x] 5.11 — Build the structured input form for agents with an input data type
+- [x] 5.12 — Render results from the envelope with a visible result type
+- [x] 5.13 — Show result type and validation status in the repository and outputs pages
+- [x] 5.14 — Present legacy agents and legacy results in the new vocabulary
+- [x] 5.15 — Frontend tests for the editor, contract form, structured input, and rendering
 
 ### Phase 6 — Third-party and decision-tool parity
 
-- [ ] 6.1 — Expose the input contract to integration clients
-- [ ] 6.2 — Validate typed submissions against the input contract before enqueue
-- [ ] 6.3 — Deliver envelope-shaped results to third-party clients
-- [ ] 6.4 — Extend decision-tool schema resolution to the expanded definition model
-- [ ] 6.5 — Keep decision-tool selection read-only over the registry
-- [ ] 6.6 — Bring assistant-managed data types to parity with the expanded model
-- [ ] 6.7 — Backend tests for third-party submission and decision tools
+- [x] 6.1 — Expose the input contract to integration clients
+- [x] 6.2 — Validate typed submissions against the input contract before enqueue
+- [x] 6.3 — Deliver envelope-shaped results to third-party clients
+- [x] 6.4 — Extend decision-tool schema resolution to the expanded definition model
+- [x] 6.5 — Keep decision-tool selection read-only over the registry
+- [x] 6.6 — Bring assistant-managed data types to parity with the expanded model
+- [x] 6.7 — Backend tests for third-party submission and decision tools
 
 ### Phase 7 — Verification and hand-off
 
-- [ ] 7.1 — Contract-matrix regression test across agent configurations
-- [ ] 7.2 — Cross-surface consistency test for one result, one shape, one content type
-- [ ] 7.3 — Regression suite for behaviours that must not change
-- [ ] 7.4 — Structural tests for service segregation
-- [ ] 7.5 — Migration and verification runbook for operators
-- [ ] 7.6 — Legacy free-text schema migration notes
-- [ ] 7.7 — Prepare master-doc update notes
-- [ ] 7.8 — Full backend and frontend suite run
+- [x] 7.1 — Contract-matrix regression test across agent configurations
+- [x] 7.2 — Cross-surface consistency test for one result, one shape, one content type
+- [x] 7.3 — Regression suite for behaviours that must not change
+- [x] 7.4 — Structural tests for service segregation
+- [x] 7.5 — Migration and verification runbook for operators
+- [x] 7.6 — Legacy free-text schema migration notes
+- [x] 7.7 — Prepare master-doc update notes
+- [x] 7.8 — Full backend and frontend suite run
+
+### Phase 8 — Contract vocabulary simplification (operator amendment)
+
+Backend (done first, this amendment's server half):
+
+- [x] 8.1 — Retire `json` and `markdown` from the selectable vocabulary; legacy stored `auto`/`markdown`/`json` read as `text` server-side
+- [x] 8.2 — Add the `text` agent input type with a required `input_description` column (revision `b8d3f1a2c4e6`) and launch-time `{ text: … }` envelope
+- [x] 8.3 — Fix conversational agents to a fixed `text` output (rendered as markdown); remove the output section from the conversational contract
+- [x] 8.4 — Add the `text` data-type field type (`x-parthenon-multiline`, canonical `{"type":"string","x-parthenon-multiline":true}`) with backend validator support
+- [x] 8.5 — Strip unknown schema keywords server-side (no pattern support); keep the guided-unrepresentable path only for nested objects/non-string enums
+- [x] 8.6 — Backend io_contract/matrix tests green (120 passing), migration applied
+
+Frontend:
+
+- [x] 8.7 — Narrow `DeclaredResultType` to `typed`/`text`; keep the legacy cache mapping (`auto`/`markdown`/`json` → `text`); `AgentInputType` + `text`; `DataTypeFieldType` + `text`; `AgentType.input_description`
+- [x] 8.8 — `AgentTypeForm`: input radio group (None / Conversational / Typed (data type) / Text) and output radio group (Typed (data type) / Text); required input description for text input; conversational output collapses to the fixed "Text — automatic" note; legacy stored values open as text with a legacy note
+- [x] 8.9 — Draft composition / panel slots / topology labels follow the simplified vocabulary (conversational fixed text)
+- [x] 8.10 — `DataTypeFormDialog`: "Text (multi-line)" field type; resolved-schema preview shows "multi-line text"
+- [x] 8.11 — `StructuredInputForm`: `text` fields render multiline textareas; every field (and child row) renders its name AND description
+- [x] 8.12 — `AgentJobLaunchDialog`: `input_type='text'` agents get a required textarea labelled by `input_description` and submit `input_data = { text: … }`; empty submit blocked
+- [x] 8.13 — Result surfaces (`resultContract`, `OutputTypeResultTab`, outputs pages): typed/text badges only, text renders as markdown, typed scriptable / text semantic unchanged
+- [x] 8.14 — i18n updates and frontend test updates; full Vitest suite green
+
+### Phase 9 — Skill-scoped lazy tool loading (operator amendment)
+
+- [x] 9.1 — `load_skill` / `use_skill_tool` registered in `SystemToolRegistry` (UUIDs 060/061, `SKILL_DISPATCHER_TOOL_NAMES`); always available, exempt from lazy hiding
+- [x] 9.2 — CC dispatcher endpoints `POST /internal/skills/load` and `POST /internal/skills/invoke-tool` (`app/api/v1/internal/skills_dispatch.py`): binding validation (agent-type binding / role grant / bound-SOP skill_invocation step / inherent), full instructions + bound-tool schema appendix, argument validation via `validate_mcp_tool_input`, execution delegated to the EXISTING system-tool endpoints and `/internal/mcp/proxy-tool` (self-call with service certificate — nothing bypassed), `skill_loaded` / `skill_tool_invoked` execution events
+- [x] 9.3 — Lazy context (`get_agent_context`): skill-bound tool schemas excluded from preload; only dispatcher tools (+ meta tools, management tools, orphans) preloaded; inherent skill tools lazy on normal runs, AUTO-LOADED (schemas preloaded + full instructions injected) on optimize-and-verify command runs and optimization-mode conversations; `request_live_test` gating unchanged
+- [x] 9.4 — Binding content: SOP sections stay FULL; skill sections become `[Skill: <name> — <description>. Call load_skill …]` summaries + a skills catalog appended once; no skill instructions injected at init
+- [x] 9.5 — Deleted `_filter_optimization_only_tools` / `OPTIMIZATION_ONLY_SYSTEM_TOOLS` and all three call sites in `runtime_executor.py` (structural replacement); task-loop toolset fallback narrowed to the dispatcher tools; command runs inject inherent-skill instructions into the mission
+- [x] 9.6 — Inherent skills carry full `instructions` texts + `get_inherent_skill_*` helpers in `builtin_skills.py`
+- [x] 9.7 — Frontend: `AgentTypeForm` skills lazy-load hint (i18n `agents.types.bindings.skillsLazyHint`); no functional frontend change required
+- [x] 9.8 — Tests: dispatcher suite (`tests/api/v1/internal/test_skills_dispatch.py`), lazy-context and optimization visibility assertions updated (`test_fix_20261101_120618_inherent_skills.py`, `test_optimization_mode_context.py`, `test_fix_20261031_035145/133253`); targeted backend suites green (295 passed)
+
+
 
 ## Phase 1 — Data-type and contract schema foundation
 
@@ -104,9 +139,9 @@ Everything downstream reads the canonical definition, so the registry and its st
 
 ### 1.1 — Add the canonical definition and child-reference entity to the data-type model
 
-Add the canonical definition column, a schema version marker, and a guided-representability flag to the data-type entity, and introduce the child-reference projection entity (parent, child, field name, list flag, tenant) with tenant-scoped uniqueness. Keep the existing field list column untouched. Add the parent/child relationships on the registry entity.
+Add the canonical definition column, a schema version marker, and a guided-representability flag to the data-type entity, and introduce the child-reference projection entity (parent, child, field name, list flag, tenant) with parent+field uniqueness. Keep the existing field list column untouched. Add the parent/child relationships on the registry entity. Same-tenant validation is enforced in the Control Center service, not by a composite database constraint.
 
-**Done when:** the ORM models import cleanly, the child-reference entity declares both foreign keys and the tenant-scoped unique constraint, and the existing field-list column is unchanged.
+**Done when:** the ORM models import cleanly, the child-reference entity declares both foreign keys and the parent+field unique constraint, and the existing field-list column is unchanged.
 
 ### 1.2 — Add result-type, input-contract, and validation-status columns to agent type, job, and output models
 
@@ -116,7 +151,7 @@ Extend the declared-result-type enumeration with text and JSON while keeping aut
 
 ### 1.3 — Generate and hand-review the structure Alembic revision
 
-Autogenerate one structure revision on top of the current head and review it by hand: enum creation strategy, nullable/defaulted additions, the child-reference table and its constraints, the same-tenant uniqueness needed for the child composite reference, and supporting indexes for filtering by result type and validation status. Confirm the down-revision chain and write a reversible downgrade.
+Generate one structure revision on top of the current head and review it by hand: enum creation strategy, nullable/defaulted additions, the child-reference table and its constraints (parent+field unique, child-side restrict, parent-side cascade), supporting indexes for filtering by result type and validation status, and the service-layer (not composite-FK) tenancy decision. Confirm the down-revision chain and write a reversible downgrade.
 
 **Done when:** the revision file exists, its chain points at the previous head, every new enum uses a non-creating reference in the migration, and the downgrade is complete and reversible.
 
@@ -222,9 +257,9 @@ Return the declared result type as normalised, the input data type identity and 
 
 ### 2.8 — Enforce conversational restrictions and retire implicit auto for new configurations
 
-Make the agent-type form and API treat conversation as an input type only available to conversational agents, and text/markdown as the only declared result types for them. Confirm no new configuration can be created with auto, while auto remains readable.
+Make the agent-type form and API treat conversation as an input type only available to conversational agents. A conversational agent exposes no result-type selector and no data-type contract: the effective result type is always markdown and any other submitted value is rejected. Confirm no new configuration can be created with auto, while auto remains readable (task agents read as text, conversational agents as markdown).
 
-**Done when:** conversational configurations cannot carry typed input or output through any write path, and a create request with auto is rejected with guidance.
+**Done when:** conversational configurations cannot carry a configurable result type, data-type contract, or typed input through any write path; the resolved result type for a conversational agent is markdown; and a create request with auto is rejected with guidance.
 
 ### 2.9 — Support data-type source editing and guided-representability in the registry service
 
@@ -304,7 +339,7 @@ Record a failed-run envelope: failure status, declared result type, no payload, 
 
 ### 3.11 — Build internal-only envelopes for conversational turns and failures
 
-Build the envelope for conversational turns (result type text or markdown) and for failed turns, and record it in logs and diagnostics only. Do not change the chat surface, the retry behaviour, or the persisted activity states.
+Build the envelope for conversational turns (result type fixed to markdown, no data-type contract) and for failed turns, and record it in logs and diagnostics only. Do not change the chat surface, the retry behaviour, or the persisted activity states.
 
 **Done when:** logs show one envelope per conversational turn including failures, the chat error surface is unchanged, and conversation durability behaviour is untouched.
 
@@ -426,9 +461,9 @@ Warn before saving a data type that has consumers, naming each consumer and whet
 
 ### 5.9 — Add the input contract slot and explicit result type to the agent type form
 
-Replace the free-text input schema with an input contract selection (none, typed with a data type, conversation for conversational agents only) and an explicit declared result type (text, markdown, JSON, typed). Disable the output data-type selector unless typed is chosen, clear it when the result type changes away from typed, and show inline validation for missing contracts.
+Replace the free-text input schema with an input contract selection (none, typed with a data type, conversation for conversational agents only) and an explicit declared result type (text, markdown, JSON, typed) for task agents. For a conversational agent, hide the result-type and data-type controls and show a read-only "Markdown — automatic" contract. Disable the output data-type selector unless typed is chosen, clear it when the result type changes away from typed, and show inline validation for missing contracts.
 
-**Done when:** no combination the API rejects can be submitted, the result type is always explicit for new and edited agents, and a legacy auto agent opens with text selected and a legacy note.
+**Done when:** no combination the API rejects can be submitted, the result type is always explicit for new and edited task agents, a conversational agent shows markdown as a fixed read-only contract with no selector, and a legacy auto task agent opens with text selected and a legacy note (a legacy auto conversational agent shows markdown).
 
 ### 5.10 — Add read-only input and output schema preview inside the agent type dialog
 
@@ -561,6 +596,53 @@ Collect the master-doc deltas produced by this change (architecture, data model,
 Run the complete backend test suite and the complete frontend test suite, then confirm the services start cleanly with the migrated schema and a representative typed, scripted, delegated, conversational, and failed run each render correctly in the UI.
 
 **Done when:** both suites are green, all services start without schema errors, and the five representative runs show one envelope shape with a visible declared result type.
+
+## Phase 8 — Contract vocabulary simplification (operator amendment)
+
+Operator-approved simplification of the I/O vocabulary. The backend landed first (tasks 8.1–8.6, all green); the frontend followed (tasks 8.7–8.14). Nothing below changes the envelope shape or the resolution authority — only the vocabulary and the input mode.
+
+### 8.1 — Simplify the declared result-type vocabulary
+
+The selectable vocabulary is now exactly `typed` and `text`. `json` and `markdown` are gone from every selector and badge; legacy stored `auto`, `markdown`, and `json` all read as `text` on every read path (text results render as markdown, which is what the legacy values produced anyway). The frontend keeps a cache fallback mapping so stale reads never flash a legacy label.
+
+**Done when:** no surface offers or displays json/markdown; legacy rows open as text (with the `auto` legacy note); text results render as markdown everywhere.
+
+### 8.2 — Add the `text` input type with a required description
+
+A new agent input mode `text` means free-text input described by `input_description`. The column is added by revision `b8d3f1a2c4e6` and is REQUIRED when `input_type = 'text'` (enforced in the contract validator and both save paths). Launch renders a required textarea labelled by the description and submits `input_data = { text: <value> }`; empty submits are blocked.
+
+**Done when:** the validator rejects a text agent without a description; launch for a text agent shows the description and blocks empty submits.
+
+### 8.3 — Fix conversational output to text
+
+Conversational agents no longer declare `markdown`; their output is fixed `text` (rendered as markdown as always). The output section collapses entirely in the agent form: no radio group, no data-type selector — just the "Text — automatic" note (`conversational-result-note`).
+
+**Done when:** the form shows the fixed note and no output selector for conversational agents; conversational turns render unchanged.
+
+### 8.4 — Add the `text` data-type field type
+
+New guided field type `text`, stored in the canonical schema as `{"type":"string","x-parthenon-multiline":true}`. The guided editor treats it like a string field; the resolved-schema preview shows "multi-line text"; input forms render it as a multiline textarea (still a string value; the backend validator treats it as a string).
+
+**Done when:** a text field round-trips through the canonical schema, previews as multi-line text, and renders a textarea in structured input.
+
+### 8.5 — Field name AND description on every form field
+
+Structured input forms and typed output rendering show each field's description as a secondary/helper line, for plain fields, child rows, and list rows alike.
+
+**Done when:** every rendered field carries its name and (when present) its description.
+
+### 8.6 — No pattern support
+
+Unknown schema keywords are stripped server-side. The guided editor's "not guided-representable because of pattern-style keywords" path is effectively unreachable — the mechanism stays only for genuinely unsupported constructs (nested objects, non-string enums).
+
+**Done when:** a pattern-laden source definition validates cleanly and opens in the guided editor with patterns stripped.
+
+### 8.7 — Frontend vocabulary and tests
+
+Types, agent form, draft composition, panel slots/topology labels, data-type dialog, structured input, launch dialog, and result surfaces all follow the simplified vocabulary (tasks 8.1–8.6 client halves); i18n keys updated; legacy JSON/markdown result-type keys removed where trivially safe; frontend tests updated and the full Vitest suite green.
+
+**Done when:** `npx vitest run` reports zero failures with the new vocabulary covered (radios both sides, conversational fixed-text note, text-input description required, legacy `auto` → text, textarea for text fields, field descriptions visible, Text badge with markdown-rendered body).
+
 
 ## Completion Checklist
 

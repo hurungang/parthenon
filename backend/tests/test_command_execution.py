@@ -349,6 +349,8 @@ async def test_command_run_final_message_is_passed_through():
         ".get_model_from_config_dict",
         return_value=MagicMock(),
     ):
-        output_data = await executor._run_task_loop_ar(job_data, context, data_client)
+        output_envelope = await executor._run_task_loop_ar(job_data, context, data_client)
 
-    assert output_data.get("result") == status_report
+    # Task 3.2: the loop returns the canonical envelope; the mission status
+    # report is the business result under ``result``.
+    assert output_envelope.result == status_report

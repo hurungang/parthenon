@@ -59,8 +59,10 @@ const LABELS = {
   inputSchemaLabel: 'input',
   inputNone: 'none',
   inputConversation: 'conversation',
+  inputText: 'text',
   outputLocked: 'locked',
   outputAuto: 'auto',
+  outputText: 'Text',
   boundaryTyped: 'typed',
   boundaryConversational: 'conversational',
   sections: { contract: 'c', signsInAs: 's', assumesAs: 'a', sops: 'sops', skills: 'skills' },
@@ -94,6 +96,8 @@ const DRAFT: AgentDraftComposition = {
   outputType: 'auto',
   outputSchema: null,
   outputDataTypeId: null,
+  inputDataTypeId: null,
+  legacyAuto: false,
   modelId: null,
 }
 

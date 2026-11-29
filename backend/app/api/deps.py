@@ -99,6 +99,7 @@ _CH_ALLOWLIST: set[tuple[str, str]] = {
     ("POST", "/api/v1/internal/system-tools/get-output"),
     ("POST", "/api/v1/internal/system-tools/query-result"),
     ("POST", "/api/v1/internal/mcp/proxy-tool"),
+    ("POST", "/api/v1/internal/skills/load"),
     ("POST", "/api/v1/internal/data/intervene/respond"),
     ("POST", "/api/v1/internal/data/sessions/{session_id}/log"),
     ("POST", "/api/v1/internal/auth/validate-api-key"),

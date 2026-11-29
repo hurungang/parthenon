@@ -61,9 +61,9 @@ vi.mock('../components/executions/TypedOutputRenderer', () => ({
 describe('OutputTypeResultTab', () => {
   // ── Existing backward-compatible tests ──
 
-  it('renders Markdown badge for markdown output type', () => {
+  it('renders the Text badge for legacy markdown output type (Phase 8)', () => {
     render(<OutputTypeResultTab outputType="markdown" outputData={{ markdown: '# Hello' }} />)
-    expect(screen.getByText('Markdown')).toBeDefined()
+    expect(screen.getByText('Text')).toBeDefined()
   })
 
   it('renders Typed badge for typed output type', () => {
@@ -71,12 +71,12 @@ describe('OutputTypeResultTab', () => {
     expect(screen.getByText('Typed')).toBeDefined()
   })
 
-  it('renders Auto badge for auto output type', () => {
+  it('renders legacy Text badge for auto output type (task 5.14)', () => {
     render(<OutputTypeResultTab outputType="auto" outputData={{ result: 'test' }} />)
-    expect(screen.getByText('Auto')).toBeDefined()
+    expect(screen.getByText('Text (legacy)')).toBeDefined()
   })
 
-  it('renders markdown content for markdown output type', () => {
+  it('renders markdown content for legacy markdown output type as text', () => {
     render(<OutputTypeResultTab outputType="markdown" outputData={{ markdown: '# Hello World' }} />)
     expect(screen.getByText(/Hello World/)).toBeDefined()
   })
@@ -138,9 +138,9 @@ describe('OutputTypeResultTab', () => {
     expect(screen.getByText('Typed')).toBeDefined()
   })
 
-  it('renders without crashing for markdown with result field', () => {
+  it('renders without crashing for legacy markdown with result field', () => {
     render(<OutputTypeResultTab outputType="markdown" outputData={{ result: '## Section 1\ncontent here' }} />)
-    expect(screen.getByText('Markdown')).toBeDefined()
+    expect(screen.getByText('Text')).toBeDefined()
   })
 
   it('renders without crashing for typed output with JSON data', () => {
@@ -155,7 +155,7 @@ describe('OutputTypeResultTab', () => {
 
   it('renders fallback for auto type with data', () => {
     render(<OutputTypeResultTab outputType="auto" outputData={{ result: 'some auto result' }} />)
-    expect(screen.getByText('Auto')).toBeDefined()
+    expect(screen.getByText('Text (legacy)')).toBeDefined()
   })
 
   // ── New typed output tests ──
@@ -322,23 +322,23 @@ describe('OutputTypeResultTab', () => {
         outputData={{ result: '## Report Title\n\nSome **bold** text.' }}
       />,
     )
-    // Markdown badge should appear
-    expect(screen.getByText('Markdown')).toBeDefined()
+    // Text badge (Phase 8: legacy markdown reads as text)
+    expect(screen.getByText('Text')).toBeDefined()
     // Rendered heading should be visible
     expect(screen.getByText(/Report Title/)).toBeDefined()
   })
 
-  it('prefers outputData.markdown over outputData.result for markdown output', () => {
+  it('prefers outputData.result over outputData.markdown for text output', () => {
     render(
       <OutputTypeResultTab
         outputType="markdown"
         outputData={{ markdown: '## From markdown key', result: '## From result key' }}
       />,
     )
-    expect(screen.getByText(/From markdown key/)).toBeDefined()
+    expect(screen.getByText(/From result key/)).toBeDefined()
   })
 
-  it('falls back to JSON serialization when markdown output has no text keys', () => {
+  it('falls back to JSON serialization when text output has no text keys', () => {
     render(
       <OutputTypeResultTab
         outputType="markdown"
@@ -346,12 +346,12 @@ describe('OutputTypeResultTab', () => {
       />,
     )
     // Should still render without crashing
-    expect(screen.getByText('Markdown')).toBeDefined()
+    expect(screen.getByText('Text')).toBeDefined()
   })
 
   // ── FIX-20260703-110000b: Claude content blocks extraction ──
 
-  it('extracts text from Claude content blocks for markdown output type', () => {
+  it('extracts text from Claude content blocks for legacy markdown output type', () => {
     // LangChain/Claude returns result as [{type:'text', text:'...'}, ...]
     render(
       <OutputTypeResultTab
@@ -364,7 +364,7 @@ describe('OutputTypeResultTab', () => {
         }}
       />,
     )
-    expect(screen.getByText('Markdown')).toBeDefined()
+    expect(screen.getByText('Text')).toBeDefined()
     expect(screen.getByText(/Roles Report/)).toBeDefined()
   })
 
@@ -379,7 +379,7 @@ describe('OutputTypeResultTab', () => {
         }}
       />,
     )
-    expect(screen.getByText('Auto')).toBeDefined()
+    expect(screen.getByText('Text (legacy)')).toBeDefined()
     expect(screen.getByText(/Auto Report/)).toBeDefined()
   })
 
@@ -406,7 +406,69 @@ describe('OutputTypeResultTab', () => {
         outputData={{ someComplexObject: { nested: true }, count: 42 }}
       />,
     )
-    expect(screen.getByText('Auto')).toBeDefined()
+    expect(screen.getByText('Text (legacy)')).toBeDefined()
     // JSON tree is rendered — badge present, no crash
+  })
+
+  // ── Envelope rendering (task 5.12) ──
+
+  it('reads a legacy json declaration as text with a semantic hint (Phase 8)', () => {
+    render(
+      <OutputTypeResultTab
+        outputType="auto"
+        declaredResultType="json"
+        outputData={{ total: 3, items: ['a', 'b', 'c'] }}
+      />,
+    )
+    expect(screen.getByText('Text')).toBeDefined()
+    expect(screen.getByTestId('scriptability-hint')).toHaveTextContent('Semantic step')
+  })
+
+  it('reads a legacy markdown declaration as text with a semantic hint (Phase 8)', () => {
+    render(
+      <OutputTypeResultTab
+        outputType="auto"
+        declaredResultType="markdown"
+        outputData={{ result: '## Declared markdown' }}
+      />,
+    )
+    expect(screen.getByText('Text')).toBeDefined()
+    expect(screen.getByTestId('scriptability-hint')).toHaveTextContent('Semantic step')
+    expect(screen.getByText(/Declared markdown/)).toBeDefined()
+  })
+
+  it('never re-infers the type from the payload when the server declared one', () => {
+    // A markdown-looking payload with a declared text type renders as text,
+    // not markdown — the declared fact wins.
+    render(
+      <OutputTypeResultTab
+        outputType="auto"
+        declaredResultType="text"
+        outputData={{ result: '## Looks like markdown but declared text' }}
+      />,
+    )
+    expect(screen.getByText('Text')).toBeDefined()
+    expect(screen.queryByText('Markdown')).toBeNull()
+  })
+
+  it('shows a validation-valid chip for a valid typed result', () => {
+    render(
+      <OutputTypeResultTab
+        outputType="typed"
+        declaredResultType="typed"
+        outputData={{ field_values: { severity: 'high' } }}
+        validationStatus="valid"
+        dataTypeSchema={{
+          id: 'dt-1',
+          name: 'IncidentReport',
+          slug: 'incident-report',
+          description: null,
+          fields: [{ name: 'severity', type: 'string', required: true }],
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+        }}
+      />,
+    )
+    expect(screen.getByTestId('validation-valid-chip')).toBeDefined()
   })
 })

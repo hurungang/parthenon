@@ -395,7 +395,7 @@ class TestCreateAgentTypeWithBindings:
                     "name": _unique_name("agent"),
                     "model_id": "gpt-4o-mini",
                     "input_type": "none",
-                    "output_type": "auto",
+                    "output_type": "text",
                     "role_id": str(role.id),
                     "sop_bindings": [{"sop_id": str(sop.id), "order": 0}],
                 }

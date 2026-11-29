@@ -11,6 +11,7 @@ import type {
   SkillBindingInput,
   SopBindingInput,
 } from '../types'
+import { normaliseStoredResultType } from '../components/agents/agentTypeToDraftComposition'
 
 /** Slug pattern shared with AgentTypeForm (name is the agent's slug). */
 const SLUG_PATTERN = /^[a-z0-9-]+$/
@@ -68,10 +69,12 @@ function draftFromAgent(agent: AgentType): AgentDraftComposition {
       order: b.order,
     })),
     inputType: agent.input_type,
+    inputDataTypeId: agent.input_data_type_id ?? null,
     inputSchema: agent.input_schema ? { ...agent.input_schema } : null,
-    outputType: agent.output_type,
+    outputType: normaliseStoredResultType(agent),
     outputSchema: agent.output_schema ? { ...agent.output_schema } : null,
     outputDataTypeId: agent.output_data_type_id ?? null,
+    legacyAuto: agent.output_type === 'auto',
     modelId: agent.model_id ?? null,
   }
 }
@@ -88,10 +91,14 @@ export function emptyDraft(): AgentDraftComposition {
     skillBindings: [],
     sopBindings: [],
     inputType: 'none',
+    inputDataTypeId: null,
     inputSchema: null,
-    outputType: 'auto',
+    // New configurations must declare an explicit result type — `auto` is a
+    // legacy value and never the draft default (task 2.8 / 5.9).
+    outputType: 'text',
     outputSchema: null,
     outputDataTypeId: null,
+    legacyAuto: false,
     modelId: null,
   }
 }
@@ -147,6 +154,8 @@ export interface UseAgentDraftCompositionResult {
   unassignSop: (sopId: string) => void
   moveSop: (sopId: string, direction: 'up' | 'down') => void
   setInputType: (inputType: AgentInputType) => void
+  /** Sets the input contract data type id (typed input only). */
+  setInputDataType: (id: string | null) => void
   setInputSchema: (schema: Record<string, unknown> | null) => void
   setOutputType: (outputType: AgentOutputType) => void
   setOutputDataType: (dataTypeId: string | null) => void
@@ -323,13 +332,23 @@ export function useAgentDraftComposition(agent: AgentType | null | undefined): U
     (inputType: AgentInputType) =>
       mutate((prev) => {
         const next = { ...prev, inputType }
-        // Conversational agents do not support typed outputs — clear on lock.
+        // Conversational agents carry no contracts: no input data type, and
+        // the result type is fixed to text (rendered as markdown).
         if (inputType === 'conversation') {
           next.outputDataTypeId = null
+          next.inputDataTypeId = null
           next.inputSchema = null
+          next.outputType = 'text'
         }
         return next
       }),
+    [mutate],
+  )
+
+  /** Sets the input contract data type (typed input only). */
+  const setInputDataType = useCallback(
+    (id: string | null) =>
+      mutate((prev) => ({ ...prev, inputDataTypeId: prev.inputType === 'typed' ? id : null })),
     [mutate],
   )
 
@@ -342,6 +361,7 @@ export function useAgentDraftComposition(agent: AgentType | null | undefined): U
     (outputType: AgentOutputType) =>
       mutate((prev) => {
         const next = { ...prev, outputType }
+        // Typed is the only declared type that may carry a data type.
         if (outputType !== 'typed') next.outputDataTypeId = null
         return next
       }),
@@ -393,6 +413,7 @@ export function useAgentDraftComposition(agent: AgentType | null | undefined): U
     }
     if (saved.inputType !== draft.inputType) changed.push('input_data_type')
     if (
+      saved.inputDataTypeId !== draft.inputDataTypeId ||
       saved.inputSchema === null !== (draft.inputSchema === null) ||
       (saved.inputSchema !== null &&
         draft.inputSchema !== null &&
@@ -441,6 +462,7 @@ export function useAgentDraftComposition(agent: AgentType | null | undefined): U
       model_id: draft.modelId,
       system_instruction: draft.systemInstruction,
       input_type: draft.inputType,
+      input_data_type_id: draft.inputDataTypeId,
       input_schema: draft.inputSchema,
       output_type: draft.outputType,
       output_schema: draft.outputSchema,
@@ -496,6 +518,7 @@ export function useAgentDraftComposition(agent: AgentType | null | undefined): U
     unassignSop,
     moveSop,
     setInputType,
+    setInputDataType,
     setInputSchema,
     setOutputType,
     setOutputDataType,

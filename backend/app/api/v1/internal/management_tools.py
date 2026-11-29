@@ -26,6 +26,7 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
+from types import SimpleNamespace as _SimpleNamespace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -991,17 +992,56 @@ def _serialize_agent_type(a) -> dict[str, Any]:
         ),
         is_active=a.is_active, is_system=a.is_system,
     )
-    # UI-detail parity: the resolved output data type NAME (no lazy-load risk —
-    # column read only when the relationship was eagerly loaded by the caller;
-    # otherwise degrade to the id already present above).
+    # UI-detail parity: the resolved contract — declared result type, both
+    # data-type identities, guided representability and legacy markers. Read
+    # only from eagerly loaded relationships (async sessions never lazy-load).
+    from app.services.agents.io_contract import describe_agent_contract
+
+    input_data_type = None
+    output_data_type = None
     try:
         sa_inspect_a = sa_inspect(a)
-        if "output_data_type" not in sa_inspect_a.unloaded and a.output_data_type is not None:
-            record["output_data_type_name"] = a.output_data_type.name
-        else:
-            record["output_data_type_name"] = None
+        if "input_data_type" not in sa_inspect_a.unloaded:
+            input_data_type = a.input_data_type
+        if "output_data_type" not in sa_inspect_a.unloaded:
+            output_data_type = a.output_data_type
     except Exception:  # noqa: BLE001 — inspection is best-effort
-        record["output_data_type_name"] = None
+        input_data_type = None
+        output_data_type = None
+
+    view = describe_agent_contract(
+        stored_result_type=a.output_type,
+        input_type=a.input_type,
+        input_schema=a.input_schema,
+        output_schema=a.output_schema,
+        input_data_type=input_data_type,
+        output_data_type=output_data_type,
+    )
+    record.update(
+        {
+            "output_data_type_name": view.output_data_type.name,
+            "output_data_type_slug": view.output_data_type.slug,
+            "input_data_type_id": (
+                str(a.input_data_type_id) if a.input_data_type_id else None
+            ),
+            "input_data_type_name": view.input_data_type.name,
+            "input_data_type_slug": view.input_data_type.slug,
+            "declared_result_type": view.declared_result_type.value,
+            "is_conversational": view.conversational,
+            "legacy_contract": view.legacy,
+            "legacy_reasons": list(view.legacy_reasons),
+            "legacy_auto": view.legacy_auto,
+            "typed_without_data_type": view.typed_without_data_type,
+            "legacy_input_schema": view.legacy_input_schema,
+            "legacy_output_schema": view.legacy_output_schema,
+            "input_data_type_guided_representable": (
+                view.input_data_type.guided_representable
+            ),
+            "output_data_type_guided_representable": (
+                view.output_data_type.guided_representable
+            ),
+        }
+    )
     return record
 
 
@@ -1097,7 +1137,16 @@ def _serialize_schedule(j) -> dict[str, Any]:
 
 
 def _serialize_data_type(d) -> dict[str, Any]:
-    return _row_dict(id=d.id, name=d.name, slug=d.slug, description=d.description, fields=d.fields)
+    # Task 6.6 — parity with the REST read path: the canonical definition,
+    # its dialect marker and guided representability are exposed alongside
+    # the guided projection.
+    return _row_dict(
+        id=d.id, name=d.name, slug=d.slug, description=d.description,
+        fields=d.fields,
+        schema=d.schema,
+        schema_version=d.schema_version,
+        is_guided_representable=d.is_guided_representable,
+    )
 
 
 def _serialize_mcp_server(s) -> dict[str, Any]:
@@ -1197,7 +1246,10 @@ def _eager_load_options(resource: str) -> list[Any]:
     from app.db.models.agents import AgentIdentity, AgentRole, AgentType
 
     if resource == "agent_types":
-        return [selectinload(AgentType.output_data_type)]
+        return [
+            selectinload(AgentType.output_data_type),
+            selectinload(AgentType.input_data_type),
+        ]
     if resource == "agent_roles":
         from app.db.models.agents import AgentRoleMcpSession
 
@@ -1380,6 +1432,27 @@ async def _create_resource(
     # added, so an unknown id/name fails the whole call with no partial write.
     if resource == "agent_types":
         await _bind_agent_type_capabilities(db, obj, data, tenant_id)
+        # Plan staleness: a configuration change retires the optimized plan
+        # (same as the REST update path). The base plan stays but its hash no
+        # longer matches, so executions run without plan injection until the
+        # operator regenerates it.
+        from app.services.agents.optimized_plan_service import OptimizedPlanService
+        from app.services.agents.plan_generation_service import (
+            PlanGenerationService,
+        )
+        from app.db.models.agents import AgentPlan as _AgentPlan
+
+        plan_row = (
+            await db.execute(
+                select(_AgentPlan).where(_AgentPlan.agent_type_id == obj.id)
+            )
+        ).scalar_one_or_none()
+        if plan_row is not None and plan_row.agent_config_hash:
+            current_signature = await PlanGenerationService.compute_config_signature(
+                db, obj
+            )
+            if plan_row.agent_config_hash != current_signature:
+                await OptimizedPlanService().retire_optimized_plan(db, obj.id)
 
     # Roles may be granted skills/SOPs at create time (skill_ids / sop_ids in
     # data, FIX-20261031-131030) — the same resolution-before-write discipline.
@@ -1469,7 +1542,7 @@ _ALLOWED_CREATE_FIELDS: dict[str, set[str]] = {
     "agent_types": {
         "name", "description", "identity_id", "role_id", "model_id", "is_active",
         "system_instruction", "input_type", "input_schema", "output_type",
-        "output_schema", "output_data_type_id", "skill_ids", "sop_ids",
+        "output_schema", "output_data_type_id", "input_data_type_id", "skill_ids", "sop_ids",
         "guardrail_max_iterations", "guardrail_max_delegation_depth",
         "guardrail_max_delegated_steps", "guardrail_execution_timeout_seconds",
         "guardrail_token_budget", "guardrail_token_enforcement_mode",
@@ -1480,7 +1553,7 @@ _ALLOWED_CREATE_FIELDS: dict[str, set[str]] = {
     "agent_identities": {"name", "identity_type", "realm_name", "realm_username", "status"},
     "model_configs": {"name", "display_name", "provider_type", "api_base_url", "api_key", "enabled_models", "is_disabled"},
     "schedules": {"name", "description", "cron_expression", "cron", "payload", "target_type", "target_id", "agent_type_id"},
-    "data_types": {"name", "slug", "description", "fields"},
+    "data_types": {"name", "slug", "description", "fields", "schema"},
     "mcp_servers": {"name", "slug", "description", "base_url"},
 }
 
@@ -1490,7 +1563,7 @@ _ALLOWED_UPDATE_FIELDS: dict[str, set[str]] = {
     "agent_types": {
         "name", "description", "identity_id", "role_id", "model_id", "is_active",
         "system_instruction", "input_type", "input_schema", "output_type",
-        "output_schema", "output_data_type_id", "skill_ids", "sop_ids",
+        "output_schema", "output_data_type_id", "input_data_type_id", "skill_ids", "sop_ids",
         "guardrail_max_iterations", "guardrail_max_delegation_depth",
         "guardrail_max_delegated_steps", "guardrail_execution_timeout_seconds",
         "guardrail_token_budget", "guardrail_token_enforcement_mode",
@@ -1501,7 +1574,7 @@ _ALLOWED_UPDATE_FIELDS: dict[str, set[str]] = {
     "agent_identities": {"name", "realm_name", "realm_username", "status", "role_ids"},
     "model_configs": {"name", "display_name", "provider_type", "api_base_url", "api_key", "enabled_models", "is_disabled"},
     "schedules": {"name", "description", "cron_expression", "payload"},
-    "data_types": {"name", "description", "fields"},
+    "data_types": {"name", "description", "fields", "schema"},
     "mcp_servers": {"name", "description", "base_url"},
 }
 
@@ -1576,19 +1649,58 @@ def _validate_guardrails_structured(
 
 
 def _validate_conversational_output_conflict(input_type: Any, output_data_type_id: Any) -> None:
-    """Mirror the REST rule: conversational agent types cannot take typed outputs."""
-    from app.db.models.agents import AgentInputType
+    """Deprecated shim — use :func:`_validate_agent_contract`.
 
-    input_is_conversation = (input_type == AgentInputType.conversation) or (
-        getattr(input_type, "value", input_type) == "conversation"
+    Kept so any older call site still routes through the shared invariants
+    rather than re-implementing the conversational rule.
+    """
+    _validate_agent_contract(
+        input_type=input_type,
+        result_type=None,
+        output_data_type_id=output_data_type_id,
     )
-    if input_is_conversation and output_data_type_id is not None:
-        raise structured_error(
-            "output_data_type_id",
-            "cannot be set when input_type is 'conversation'",
-            "Conversational agent types do not support typed outputs — "
-            "omit output_data_type_id or change input_type.",
+
+
+def _validate_agent_contract(
+    *,
+    input_type: Any,
+    result_type: Any,
+    input_data_type_id: Any = None,
+    output_data_type_id: Any = None,
+    input_schema: Any = None,
+    output_schema: Any = None,
+    input_description: Any = None,
+) -> None:
+    """Enforce the shared agent I/O contract invariants (task 2.6).
+
+    Identical rules to the REST write path — the management/assistant path
+    calls the same pure ``assert_contract_invariants`` and renders every
+    problem as a structured, correctable field error. References passed here
+    were already resolved by ``PayloadValidator.resolve_fk`` (tenant-scoped),
+    so existence and same-tenant hold by construction.
+    """
+    from app.services.agents.io_contract import assert_contract_invariants
+
+    problems = assert_contract_invariants(
+        input_type=input_type,
+        result_type=result_type,
+        input_data_type_id=input_data_type_id,
+        output_data_type_id=output_data_type_id,
+        input_schema=input_schema,
+        output_schema=output_schema,
+        input_description=input_description,
+    )
+    if not problems:
+        return
+    err = ManagementValidationError()
+    for problem in problems:
+        err.add(
+            problem.field,
+            problem.message,
+            "Correct this field and retry — the resolved contract preview will "
+            "show the declared result type and both contracts before writing.",
         )
+    raise err
 
 
 def _validate_data_type_fields(fields: Any, field_name: str = "fields") -> None:
@@ -1609,6 +1721,98 @@ def _validate_data_type_fields(fields: Any, field_name: str = "fields") -> None:
             f"duplicate field names not allowed: {', '.join(duplicates)}",
             "Give every field definition a unique name.",
         )
+
+
+async def _resolve_data_type_write_definition(
+    db: AsyncSession,
+    data: dict[str, Any],
+    tenant_id: Any,
+    *,
+    obj: Any = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]], bool, list[Any]]:
+    """Resolve the authoritative data-type definition for a management
+    create/update (task 6.6 — assistant parity with the REST write path).
+
+    Accepts the canonical definition (``schema``), the guided projection
+    (``fields``), or both (``schema`` wins). Returns
+    ``(definition, projection, representable, child_specs)`` and validates the
+    child-reference rules (same-tenant, one-level, no self-reference) with
+    field-specific, correctable structured errors — nothing is written on a
+    rejection.
+
+    When ``obj`` is supplied (update path) the child rules are checked against
+    the existing row's identity.
+    """
+    from app.services.agents.management_payload import Problem
+    from app.services.data_types import schema_canonicalizer as canonical
+    from app.services.data_types.child_references import (
+        ChildReferenceError,
+        ChildReferenceService,
+    )
+    from app.services.data_types.service import (
+        DataTypeService,
+        DataTypeValidationError,
+    )
+
+    schema = data.get("schema")
+    fields = data.get("fields")
+    if schema is not None and not isinstance(schema, dict):
+        raise structured_error(
+            "schema",
+            "must be a JSON object (JSON Schema)",
+            "Provide the canonical definition as a JSON object "
+            "(properties/required, x-parthenon-child-id child references), "
+            "or omit it and supply guided fields.",
+        )
+    if schema is None and not isinstance(fields, list):
+        raise structured_error(
+            "fields",
+            "at least one field definition is required",
+            "Provide a non-empty fields array or a canonical 'schema' object.",
+        )
+    if schema is None:
+        _validate_data_type_fields(fields)
+
+    try:
+        definition, projection, representable = (
+            DataTypeService._resolve_write_definition(schema, fields)
+        )
+    except DataTypeValidationError as exc:
+        # Field-specific, correctable errors (SchemaProblem: field + message).
+        raise ManagementValidationError(
+            [
+                Problem(
+                    field=p.field or "schema",
+                    problem=p.message,
+                    remedy="Fix the definition and retry — nothing was saved.",
+                )
+                for p in exc.problems
+            ]
+        ) from exc
+
+    specs = canonical.extract_child_references(definition)
+    if specs:
+        parent_shim = obj if obj is not None else _SimpleNamespace(id=None, tenant_id=tenant_id)
+        try:
+            await ChildReferenceService().assert_insertable(
+                db, parent_shim, specs, tenant_id
+            )
+        except ChildReferenceError as exc:
+            raise ManagementValidationError(
+                [
+                    Problem(
+                        field=p.field or "schema",
+                        problem=p.message,
+                        remedy=(
+                            "Reference a data type in this workspace, keep "
+                            "references one level deep, and avoid "
+                            "self-references — nothing was saved."
+                        ),
+                    )
+                    for p in exc.problems
+                ]
+            ) from exc
+    return definition, projection, representable, specs
 
 
 async def _validate_sop_steps(
@@ -1790,13 +1994,44 @@ async def _build_create(
         output_data_type_id = await validator.resolve_fk(
             AgentDataType, data.get("output_data_type_id"), "output_data_type_id", "data type"
         )
+        input_data_type_id = await validator.resolve_fk(
+            AgentDataType, data.get("input_data_type_id"), "input_data_type_id", "data type"
+        )
         input_type = validator.coerce_enum(
             AgentInputType, data.get("input_type", "none"), "input_type", default=AgentInputType.none
         )
-        output_type = validator.coerce_enum(
-            AgentOutputType, data.get("output_type", "auto"), "output_type", default=AgentOutputType.auto
+        # ``output_type`` is optional: omitted → text (task) / markdown
+        # (conversational). Explicit ``auto`` is rejected by the shared
+        # invariants; the legacy value is never written by a new config.
+        submitted_output_type = (
+            validator.coerce_enum(AgentOutputType, data["output_type"], "output_type")
+            if data.get("output_type") is not None
+            else None
         )
-        _validate_conversational_output_conflict(input_type, output_data_type_id)
+        input_schema = data.get("input_schema")
+        output_schema = data.get("output_schema")
+        if input_schema is not None and not isinstance(input_schema, dict):
+            raise structured_error(
+                "input_schema", "must be a JSON object", "Provide a JSON object schema or omit it."
+            )
+        if output_schema is not None and not isinstance(output_schema, dict):
+            raise structured_error(
+                "output_schema", "must be a JSON object", "Provide a JSON object schema or omit it."
+            )
+        _validate_agent_contract(
+            input_type=input_type,
+            result_type=submitted_output_type,
+            input_data_type_id=input_data_type_id,
+            output_data_type_id=output_data_type_id,
+            input_schema=input_schema,
+            output_schema=output_schema,
+        )
+        conversational = input_type == AgentInputType.conversation
+        effective_output_type = (
+            AgentOutputType.text
+            if conversational
+            else (submitted_output_type or AgentOutputType.text)
+        )
         guardrails = _coerce_guardrail_fields(validator, data, default_iterations=10)
         _validate_guardrails_structured(
             input_type=input_type,
@@ -1807,21 +2042,14 @@ async def _build_create(
             guardrail_token_budget=guardrails["guardrail_token_budget"],
             guardrail_token_enforcement_mode=guardrails["guardrail_token_enforcement_mode"],
         )
-        if "input_schema" in data and data["input_schema"] is not None and not isinstance(data["input_schema"], dict):
-            raise structured_error(
-                "input_schema", "must be a JSON object", "Provide a JSON object schema or omit it."
-            )
-        if "output_schema" in data and data["output_schema"] is not None and not isinstance(data["output_schema"], dict):
-            raise structured_error(
-                "output_schema", "must be a JSON object", "Provide a JSON object schema or omit it."
-            )
         return model(
             tenant_id=tenant_id, name=name, description=description,
             identity_id=identity_id, role_id=role_id,
             model_id=data.get("model_id"), system_instruction=data.get("system_instruction"),
-            input_type=input_type, input_schema=data.get("input_schema"),
-            output_type=output_type, output_schema=data.get("output_schema"),
-            output_data_type_id=output_data_type_id,
+            input_type=input_type, input_schema=input_schema,
+            output_type=effective_output_type, output_schema=output_schema,
+            output_data_type_id=None if conversational else output_data_type_id,
+            input_data_type_id=None if conversational else input_data_type_id,
             is_active=is_active,
             guardrail_max_iterations=guardrails["guardrail_max_iterations"],
             guardrail_max_delegation_depth=guardrails["guardrail_max_delegation_depth"],
@@ -1912,11 +2140,24 @@ async def _build_create(
     if resource == "data_types":
         slug = validator.require(data.get("slug"), "slug", "Provide a URL-safe slug (lowercase letters, digits, hyphens).")
         validator.check_slug_pattern(slug, "slug")
-        fields = data.get("fields", [])
-        _validate_data_type_fields(fields)
+        # Task 6.6 — canonical-definition parity with the REST write path:
+        # the definition is authoritative, the projection regenerated from it.
+        from app.services.data_types import schema_canonicalizer as canonical
+
+        definition, projection, representable, _specs = (
+            await _resolve_data_type_write_definition(db, data, tenant_id)
+        )
         return model(
             tenant_id=tenant_id, name=name, slug=slug,
-            description=description, fields=fields,
+            description=description,
+            schema=definition,
+            schema_version=(
+                canonical.SCHEMA_VERSION_AUTHORED
+                if data.get("schema") is not None
+                else canonical.SCHEMA_VERSION_BACKFILLED
+            ),
+            is_guided_representable=representable,
+            fields=projection,
         )
     if resource == "mcp_servers":
         slug = validator.require(data.get("slug"), "slug", "Provide a URL-safe slug (lowercase letters, digits, hyphens).")
@@ -1995,7 +2236,19 @@ def _resolve_identity_id_for_user_sub(user_sub: str) -> uuid.UUID | None:
 
 
 async def _post_create_side_effects(db: AsyncSession, resource: str, obj: Any) -> None:
-    """Best-effort side effects after a successful create."""
+    """Side effects after a successful create (in the caller's transaction).
+
+    Data types: regenerate the child-reference projection from the canonical
+    definition (task 6.6 — parity with the REST write path).
+    Schedules: best-effort APScheduler registration.
+    """
+    if resource == "data_types":
+        from app.services.data_types.child_references import ChildReferenceService
+
+        await ChildReferenceService().sync_from_definition(
+            db, obj, obj.schema, tenant_id=obj.tenant_id
+        )
+        return
     if resource != "schedules":
         return
     try:
@@ -2138,6 +2391,10 @@ async def _apply_update(
             obj.output_data_type_id = await validator.resolve_fk(
                 AgentDataType, data["output_data_type_id"], "output_data_type_id", "data type"
             )
+        if "input_data_type_id" in data:
+            obj.input_data_type_id = await validator.resolve_fk(
+                AgentDataType, data["input_data_type_id"], "input_data_type_id", "data type"
+            )
         if "model_id" in data:
             obj.model_id = data["model_id"]
         if "system_instruction" in data:
@@ -2158,10 +2415,62 @@ async def _apply_update(
         if "input_type" in data:
             obj.input_type = validator.coerce_enum(AgentInputType, data["input_type"], "input_type")
             effective_input_type = obj.input_type
-        effective_output_data_type_id = obj.output_data_type_id
-        _validate_conversational_output_conflict(effective_input_type, effective_output_data_type_id)
-        if "output_type" in data:
-            obj.output_type = validator.coerce_enum(AgentOutputType, data["output_type"], "output_type")
+
+        # ── I/O contract invariants (same rules as the REST write path) ────
+        # Enforced only when a contract-relevant field is touched, so a legacy
+        # row (stored ``auto`` / ``typed`` without a data type) stays editable
+        # for unrelated fields — no retroactive invalidation.
+        contract_fields = {
+            "input_type",
+            "input_data_type_id",
+            "output_type",
+            "output_data_type_id",
+        }
+        if contract_fields & set(data.keys()):
+            conversational = effective_input_type == AgentInputType.conversation
+            submitted_output_type = (
+                validator.coerce_enum(AgentOutputType, data["output_type"], "output_type")
+                if "output_type" in data
+                else None
+            )
+            if conversational:
+                # No result-type selector: force markdown, reject an explicit
+                # non-markdown value or data-type assignment, clear leftovers.
+                _validate_agent_contract(
+                    input_type=effective_input_type,
+                    result_type=submitted_output_type,
+                    input_data_type_id=(
+                        data.get("input_data_type_id")
+                        if "input_data_type_id" in data
+                        else None
+                    ),
+                    output_data_type_id=(
+                        data.get("output_data_type_id")
+                        if "output_data_type_id" in data
+                        else None
+                    ),
+                    input_schema=obj.input_schema,
+                    output_schema=obj.output_schema,
+                )
+                obj.output_type = AgentOutputType.text
+                obj.input_data_type_id = None
+                obj.output_data_type_id = None
+            else:
+                effective_output_type = (
+                    submitted_output_type
+                    if "output_type" in data
+                    else obj.output_type
+                )
+                _validate_agent_contract(
+                    input_type=effective_input_type,
+                    result_type=effective_output_type,
+                    input_data_type_id=obj.input_data_type_id,
+                    output_data_type_id=obj.output_data_type_id,
+                    input_schema=obj.input_schema,
+                    output_schema=obj.output_schema,
+                )
+                if "output_type" in data:
+                    obj.output_type = submitted_output_type
         if "is_active" in data:
             obj.is_active = bool(validator.coerce_bool(data["is_active"], "is_active"))
         # Guardrails: contract validation against the EFFECTIVE configuration
@@ -2252,9 +2561,21 @@ async def _apply_update(
                 raise structured_error("payload", "must be a JSON object", "Provide a JSON object payload or omit it.")
             obj.payload = data["payload"]
     elif resource == "data_types":
-        if "fields" in data:
-            _validate_data_type_fields(data["fields"])
-            obj.fields = data["fields"]
+        if "schema" in data or "fields" in data:
+            from app.services.data_types import schema_canonicalizer as canonical
+
+            definition, projection, representable, _specs = (
+                await _resolve_data_type_write_definition(db, data, tenant_id, obj=obj)
+            )
+            obj.schema = definition
+            obj.fields = projection
+            obj.is_guided_representable = representable
+            if data.get("schema") is not None:
+                obj.schema_version = canonical.SCHEMA_VERSION_AUTHORED
+            elif getattr(obj, "schema_version", None) is None:
+                obj.schema_version = canonical.SCHEMA_VERSION_BACKFILLED
+            # Mark for the child-reference re-sync in the side-effects hook.
+            obj._definition_changed = True
     elif resource == "mcp_servers":
         if "base_url" in data:
             if not data["base_url"] or not str(data["base_url"]).strip():
@@ -2276,11 +2597,21 @@ async def _apply_update(
 
 
 async def _post_update_side_effects(db: AsyncSession, resource: str, obj: Any) -> None:
-    """Best-effort side effects after a successful update.
+    """Side effects after a successful update (in the caller's transaction).
 
-    Schedules: when the cron expression changed and the job was registered,
-    swap the APScheduler registration (remove old trigger, add the new one).
+    Data types: when the definition changed, regenerate the child-reference
+    projection from the canonical definition (task 6.6). Schedules: when the
+    cron expression changed and the job was registered, swap the APScheduler
+    registration (remove old trigger, add the new one).
     """
+    if resource == "data_types" and getattr(obj, "_definition_changed", False):
+        from app.services.data_types.child_references import ChildReferenceService
+
+        await ChildReferenceService().sync_from_definition(
+            db, obj, obj.schema, tenant_id=obj.tenant_id
+        )
+        delattr(obj, "_definition_changed")
+        return
     if resource != "schedules":
         return
     old_job_id = getattr(obj, "_old_scheduler_job_id", None)

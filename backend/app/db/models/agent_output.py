@@ -7,6 +7,7 @@ from sqlalchemy import DateTime, Enum, ForeignKey, Index, Text, func
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.db.models.agents import AgentOutputType
 from app.db.session import Base
 
 
@@ -22,6 +23,12 @@ class AgentOutput(Base):
 
     Links the agent type, execution session, and data type schema together with
     the validated field values.
+
+    ``result_type`` makes the typed record self-describing when read alone; it
+    reuses the declared-result-type vocabulary and is backfilled to ``typed``
+    for rows written before ``unified-agent-io-contract``. This entity stays
+    the *typed* result only — text/markdown/json results have no output row and
+    are read from the session envelope.
 
     Tenant ownership is mandatory (strict tenant isolation): listing and
     typed queries match the calling tenant only. NOT NULL on ``tenant_id``
@@ -42,6 +49,7 @@ class AgentOutput(Base):
             "created_at",
         ),
         Index("ix_agent_outputs_tenant_id", "tenant_id"),
+        Index("ix_agent_outputs_tenant_id_result_type", "tenant_id", "result_type"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -66,6 +74,12 @@ class AgentOutput(Base):
         nullable=False,
     )
     field_values: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Declared result type of this typed record. Nullable for rows written
+    # before unified-agent-io-contract; the backfill revision sets 'typed'.
+    result_type: Mapped[AgentOutputType | None] = mapped_column(
+        Enum(AgentOutputType, name="agent_output_type_enum"),
+        nullable=True,
+    )
     validation_status: Mapped[AgentOutputValidationStatus] = mapped_column(
         Enum(
             AgentOutputValidationStatus, name="agent_output_validation_status_enum"

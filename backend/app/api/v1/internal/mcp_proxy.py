@@ -114,6 +114,29 @@ async def proxy_mcp_tool(
         logger.error("MCP tool not found: %s", body.tool_name)
         raise HTTPException(status_code=404, detail=f"MCP tool not found: {body.tool_name}")
 
+    # Input validation BEFORE the MCP server is invoked: when the model
+    # hallucinates an argument shape (wrong key, missing required field, bad
+    # enum value), the exact schema error is returned to the agent so it can
+    # correct the arguments and retry — instead of the server's generic
+    # runtime failure. Fail-open: a tool without a schema is not validated.
+    from app.services.validation.mcp_input_validator import validate_mcp_tool_input
+
+    problems = validate_mcp_tool_input(
+        body.tool_name, body.tool_args, tool.input_schema
+    )
+    if problems:
+        detail = (
+            f"Input validation failed for tool '{body.tool_name}': "
+            + "; ".join(problems)
+            + ". Correct the arguments and retry."
+        )
+        logger.warning(
+            "MCP tool input rejected: tool=%s problems=%s",
+            body.tool_name,
+            problems,
+        )
+        raise HTTPException(status_code=422, detail=detail)
+
     # Resolve the agent role (and optional identity) used to select the MCP session.
     # Internal Agent Runtime supplies an agent type; external MCP clients supply a
     # role + identity resolved from their API key. Both converge on the same

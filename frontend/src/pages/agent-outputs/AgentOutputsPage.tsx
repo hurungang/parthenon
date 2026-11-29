@@ -38,6 +38,7 @@ import { useAgentTypes } from '../../hooks/useAgentTypes'
 import { useAgentOutputs, useAutoOutputs, useExportAgentOutputs } from '../../hooks/useAgentOutputs'
 import { usePagination } from '../../hooks/usePagination'
 import { renderFieldValue } from '../../components/executions/TypedFieldRenderers'
+import { resultTypeBadge, resolveDisplayedResultType } from '../../utils/resultContract'
 import { AgentOutputDetailDrawer } from './AgentOutputDetailDrawer'
 import apiClient from '../../api/apiClient'
 import type {
@@ -307,6 +308,7 @@ export function AgentOutputsPage() {
                   <TableCell>{t('admin.agentOutputs.columnTimestamp')}</TableCell>
                   <TableCell>{t('admin.agentOutputs.columnAgentType')}</TableCell>
                   <TableCell>{t('admin.agentOutputs.columnDataType')}</TableCell>
+                  <TableCell>{t('admin.agentOutputs.columnResultType', { defaultValue: 'Result Type' })}</TableCell>
                   {dynamicFields.map((field) => (
                     <TableCell key={field.name}>
                       {field.name}
@@ -318,13 +320,21 @@ export function AgentOutputsPage() {
               <TableBody>
                 {items.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={4 + dynamicFields.length} align="center">
+                    <TableCell colSpan={5 + dynamicFields.length} align="center">
                       {t('admin.agentOutputs.noResults')}
                     </TableCell>
                   </TableRow>
                 ) : (
                   items.map((output) => {
                     const statusValid = output.validation_status === 'valid'
+                    // Declared type comes from the recorded fact (envelope),
+                    // never re-inferred from the payload (task 5.13).
+                    const declared = resolveDisplayedResultType({
+                      declared: output.result_type ?? null,
+                    })
+                    const typeBadge = resultTypeBadge(declared, t, {
+                      dataTypeName: output.data_type_name,
+                    })
                     return (
                       <TableRow
                         key={output.id}
@@ -346,6 +356,19 @@ export function AgentOutputsPage() {
                           <Typography variant="body2">
                             {output.data_type_name ?? output.data_type_id.slice(0, 8)}
                           </Typography>
+                        </TableCell>
+                        <TableCell>
+                          <Chip
+                            data-testid={`result-type-${output.id}`}
+                            label={typeBadge.label}
+                            size="small"
+                            sx={{
+                              fontWeight: 700,
+                              fontSize: 11,
+                              bgcolor: typeBadge.bg,
+                              color: typeBadge.color,
+                            }}
+                          />
                         </TableCell>
                         {dynamicFields.map((field) => (
                           <TableCell key={field.name}>
@@ -396,18 +419,31 @@ export function AgentOutputsPage() {
                 <TableRow>
                   <TableCell>{t('admin.agentOutputs.columnTimestamp')}</TableCell>
                   <TableCell>{t('admin.agentOutputs.columnAgentType')}</TableCell>
+                  <TableCell>{t('admin.agentOutputs.columnResultType', { defaultValue: 'Result Type' })}</TableCell>
+                  <TableCell>{t('admin.agentOutputs.columnStatus')}</TableCell>
                   <TableCell>{t('admin.agentOutputs.columnPreview', { defaultValue: 'Result Preview' })}</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {(autoOutputsResponse?.items ?? []).length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={3} align="center">
+                    <TableCell colSpan={5} align="center">
                       {t('admin.agentOutputs.noResults')}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  (autoOutputsResponse?.items ?? []).map((item) => (
+                  (autoOutputsResponse?.items ?? []).map((item) => {
+                    // Envelope facts resolved server-side (task 3.13) — a
+                    // legacy `auto` session already reads as its declared
+                    // type; never re-inferred client-side.
+                    const declared = resolveDisplayedResultType({
+                      declared: item.result_type ?? null,
+                    })
+                    const typeBadge = resultTypeBadge(declared, t, {
+                      legacyAuto: !item.result_type,
+                    })
+                    const itemStatus = item.validation_status ?? null
+                    return (
                     <TableRow
                       key={item.session_id}
                       hover
@@ -425,6 +461,28 @@ export function AgentOutputsPage() {
                         </Typography>
                       </TableCell>
                       <TableCell>
+                        <Chip
+                          data-testid={`auto-result-type-${item.session_id}`}
+                          label={typeBadge.label}
+                          size="small"
+                          sx={{
+                            fontWeight: 700,
+                            fontSize: 11,
+                            bgcolor: typeBadge.bg,
+                            color: typeBadge.color,
+                          }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        {itemStatus === 'valid' ? (
+                          <Chip icon={<CheckCircleIcon />} label={t('admin.agentOutputs.statusValid')} color="success" size="small" variant="outlined" />
+                        ) : itemStatus === 'validation_error' ? (
+                          <Chip icon={<ErrorIcon />} label={t('admin.agentOutputs.statusError')} color="error" size="small" variant="outlined" />
+                        ) : (
+                          <Typography variant="body2" color="text.disabled">—</Typography>
+                        )}
+                      </TableCell>
+                      <TableCell>
                         <Typography
                           variant="body2"
                           sx={{
@@ -440,7 +498,8 @@ export function AgentOutputsPage() {
                         </Typography>
                       </TableCell>
                     </TableRow>
-                  ))
+                    )
+                  })
                 )}
               </TableBody>
             </Table>

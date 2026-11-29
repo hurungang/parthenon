@@ -127,7 +127,7 @@ async def _get_decision_tool_record(
     return _ToolRecord(
         name=build_tool_name("decision", tool.name),
         description=tool.description,
-        input_schema=build_input_schema(tool),
+        input_schema=await build_input_schema(db, tool),
     )
 
 

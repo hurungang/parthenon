@@ -1904,6 +1904,11 @@ export function ConversationDialog({
                     <Alert severity="warning" data-testid={testId('optimization-unavailable')}>
                       {optimizationAvailability.reason_code === 'no_successful_execution'
                         ? t('agents.optimizer.conversationReasonNoExecution')
+                        : optimizationAvailability.reason_code === 'config_changed_since_last_execution'
+                        ? t('agents.optimizer.conversationReasonConfigChanged', {
+                            defaultValue:
+                              'This agent changed after its latest execution — run it once with the current configuration, then optimize.',
+                          })
                         : (optimizationAvailability.reason ??
                           t('agents.optimizer.modelAlertTitle'))}
                     </Alert>

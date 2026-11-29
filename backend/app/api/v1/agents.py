@@ -30,14 +30,18 @@ from app.api.deps import authorize_identity, get_current_claims, require_permiss
 from app.core.resource_types import RT_AGENT
 from app.middleware.auth import validate_raw_token
 from app.db.models.agents import (
+    AgentPlan,
     AgentIdentity,
     AgentInstance,
+    AgentInputType,
     AgentJob,
     AgentJobStatus,
+    AgentOutputType,
     AgentType,
     AgentTypeSkillBinding,
     AgentTypeSopBinding,
 )
+from app.db.models.agent_data_type import AgentDataType
 from app.db.models.sop_recursion_validation_check import SopRecursionCheckContext
 from app.db.session import DbSession
 from app.schemas.agent_type_bindings import (
@@ -1429,6 +1433,101 @@ def _binding_conflict_detail(exc: IntegrityError) -> dict[str, object]:
 
 # ── Agent Type Endpoints ───────────────────────────────────────────────────────
 
+
+# ── Agent I/O contract helpers (shared with the management/assistant path) ────
+
+
+def _contract_tenant_id(request: Request) -> uuid.UUID | None:
+    """Tenant for reference resolution (None → the default/root scope)."""
+    from app.core.tenant_context import get_tenant_context
+
+    tenant_context = get_tenant_context(request)
+    return tenant_context.tenant_id if tenant_context.is_set else None
+
+
+async def _resolve_contract_reference(
+    db: AsyncSession,
+    data_type_id: uuid.UUID | None,
+    tenant_id: uuid.UUID | None,
+) -> tuple[object | None, bool | None, bool | None]:
+    """Resolve one referenced data type → (row, exists, same_tenant)."""
+    if data_type_id is None:
+        return None, None, None
+    data_type = await db.get(AgentDataType, data_type_id)
+    if data_type is None:
+        return None, False, None
+    return data_type, True, data_type.tenant_id == tenant_id
+
+
+async def _contract_problems(
+    db: AsyncSession,
+    request: Request,
+    *,
+    input_type: object,
+    result_type: object,
+    input_data_type_id: uuid.UUID | None,
+    output_data_type_id: uuid.UUID | None,
+    input_schema: dict[str, Any] | None = None,
+    output_schema: dict[str, Any] | None = None,
+    input_description: str | None = None,
+) -> list["ContractProblem"]:
+    """Resolve references and return the shared contract invariant problems."""
+    from app.services.agents.io_contract import assert_contract_invariants
+
+    tenant_id = _contract_tenant_id(request)
+    _, input_exists, input_same = await _resolve_contract_reference(
+        db, input_data_type_id, tenant_id
+    )
+    _, output_exists, output_same = await _resolve_contract_reference(
+        db, output_data_type_id, tenant_id
+    )
+    return assert_contract_invariants(
+        input_type=input_type,
+        result_type=result_type,
+        input_data_type_id=input_data_type_id,
+        output_data_type_id=output_data_type_id,
+        input_schema=input_schema,
+        output_schema=output_schema,
+        input_description=input_description,
+        input_data_type_exists=input_exists,
+        output_data_type_exists=output_exists,
+        input_data_type_same_tenant=input_same,
+        output_data_type_same_tenant=output_same,
+    )
+
+
+async def _enforce_contract(
+    db: AsyncSession,
+    request: Request,
+    **kwargs: Any,
+) -> None:
+    """Reject an unsaveable contract with field-specific 422 problems."""
+    problems = await _contract_problems(db, request, **kwargs)
+    if problems:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "error": "contract_invariant_failed",
+                "problems": [problem.as_dict() for problem in problems],
+            },
+        )
+
+
+def _normalized_result_type(
+    *,
+    submitted: object,
+    input_type: object,
+) -> AgentOutputType:
+    """Effective result type for a write (conversational is always text)."""
+    if input_type == AgentInputType.conversation:
+        return AgentOutputType.text
+    if submitted is None:
+        return AgentOutputType.text
+    if isinstance(submitted, AgentOutputType):
+        return submitted
+    return AgentOutputType(str(getattr(submitted, "value", submitted)))
+
+
 @AgentTypeRouter.get("", response_model=list[AgentTypeRead])
 async def list_agent_types(
     db: DbSession,
@@ -1441,6 +1540,7 @@ async def list_agent_types(
         .order_by(AgentType.name)
         .options(
             selectinload(AgentType.plan),
+            selectinload(AgentType.input_data_type),
             selectinload(AgentType.output_data_type),
             selectinload(AgentType.sop_bindings).selectinload(AgentTypeSopBinding.sop),
             selectinload(AgentType.skill_bindings).selectinload(AgentTypeSkillBinding.skill),
@@ -1449,7 +1549,10 @@ async def list_agent_types(
         .limit(limit)
     )
     agents = list(result.scalars().all())
-    return [AgentTypeRead.model_validate(a) for a in agents]
+    reads = [AgentTypeRead.model_validate(a) for a in agents]
+    for read, agent in zip(reads, agents):
+        read.plan_stale = _plan_stale_for(agent)
+    return reads
 
 
 @AgentTypeRouter.post("", response_model=AgentTypeRead, status_code=status.HTTP_201_CREATED)
@@ -1474,6 +1577,27 @@ async def create_agent_type(
     tenant_context = get_tenant_context(request)
     if tenant_context.is_set:
         await get_tenant_quota_service().ensure_agent_types(db, tenant_context.tenant_id)
+
+    # I/O contract invariants (shared with the management/assistant path):
+    # typed requires an output data type, non-typed must not carry one, a
+    # conversational agent carries neither and has no selectable result type,
+    # ``auto`` is rejected for new configurations, and every referenced data
+    # type must exist in the calling tenant. Rejections name the field.
+    conversational = body.input_type == AgentInputType.conversation
+    effective_output_type = _normalized_result_type(
+        submitted=body.output_type, input_type=body.input_type
+    )
+    await _enforce_contract(
+        db,
+        request,
+        input_type=body.input_type,
+        result_type=body.output_type,
+        input_data_type_id=body.input_data_type_id,
+        output_data_type_id=body.output_data_type_id,
+        input_schema=body.input_schema,
+        output_schema=body.output_schema,
+        input_description=body.input_description,
+    )
 
     # Validate bindings against role permissions
     if body.sop_bindings or body.skill_bindings:
@@ -1503,9 +1627,15 @@ async def create_agent_type(
             system_instruction=body.system_instruction,
             input_type=body.input_type,
             input_schema=body.input_schema,
-            output_type=body.output_type,
+            input_description=body.input_description,
+            output_type=effective_output_type,
             output_schema=body.output_schema,
-            output_data_type_id=body.output_data_type_id,
+            output_data_type_id=(
+                None if conversational else body.output_data_type_id
+            ),
+            input_data_type_id=(
+                None if conversational else body.input_data_type_id
+            ),
             # Guardrail policy supplied at creation is persisted as-is.  In
             # particular Max Delegation Depth is the configured depth limit —
             # dropping it here would silently reset the operator's choice to the
@@ -1589,6 +1719,7 @@ async def create_agent_type(
         select(AgentType)
         .where(AgentType.id == agent_type.id)
         .options(
+            selectinload(AgentType.input_data_type),
             selectinload(AgentType.output_data_type),
             selectinload(AgentType.sop_bindings).selectinload(AgentTypeSopBinding.sop),
             selectinload(AgentType.skill_bindings).selectinload(AgentTypeSkillBinding.skill),
@@ -1596,6 +1727,25 @@ async def create_agent_type(
     )
     agent_type = result.scalar_one()
     return AgentTypeRead.model_validate(agent_type)
+
+
+
+def _plan_stale_for(agent_type: AgentType) -> bool:
+    """True when the stored implementation plan predates the current config."""
+    from app.services.agents.plan_generation_service import PlanGenerationService
+
+    plan = agent_type.plan
+    if plan is None or not plan.agent_config_hash:
+        return False
+    stamps: list[str] = []
+    for dt in (agent_type.input_data_type, agent_type.output_data_type):
+        if dt is not None:
+            stamps.append(f"{dt.id}@{dt.updated_at.isoformat()}")
+    try:
+        current = PlanGenerationService._compute_config_hash(agent_type, stamps)
+    except Exception:  # noqa: BLE001 — advisory
+        return False
+    return plan.agent_config_hash != current
 
 
 @AgentTypeRouter.get("/{type_id}", response_model=AgentTypeRead)
@@ -1609,6 +1759,7 @@ async def get_agent_type(
         .where(AgentType.id == type_id)
         .options(
             selectinload(AgentType.plan),
+            selectinload(AgentType.input_data_type),
             selectinload(AgentType.output_data_type),
             selectinload(AgentType.sop_bindings).selectinload(AgentTypeSopBinding.sop),
             selectinload(AgentType.skill_bindings).selectinload(AgentTypeSkillBinding.skill),
@@ -1617,7 +1768,9 @@ async def get_agent_type(
     agent_type = result.scalar_one_or_none()
     if not agent_type:
         raise HTTPException(status_code=404, detail="Agent type not found")
-    return AgentTypeRead.model_validate(agent_type)
+    read = AgentTypeRead.model_validate(agent_type)
+    read.plan_stale = _plan_stale_for(agent_type)
+    return read
 
 
 @AgentTypeRouter.put("/{type_id}", response_model=AgentTypeRead)
@@ -1649,6 +1802,72 @@ async def update_agent_type(
     # toggled through the REST update path (system protection is enforced
     # above; user types can never become system types).
     update_data.pop("is_system", None)
+
+    # ── I/O contract invariants (effective configuration) ───────────────────
+    # Enforced only when a contract-relevant field is touched, so a legacy row
+    # (stored ``auto`` / ``typed`` without a data type) stays editable for
+    # unrelated fields — no retroactive invalidation. The effective value is
+    # today's stored value with the submitted fields applied on top.
+    contract_fields = {
+        "input_type",
+        "input_data_type_id",
+        "output_type",
+        "output_data_type_id",
+        "input_description",
+    }
+    if contract_fields & update_data.keys():
+        effective_input_type = update_data.get("input_type", agent_type.input_type)
+        is_conversational = effective_input_type == AgentInputType.conversation
+        result_type_provided = "output_type" in update_data
+        submitted_result = update_data.get("output_type")
+        effective_input_description = update_data.get(
+            "input_description", agent_type.input_description
+        )
+
+        if is_conversational:
+            # No result-type selector: force text. An explicitly submitted
+            # legacy value or any data-type assignment is rejected; ids
+            # left over from a previous task configuration are cleared.
+            await _enforce_contract(
+                db,
+                request,
+                input_type=effective_input_type,
+                result_type=submitted_result,
+                input_data_type_id=update_data.get("input_data_type_id"),
+                output_data_type_id=update_data.get("output_data_type_id"),
+                input_schema=update_data.get("input_schema", agent_type.input_schema),
+                output_schema=update_data.get("output_schema", agent_type.output_schema),
+            )
+            update_data["output_type"] = AgentOutputType.text
+            update_data["input_data_type_id"] = None
+            update_data["output_data_type_id"] = None
+        else:
+            effective_result = (
+                submitted_result
+                if result_type_provided
+                else agent_type.output_type
+            )
+            effective_input_data_type_id = update_data.get(
+                "input_data_type_id", agent_type.input_data_type_id
+            )
+            effective_output_data_type_id = update_data.get(
+                "output_data_type_id", agent_type.output_data_type_id
+            )
+            await _enforce_contract(
+                db,
+                request,
+                input_type=effective_input_type,
+                result_type=effective_result,
+                input_data_type_id=effective_input_data_type_id,
+                output_data_type_id=effective_output_data_type_id,
+                input_schema=update_data.get("input_schema", agent_type.input_schema),
+                output_schema=update_data.get("output_schema", agent_type.output_schema),
+                input_description=effective_input_description,
+            )
+            if result_type_provided:
+                update_data["output_type"] = _normalized_result_type(
+                    submitted=submitted_result, input_type=effective_input_type
+                )
 
     # Determine effective role_id after applying the update
     effective_role_id = update_data.get("role_id", agent_type.role_id)
@@ -1756,6 +1975,33 @@ async def update_agent_type(
     if "role_id" in update_data:
         _permission_manager.invalidate_agent_type(agent_type.id)
 
+    # Plan staleness: if the configuration signature changed, retire the
+    # optimized plan (the dispatcher serves nothing) — the base implementation
+    # plan is kept for reference but is gated out of executions by its hash
+    # mismatch until the operator regenerates it.
+    try:
+        from app.services.agents.optimized_plan_service import OptimizedPlanService
+        from app.services.agents.plan_generation_service import (
+            PlanGenerationService,
+        )
+
+        current_signature = await PlanGenerationService.compute_config_signature(
+            db, agent_type
+        )
+        plan_result = await db.execute(
+            select(AgentPlan).where(AgentPlan.agent_type_id == agent_type.id)
+        )
+        existing_plan = plan_result.scalar_one_or_none()
+        plan_went_stale = bool(
+            existing_plan
+            and existing_plan.agent_config_hash
+            and existing_plan.agent_config_hash != current_signature
+        )
+        if plan_went_stale:
+            await OptimizedPlanService().retire_optimized_plan(db, agent_type.id)
+    except Exception as exc:  # noqa: BLE001 — staleness is advisory
+        logger.warning("Plan staleness check failed for agent type %s: %s", agent_type.id, exc)
+
     # Recursion/dead-loop validation (may block in strict_block mode)
     claims = get_current_claims(request)
     user_id_str: str | None = claims.get("platform_user_id")
@@ -1796,6 +2042,7 @@ async def update_agent_type(
         select(AgentType)
         .where(AgentType.id == agent_type.id)
         .options(
+            selectinload(AgentType.input_data_type),
             selectinload(AgentType.output_data_type),
             selectinload(AgentType.sop_bindings).selectinload(AgentTypeSopBinding.sop),
             selectinload(AgentType.skill_bindings).selectinload(AgentTypeSkillBinding.skill),

@@ -62,6 +62,15 @@ class OutputValidationFailure(ScriptExecutionError):
     """Final output failed validation against the declared output step."""
 
 
+class ContractMismatch(ScriptExecutionError):
+    """A script result did not match its declared step/output contract (3.5).
+
+    An enumerated **fallback trigger**, never a run failure: the dispatcher
+    routes to the LLM path with the recorded reason (classification:
+    ``contract_mismatch``).
+    """
+
+
 class ScriptRunner:
     """Deterministic executor for compiled step graphs.
 

@@ -1,9 +1,10 @@
 """Unit tests for output type prompt injection in _format_user_prompt().
 
-Covers Phase 1.4: Output type formatting instruction injection for
-markdown/typed/auto output types. Verifies that the correct instruction
-is appended for non-conversational agents and that conversational agents
-are NOT modified.
+Covers output type formatting instruction injection for typed output
+(simplified vocabulary: typed/text only — text is free-form and injects no
+instruction). Verifies that typed agents receive the schema instruction,
+that conversational agents are NOT modified, and that free-text input
+prompts carry the expected-input description.
 
 Acceptance criteria: AC-OT-1 through AC-OT-3.
 """
@@ -21,81 +22,38 @@ from app.services.agents.runtime_executor import AgentRuntimeExecutor
 
 def _make_agent_type(
     input_type: str = "typed",
-    output_type: str = "auto",
+    output_type: str = "text",
     output_schema: dict | None = None,
+    input_description: str | None = None,
 ) -> MagicMock:
     """Create a minimal mock agent type for _format_user_prompt testing."""
     agent_type = MagicMock()
     agent_type.input_type = input_type
     agent_type.output_type = output_type
     agent_type.output_schema = output_schema
+    agent_type.input_description = input_description
     return agent_type
 
 
-# ── Tests: Markdown output type ──────────────────────────────────────────────
+# ── Tests: text output type (no instruction under the simplified vocabulary) ─
 
 
-class TestMarkdownOutputType:
-    """Verify markdown output type injects formatting instruction."""
+class TestTextOutputType:
+    """text output is free-form — no formatting instruction is injected."""
 
     @pytest.mark.asyncio
-    async def test_markdown_adds_format_instruction(self) -> None:
-        """When output_type is 'markdown', the prompt includes markdown
-        formatting instruction."""
+    async def test_text_adds_no_format_instruction(self) -> None:
         executor = AgentRuntimeExecutor()
-        agent_type = _make_agent_type(input_type="typed", output_type="markdown")
+        agent_type = _make_agent_type(input_type="typed", output_type="text")
 
         result = await executor._format_user_prompt(
             {"query": "Write analysis report"}, agent_type
         )
 
         assert result is not None
-        assert "markdown" in result.lower()
-        assert "You must produce your final output in markdown format" in result
-
-    @pytest.mark.asyncio
-    async def test_markdown_prompt_preserves_original_content(self) -> None:
-        """The original prompt content is preserved and the format instruction
-        is appended after it."""
-        executor = AgentRuntimeExecutor()
-        agent_type = _make_agent_type(input_type="typed", output_type="markdown")
-        original_content = "Analyze this data"
-
-        result = await executor._format_user_prompt(
-            {"query": original_content}, agent_type
-        )
-
-        assert original_content in result
-        # Verify instruction is appended after original content
-        assert result.index(original_content) < result.index("markdown format")
-
-    @pytest.mark.asyncio
-    async def test_markdown_with_no_input_data_adds_instruction(self) -> None:
-        """When there's no input data but output_type is markdown, the
-        instruction itself becomes the prompt."""
-        executor = AgentRuntimeExecutor()
-        agent_type = _make_agent_type(input_type="typed", output_type="markdown")
-
-        # For "typed" input_type, no input_data means None
-        result = await executor._format_user_prompt(None, agent_type)
-
-        # With no input_data and typed input_type, the result should be None
-        # (markdown instruction is only appended when there's a user_prompt)
-        # Actually looking at the code: when input_data is explicitly None,
-        # the flow falls through without setting user_prompt, so output_instruction
-        # is appended... wait, let me check again.
-
-        # The code: if not input_data: pass -> user_prompt stays None
-        # Then at the end: if output_instruction:
-        #   if user_prompt -> prepend
-        #   else -> return output_instruction
-        # Actually looking more carefully:
-        # - If input_data is None, we hit `elif not input_data: pass`
-        # - user_prompt stays None
-        # - Then output_instruction is set for markdown
-        # - Return statement: if output_instruction: if user_prompt: ... else return output_instruction
-        # So it returns the instruction alone
-        assert result is None or "markdown" in result
+        assert "markdown format" not in result.lower()
+        assert "valid JSON" not in result
+        assert "Write analysis report" in result
 
 
 # ── Tests: Typed JSON output type ────────────────────────────────────────────
@@ -284,33 +242,56 @@ class TestEdgeCases:
     @pytest.mark.asyncio
     async def test_none_input_type_with_no_sop_no_output_instruction(self) -> None:
         """None input type with no SOP binding and no db: prompt is None
-        even if output_type is markdown (no user_prompt to append to)."""
+        (text output adds no instruction)."""
         executor = AgentRuntimeExecutor()
-        agent_type = _make_agent_type(input_type="none", output_type="markdown")
+        agent_type = _make_agent_type(input_type="none", output_type="text")
 
         result = await executor._format_user_prompt(None, agent_type, db=None)
 
-        # none input_type without DB: can't resolve SOP, so None
-        # Then output_instruction is set for markdown
-        # Return: if output_instruction -> if user_prompt -> else return output_instruction
-        # Since user_prompt is None, it should return output_instruction
-        assert result is not None
-        assert "markdown" in result
+        assert result is None
 
     @pytest.mark.asyncio
     async def test_input_data_with_message_key_preserved(self) -> None:
         """Input data with 'message' key for typed agent makes the message
-        value the user prompt, with output instruction appended."""
+        value the user prompt unchanged."""
         executor = AgentRuntimeExecutor()
-        agent_type = _make_agent_type(input_type="typed", output_type="markdown")
+        agent_type = _make_agent_type(input_type="typed", output_type="text")
 
         result = await executor._format_user_prompt(
             {"message": "Write me a report"}, agent_type
         )
 
+        assert result == "Write me a report"
+
+    @pytest.mark.asyncio
+    async def test_text_input_uses_the_text_payload(self) -> None:
+        """Free-text input: the payload {"text": ...} IS the user prompt."""
+        executor = AgentRuntimeExecutor()
+        agent_type = _make_agent_type(input_type="text", output_type="text")
+
+        result = await executor._format_user_prompt(
+            {"text": "Summarise the incident"}, agent_type
+        )
+
+        assert result == "Summarise the incident"
+
+    @pytest.mark.asyncio
+    async def test_text_input_prepends_expected_input_description(self) -> None:
+        """Free-text input: input_description is prepended as 'Expected input:'."""
+        executor = AgentRuntimeExecutor()
+        agent_type = _make_agent_type(
+            input_type="text",
+            output_type="text",
+            input_description="the incident summary to rewrite",
+        )
+
+        result = await executor._format_user_prompt(
+            {"text": "Draft text"}, agent_type
+        )
+
         assert result is not None
-        assert "Write me a report" in result
-        assert "markdown format" in result
+        assert result.startswith("Expected input: the incident summary to rewrite")
+        assert result.index("Expected input:") < result.index("Draft text")
 
     @pytest.mark.asyncio
     async def test_output_type_on_agent_type_as_enum(self) -> None:
@@ -318,7 +299,7 @@ class TestEdgeCases:
         executor = AgentRuntimeExecutor()
         agent_type = MagicMock()
         agent_type.input_type = "typed"
-        agent_type.output_type = "markdown"  # string value
+        agent_type.output_type = "text"  # string value
         agent_type.output_schema = None
 
         result = await executor._format_user_prompt(
@@ -326,7 +307,7 @@ class TestEdgeCases:
         )
 
         assert result is not None
-        assert "markdown format" in result
+        assert "test" in result
 
     @pytest.mark.asyncio
     async def test_output_type_none_or_missing_skips_instruction(self) -> None:

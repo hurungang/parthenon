@@ -87,7 +87,14 @@ async def test_sandboxed_script_receives_session_input_as_context(monkeypatch):
     )
 
     assert captured["initial_context"] == input_data
-    assert data_client.completed == [("sess-1", {"result": "ok"})]
+    # Task 3.5: the completion payload is the envelope; the script result is
+    # the business content under ``result`` (dict → declared json).
+    assert len(data_client.completed) == 1
+    session_id, envelope = data_client.completed[0]
+    assert session_id == "sess-1"
+    assert envelope.result_type.value == "text"
+    assert envelope.result == '{"result": "ok"}'  # text contract serialises non-strings
+    assert envelope.producer.path.value == "fully_scripted"
 
 
 @pytest.mark.asyncio

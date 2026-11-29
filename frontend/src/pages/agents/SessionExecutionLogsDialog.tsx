@@ -51,6 +51,7 @@ export function SessionExecutionLogsDialog({ open, sessionId, onClose }: Props) 
   const [sessionStatus, setSessionStatus] = useState<AgentJobStatus | undefined>(undefined)
   const [outputId, setOutputId] = useState<string | undefined>(undefined)
   const [outputType, setOutputType] = useState<AgentOutputType | null>(null)
+  const [declaredResultType, setDeclaredResultType] = useState<string | null>(null)
   const [markdownOutputData, setMarkdownOutputData] = useState<Record<string, unknown> | string | null>(null)
   const [typedOutput, setTypedOutput] = useState<AgentOutputResponse | null>(null)
   const [loading, setLoading] = useState(false)
@@ -79,6 +80,9 @@ export function SessionExecutionLogsDialog({ open, sessionId, onClose }: Props) 
       setSessionStatus(statusResponse.data.status)
       const jobOutputType = statusResponse.data.output_type ?? null
       setOutputType(jobOutputType)
+      // Envelope facts (task 3.12): declared result type recorded at
+      // completion; legacy rows read null and adapt at render time.
+      setDeclaredResultType(statusResponse.data.declared_result_type ?? null)
       if (statusResponse.data.output_id) {
         console.log('[SessionExecutionLogsDialog] Setting outputId:', statusResponse.data.output_id)
         setOutputId(statusResponse.data.output_id)
@@ -258,6 +262,7 @@ export function SessionExecutionLogsDialog({ open, sessionId, onClose }: Props) 
                   <OutputTypeResultTab
                     outputType="typed"
                     outputData={typedOutput.field_values}
+                    declaredResultType={typedOutput.result_type ?? 'typed'}
                     dataTypeId={typedOutput.data_type_id}
                     validationStatus={typedOutput.validation_status}
                     rawOutput={typedOutput.raw_output}
@@ -266,12 +271,13 @@ export function SessionExecutionLogsDialog({ open, sessionId, onClose }: Props) 
                 )}
                 {!outputLoading && !typedOutput && markdownOutputData && (
                   <OutputTypeResultTab
-                    outputType={outputType === 'markdown' ? 'markdown' : 'auto'}
+                    outputType={outputType ?? 'auto'}
                     outputData={
                       typeof markdownOutputData === 'string'
                         ? { result: markdownOutputData }
                         : markdownOutputData
                     }
+                    declaredResultType={declaredResultType}
                   />
                 )}
                 {!outputLoading && !typedOutput && isErrorSession && (

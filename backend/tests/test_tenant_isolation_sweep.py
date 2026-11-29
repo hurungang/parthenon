@@ -57,6 +57,7 @@ from app.db.models.agent_client import (  # noqa: E402
 )
 from app.db.models.agent_data import AgentData  # noqa: E402
 from app.db.models.agent_data_type import AgentDataType  # noqa: E402
+from app.db.models.agent_data_type import AgentDataTypeChildReference  # noqa: E402
 from app.db.models.agent_output import AgentOutput  # noqa: E402
 from app.db.models.agent_run_relationship import AgentRunRelationship  # noqa: E402
 from app.db.models.agents import (  # noqa: E402
@@ -346,6 +347,7 @@ _OWN_KWARGS = {
     },
     AgentData: lambda t, s: {"data_name": f"data-{s}", "data_value": {"sweep": s}},
     AgentDataType: lambda t, s: {"name": f"adtype-{s}", "slug": f"adtype-{s}", "fields": []},
+    AgentDataTypeChildReference: lambda t, s: {"field_name": f"child-{s}", "is_list": False},
     ResultRecord: lambda t, s: {"payload": {"sweep": s}},
     # ── Software 3.0 / scripting models (own scalars only) ─────────────────
     ScriptDefinition: lambda t, s: {"name": f"script-{s}"},
@@ -483,6 +485,23 @@ async def _parent_fks(db, ctx, cls, tenant_id, suffix) -> dict:
             "data_type_id": (await parent(AgentDataType)).id,
             "agent_type_id": (await parent(AgentType)).id,
             "execution_session_id": (await parent(AgentJob)).id,
+        }
+    if cls is AgentDataTypeChildReference:
+        # Parent and child must be two DISTINCT data types (a self-reference
+        # is invalid); the child is created inline with its own unique
+        # slug, both rows in the same tenant context.
+        ctx_key = ("AgentDataTypeChildReference-child", suffix)
+        if ctx_key not in ctx:
+            child_kwargs = dict(_OWN_KWARGS[AgentDataType](tenant_id, f"{suffix}-child"))
+            child_kwargs["tenant_id"] = tenant_id
+            child = AgentDataType(**child_kwargs)
+            db.add(child)
+            await db.flush()
+            ctx[ctx_key] = child
+        parent_dt = await parent(AgentDataType)
+        return {
+            "parent_data_type_id": parent_dt.id,
+            "child_data_type_id": ctx[ctx_key].id,
         }
     if cls is AgentRunRelationship:
         # Needs TWO distinct agent jobs (parent/child of the delegation).

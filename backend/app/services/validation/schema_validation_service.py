@@ -1,7 +1,8 @@
 """SchemaValidationService — validates a payload against a data type schema.
 
-Supports five field types:
+Supports field types:
 - string: any value (coerced to string)
+- text: multi-line string — validated exactly like string
 - number: must be numeric (int, float, or string that can be parsed)
 - boolean: must be bool or string "true"/"false"
 - date: must be a parseable date string
@@ -19,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 # Allowed field type constants (matching DataTypeFieldType values)
 FIELD_TYPE_STRING = "string"
+FIELD_TYPE_TEXT = "text"
 FIELD_TYPE_NUMBER = "number"
 FIELD_TYPE_BOOLEAN = "boolean"
 FIELD_TYPE_DATE = "date"
@@ -26,6 +28,7 @@ FIELD_TYPE_ENUM = "enum"
 
 VALID_FIELD_TYPES = {
     FIELD_TYPE_STRING,
+    FIELD_TYPE_TEXT,
     FIELD_TYPE_NUMBER,
     FIELD_TYPE_BOOLEAN,
     FIELD_TYPE_DATE,
@@ -102,8 +105,8 @@ class SchemaValidationService:
         """
         field_type = field_def.get("type", "")
 
-        if field_type == FIELD_TYPE_STRING:
-            # Any value is acceptable for string type (coerced at display time)
+        if field_type in (FIELD_TYPE_STRING, FIELD_TYPE_TEXT):
+            # Any value is acceptable for string/text type (coerced at display)
             return None
 
         elif field_type == FIELD_TYPE_NUMBER:

@@ -349,8 +349,10 @@ class TestMissionReplacesBusinessInstruction:
         assert not any(name.startswith("mode-skill-") for name in optimization_skill_names)
         # The inherent (zero-binding) skills survive — they are not business skills.
         assert "self-context" in optimization_skill_names
-        # The business grant is visible to a business run and absent from the loop.
-        assert business_tool in business_ctx.allowed_tools
+        # The business grant is skill-bound → lazy (Phase 9): NOT preloaded in
+        # either context; it loads via load_skill in a business run and is
+        # absent from the optimization loop entirely.
+        assert business_tool not in business_ctx.allowed_tools
         assert business_tool not in optimization_ctx.allowed_tools
 
 
@@ -641,6 +643,10 @@ class TestIdentityParity:
         } | {
             build_tool_name("system", bare)
             for bare in get_optimization_mode_tool_names()
+        } | {
+            # Phase 9: the always-available skill dispatcher tools.
+            "system____load_skill",
+            "system____use_skill_tool",
         }
         assert set(optimization_ctx.allowed_tools) <= expected_tools
 
@@ -770,7 +776,8 @@ class TestUnscopedContextsUnchanged:
 
         assert context.system_instruction == agent_type.system_instruction
         assert context.optimization is None
-        assert business_tool in context.allowed_tools
+        # Phase 9: the business grant is skill-bound → lazy (not preloaded).
+        assert business_tool not in context.allowed_tools
         assert build_tool_name("system", REQUEST_LIVE_TEST_TOOL) not in set(
             context.allowed_tools
         )

@@ -656,16 +656,49 @@ export function AgentTypeDetailsDialog({
                       <Typography variant="caption" color="text.secondary" display="block">
                         {t('agents.types.inputType')}
                       </Typography>
-                      <Box mt={0.25}>
-                        <Chip label={agentType.input_type} size="small" variant="outlined" />
+                      <Box mt={0.25} display="flex" gap={0.5} flexWrap="wrap">
+                        <Chip
+                          label={agentType.input_type === 'conversation'
+                            ? t('agents.types.inputConversation')
+                            : agentType.input_type === 'typed'
+                              ? t('agents.types.inputTyped')
+                              : agentType.input_type === 'text'
+                                ? t('agents.types.inputText')
+                                : t('agents.types.inputNone')}
+                          size="small"
+                          variant="outlined"
+                        />
+                        {agentType.input_data_type_name && (
+                          <Chip label={agentType.input_data_type_name} size="small" variant="outlined" color="info" />
+                        )}
                       </Box>
                     </Box>
                     <Box sx={{ flex: '1 1 40%', minWidth: 140 }}>
                       <Typography variant="caption" color="text.secondary" display="block">
-                        {t('agents.types.outputType')}
+                        {t('agents.types.contract.resultType')}
                       </Typography>
                       <Box mt={0.25} display="flex" gap={0.5} flexWrap="wrap">
-                        <Chip label={agentType.output_type} size="small" variant="outlined" />
+                        {/* Declared result type in the new vocabulary (task
+                            5.14): legacy `auto` is never displayed raw — the
+                            normalised type shows with a legacy marker. */}
+                        <Chip
+                          label={agentType.input_type === 'conversation'
+                            ? t('agents.types.contract.conversationalFixedMarkdownShort', { defaultValue: 'Text — automatic' })
+                            : (agentType.declared_result_type ?? agentType.output_type) === 'typed'
+                              ? t('agents.types.contract.resultTyped', { defaultValue: 'Typed (data type)' })
+                              : t('agents.types.contract.resultText', { defaultValue: 'Text' })}
+                          size="small"
+                          variant="outlined"
+                        />
+                        {agentType.legacy_auto && (
+                          <Chip
+                            data-testid="legacy-auto-chip"
+                            label={t('agents.types.contract.legacyBadge', { defaultValue: 'Legacy auto' })}
+                            size="small"
+                            color="warning"
+                            variant="outlined"
+                          />
+                        )}
                         {agentType.output_data_type_name && (
                           <Chip
                             label={agentType.output_data_type_name}

@@ -238,8 +238,23 @@ export type AgentJobStatus =
   | 'failed'
   | 'terminated'
   | 'waiting_for_human'
-export type AgentInputType = 'none' | 'typed' | 'conversation'
-export type AgentOutputType = 'auto' | 'typed' | 'markdown'
+/** Input contract types. `text` = free-text input described by `input_description`. */
+export type AgentInputType = 'none' | 'typed' | 'conversation' | 'text'
+/**
+ * Stored result type of an agent type. The selectable vocabulary is only
+ * `typed` / `text` (contract vocabulary simplification); `auto`, `markdown`
+ * and `json` are LEGACY stored values readable from cached rows — the
+ * frontend maps all of them to `text` (see `normaliseStoredResultType`).
+ */
+export type AgentOutputType = 'auto' | 'typed' | 'markdown' | 'text' | 'json'
+/**
+ * Normalised declared result type (server-resolved; legacy `auto`/`markdown`/
+ * `json` already adapted to `text`). This is the vocabulary every result
+ * surface displays.
+ */
+export type DeclaredResultType = 'typed' | 'text'
+/** Contract verdict recorded on a result envelope. */
+export type ResultValidationStatus = 'not_applicable' | 'valid' | 'validation_error'
 
 export interface AgentRole {
   id: string
@@ -286,6 +301,9 @@ export interface AgentJob {
   triggered_by_user_name?: string
   output_id?: string | null // FK to AgentOutput for typed outputs
   output_type?: AgentOutputType | null // Resolved from AgentType
+  /** Envelope facts (task 3.12): declared result type + validation verdict. */
+  declared_result_type?: DeclaredResultType | null
+  result_validation_status?: ResultValidationStatus | null
 }
 
 export interface ToolCallRoute {
@@ -604,11 +622,29 @@ export interface AgentType {
   model_id: string | null
   system_instruction: string | null
   input_type: AgentInputType
+  /** Required when `input_type === 'text'` — explains what to provide. */
+  input_description?: string | null
   input_schema: Record<string, unknown> | null
   output_type: AgentOutputType
   output_schema: Record<string, unknown> | null
   output_data_type_id: string | null
   output_data_type_name: string | null
+  /** Optional input contract data type (task 2.7 read fields). */
+  input_data_type_id?: string | null
+  input_data_type_name?: string | null
+  input_data_type_slug?: string | null
+  /** Normalised declared result type — legacy `auto` already adapted. */
+  declared_result_type?: DeclaredResultType
+  is_conversational?: boolean
+  /** Legacy markers (read-only; stored values are never rewritten). */
+  legacy_contract?: boolean
+  legacy_reasons?: string[]
+  legacy_auto?: boolean
+  typed_without_data_type?: boolean
+  legacy_input_schema?: boolean
+  legacy_output_schema?: boolean
+  input_data_type_guided_representable?: boolean | null
+  output_data_type_guided_representable?: boolean | null
   sop_bindings?: SopBinding[]
   skill_bindings?: SkillBinding[]
   guardrail_max_iterations?: number
@@ -620,6 +656,8 @@ export interface AgentType {
   guardrail_token_fallback_mode?: 'observe_and_log' | 'stop_on_next_hard_guardrail'
   guardrail_conversational_token_visibility_mode?: 'enabled' | 'disabled'
   guardrail_conversational_continuation_policy?: 'allow'
+  /** True when the implementation plan predates the latest config change. */
+  plan_stale?: boolean
   is_active: boolean
   is_system?: boolean
   created_at: string
@@ -917,7 +955,13 @@ export interface GatewayRequestResponse {
 
 // ── Agent Data Types ───────────────────────────────────────────────────────────
 
-export type DataTypeFieldType = 'string' | 'number' | 'boolean' | 'date' | 'enum'
+/**
+ * Field types of a data type definition. `child` references another data type
+ * (one level only — the child must not itself carry child references). `text`
+ * is a multi-line free-text string (`x-parthenon-multiline` in the canonical
+ * schema).
+ */
+export type DataTypeFieldType = 'string' | 'text' | 'number' | 'boolean' | 'date' | 'enum' | 'child'
 
 export interface EnumValueDef {
   value: string
@@ -950,6 +994,78 @@ export interface AgentDataTypeField {
   enum_values?: EnumValue[] | null
   required?: boolean
   default?: string | number | boolean | null
+  /** When true the field holds a LIST of the field's type (primitive or child records). */
+  is_list?: boolean
+  /** Referenced data type id when ``type === 'child'`` (stored by id, not name). */
+  child_data_type_id?: string | null
+  /** Readability-only mirror of the child's slug. */
+  child_data_type_slug?: string | null
+}
+
+/** The canonical JSON Schema definition (source view) of a data type. */
+export type CanonicalSchema = Record<string, unknown>
+
+/**
+ * One child-reference projection row where the viewed data type is the PARENT
+ * (i.e. this data type embeds another data type as a field).
+ */
+export interface DataTypeChildReference {
+  id: string | null
+  field_name: string
+  is_list: boolean
+  child_data_type_id: string
+  child_data_type_name: string | null
+  child_data_type_slug: string | null
+}
+
+/** Where a parent data type references the viewed data type (field + list flag). */
+export interface DataTypeParentFieldReference {
+  field_name: string
+  is_list: boolean
+}
+
+/** A data type that references the viewed data type as a child. */
+export interface DataTypeParentReference {
+  id: string
+  name: string
+  fields: DataTypeParentFieldReference[]
+}
+
+/** A registry consumer (agent type or decision tool) by id and name. */
+export interface DataTypeConsumer {
+  id: string
+  name: string
+}
+
+/**
+ * Expanded usage information for a data type (``?usage=true`` or the detail
+ * response). Parents, agent types (split input/output) and decision tools are
+ * all named so the delete dialog and edit warnings need no further calls.
+ */
+export interface DataTypeUsageInfo {
+  /** Backward-compatible alias of ``output_agent_types``. */
+  referencing_agent_types: DataTypeConsumer[]
+  output_agent_types: DataTypeConsumer[]
+  input_agent_types: DataTypeConsumer[]
+  parent_data_types: DataTypeParentReference[]
+  decision_tools: DataTypeConsumer[]
+  child_references: DataTypeChildReference[]
+  total_dependents: number
+}
+
+/** One field-specific problem returned by the validate-source route. */
+export interface DataTypeProblem {
+  field: string | null
+  message: string
+}
+
+/** Validate-only response for a source-mode definition (no persistence). */
+export interface DataTypeValidateSourceResponse {
+  valid: boolean
+  is_guided_representable: boolean
+  schema: CanonicalSchema | null
+  fields: AgentDataTypeField[]
+  problems: DataTypeProblem[]
 }
 
 export interface AgentDataType {
@@ -958,10 +1074,25 @@ export interface AgentDataType {
   slug: string
   description: string | null
   fields: AgentDataTypeField[]
+  /** Canonical JSON Schema definition (``schema`` on the wire). */
+  schema?: CanonicalSchema | null
+  /** Version marker of the canonical definition. */
+  schema_version?: number
+  /** Whether the guided fields editor can fully display the definition. */
+  is_guided_representable?: boolean
+  /** Child-reference rows where this data type is the parent. */
+  child_references?: DataTypeChildReference[]
+  /** Number of child references (also present on non-expanded list rows). */
+  child_reference_count?: number
+  /** Parent data types referencing this type as a child. */
+  dependent_parents?: DataTypeParentReference[]
+  /** Expanded consumer usage (present on detail and ``?usage=true`` rows). */
+  usage?: DataTypeUsageInfo | null
   created_at: string
   updated_at: string
 }
 
+/** Legacy consumer reference shape (pre-change); kept for compatibility. */
 export interface ReferencingAgentType {
   id: string
   name: string
@@ -971,14 +1102,25 @@ export interface DataTypeCreate {
   name: string
   slug: string
   description?: string | null
-  fields: AgentDataTypeField[]
+  /** Guided field list. Required unless ``schema`` is supplied. */
+  fields?: AgentDataTypeField[]
+  /** Canonical definition (source view). When supplied it is authoritative. */
+  schema?: CanonicalSchema | string | null
 }
 
 export interface DataTypeUpdate {
   name?: string
   slug?: string
   description?: string | null
+  /** Guided field list. Required unless ``schema`` is supplied. */
   fields?: AgentDataTypeField[]
+  /** Canonical definition (source view). When supplied it is authoritative. */
+  schema?: CanonicalSchema | string | null
+}
+
+export interface DataTypeValidateSourceRequest {
+  /** Canonical definition (source view) to validate without persisting. */
+  schema?: CanonicalSchema | string | null
 }
 
 export interface DataTypeListResponse {
@@ -986,7 +1128,9 @@ export interface DataTypeListResponse {
   total: number
   page: number
   page_size: number
-  usage?: Record<string, number>
+  /** Expanded usage map keyed by data type id (``?usage=true``). */
+  usage?: Record<string, DataTypeUsageInfo>
+  /** Pre-change referencing map; superseded by ``usage`` but still readable. */
   referencing_agent_types?: Record<string, ReferencingAgentType[]>
 }
 
@@ -1003,6 +1147,8 @@ export interface AgentOutputResponse {
   validation_status: 'valid' | 'validation_error'
   raw_output: string | null
   created_at: string
+  /** Declared result type recorded at execution time (task 3.12). */
+  result_type?: string | null
 }
 
 export interface AgentOutputQueryParams {
@@ -1036,6 +1182,9 @@ export interface AutoOutputItem {
   agent_type_name: string | null
   output_preview: string | null
   created_at: string
+  /** Envelope facts resolved at read time (task 3.12/3.13). */
+  result_type?: string | null
+  validation_status?: string | null
 }
 
 // ── Agent Data ─────────────────────────────────────────────────────────────────
@@ -1579,10 +1728,16 @@ export interface AgentDraftComposition {
   /** SOPs attached to the agent, with binding order (mirrors sop_bindings). */
   sopBindings: SopBindingInput[]
   inputType: AgentInputType
+  /** Input contract data type id (typed input only; null = free prompt). */
+  inputDataTypeId: string | null
+  /** Legacy free-text input schema (read-only display; never rewritten). */
   inputSchema: Record<string, unknown> | null
+  /** Declared result type (explicit; legacy `auto` adapted to text/markdown). */
   outputType: AgentOutputType
   outputSchema: Record<string, unknown> | null
   outputDataTypeId: string | null
+  /** True when the stored result type is the legacy `auto` value. */
+  legacyAuto: boolean
   modelId: string | null
 }
 

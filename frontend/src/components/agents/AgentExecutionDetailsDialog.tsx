@@ -274,11 +274,19 @@ export function AgentExecutionDetailsDialog({
   const hasConversationHistory = !!conversationHistory && conversationHistory.length > 0
   const allTabs: TabDef[] = []
   if (hasResult) {
-    const outputType = outputDataAsRecord(session?.output_data)?.['__output_type'] as AgentOutputType | undefined
-    const label = outputType
-      ? `${t('agents.sessions.result', { defaultValue: 'Result' })}`
-      : t('agents.sessions.result', { defaultValue: 'Result' })
-    allTabs.push({ key: 'result', label, badge: outputType })
+    // Simplified vocabulary: the payload marker displays as `typed` or `text`
+    // only — legacy markers (auto/markdown/json) read as `text`.
+    const rawMarker = outputDataAsRecord(session?.output_data)?.['__output_type'] as string | undefined
+    const badgeType: 'typed' | 'text' | undefined = rawMarker
+      ? rawMarker === 'typed'
+        ? 'typed'
+        : 'text'
+      : undefined
+    allTabs.push({
+      key: 'result',
+      label: t('agents.sessions.result', { defaultValue: 'Result' }),
+      badge: badgeType,
+    })
   }
   if (hasExecutionLogs) {
     allTabs.push({ key: 'execution', label: t('agents.executionLogs.title', { defaultValue: 'Execution' }) })
@@ -374,13 +382,19 @@ export function AgentExecutionDetailsDialog({
   const outputRecord = outputDataAsRecord(session?.output_data)
   // Script-path sessions may store the final output as a raw string.
   const stringOutput = typeof session?.output_data === 'string' ? session.output_data : null
+  // Declared result type (task 5.12): the server envelope fact wins; the
+  // legacy `__output_type` marker is only a fallback. Never re-inferred from
+  // the payload's appearance.
   const outputType: AgentOutputType = (outputRecord?.['__output_type'] as AgentOutputType) ?? 'auto'
   const outputSchema = (outputRecord?.['__schema'] as Record<string, unknown> | undefined) ?? undefined
 
   // Extract typed output data type info
   const dataTypeId = (outputRecord?.['__data_type_id'] as string | undefined) ?? null
   const dataTypeName = (outputRecord?.['__data_type_name'] as string | undefined) ?? null
-  const validationStatus = (outputRecord?.['validation_status'] as 'valid' | 'validation_error' | undefined) ?? null
+  const validationStatus =
+    (session?.result_validation_status as 'valid' | 'validation_error' | 'not_applicable' | null | undefined) ??
+    (outputRecord?.['validation_status'] as 'valid' | 'validation_error' | undefined) ??
+    null
   const rawOutput = (outputRecord?.['raw_output'] as string | undefined) ?? null
 
   // ── Render ──────────────────────────────────────────────────────────────────
@@ -457,16 +471,12 @@ export function AgentExecutionDetailsDialog({
                         textTransform: 'uppercase',
                         letterSpacing: 0.3,
                         lineHeight: 1.4,
-                        bgcolor: tab.badge === 'markdown'
-                          ? '#EDE9FE'
-                          : tab.badge === 'typed'
-                            ? '#DBEAFE'
-                            : '#DCFCE7',
-                        color: tab.badge === 'markdown'
-                          ? '#7C3AED'
-                          : tab.badge === 'typed'
-                            ? '#1D4ED8'
-                            : '#15803D',
+                        bgcolor: tab.badge === 'typed'
+                          ? '#DBEAFE'
+                          : '#DCFCE7',
+                        color: tab.badge === 'typed'
+                          ? '#1D4ED8'
+                          : '#15803D',
                       }}
                     >
                       {tab.badge}
@@ -545,6 +555,7 @@ export function AgentExecutionDetailsDialog({
               <OutputTypeResultTab
                 outputType="typed"
                 outputData={typedOutput.field_values}
+                declaredResultType={typedOutput.result_type ?? 'typed'}
                 dataTypeId={typedOutput.data_type_id}
                 dataTypeName={typedOutput.data_type_name}
                 validationStatus={typedOutput.validation_status}
@@ -568,6 +579,7 @@ export function AgentExecutionDetailsDialog({
                 outputType={outputType}
                 outputData={stringOutput !== null ? { result: stringOutput } : outputRecord}
                 outputSchema={outputSchema}
+                declaredResultType={session?.declared_result_type ?? null}
                 dataTypeId={dataTypeId}
                 dataTypeName={dataTypeName}
                 validationStatus={validationStatus}

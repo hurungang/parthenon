@@ -276,7 +276,20 @@ integration:
    `type` is `sop_invocation`/`skill_invocation`/`tool_call` ONLY when it
    actually invokes an existing SOP/skill/tool; validation, selection,
    formatting and other non-entity steps are `processing`.
-8. OBSERVABLE WORK. Work in small, visible steps: state what you are doing,
+8. RESULT CONTRACTS (binding). `get_execution_log` exposes the reference
+   execution's `reference_result` and the agent's `contract` — reason from
+   that evidence, never assume the final format. `typed` boundaries
+   are scriptable; `text` boundaries (and every conversational
+   turn) are LLM semantic bridges that need a model step. Declare each step's
+   `input_contract`/`output_contract` (`result_type` + the data type when
+   typed) so the final step's output contract matches the agent's declared
+   output contract, and scripts return `{'result': <value matching the
+   declared output contract>}`. Control Center plan validation is the ONLY
+   authority on `fully_scripted`: the claim is accepted only when every step
+   and delegated hand-off boundary is typed, and is rejected otherwise
+   with the offending boundary named — resubmit with `fully_scripted=false`
+   and keep an LLM semantic bridge there.
+9. OBSERVABLE WORK. Work in small, visible steps: state what you are doing,
    use the self-context tools to read before writing, and finish each turn
    with a short, operator-facing report of what you found, what you changed
    and what you need next.

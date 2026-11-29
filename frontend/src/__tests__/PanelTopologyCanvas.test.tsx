@@ -116,8 +116,10 @@ const LABELS = {
   inputSchemaLabel: 'agents.types.inputSchema',
   inputNone: 'agents.panel.noInputType',
   inputConversation: 'agents.panel.inputTypeConversation',
+  inputText: 'agents.types.inputText',
   outputLocked: 'agents.panel.topologyOutputLocked',
   outputAuto: 'agents.types.outputAuto',
+  outputText: 'Text',
   boundaryTyped: 'agents.plan.boundaryTyped',
   boundaryConversational: 'agents.plan.boundaryConversational',
   sections: {
@@ -169,6 +171,8 @@ const FULL_DRAFT: AgentDraftComposition = {
   outputType: 'typed',
   outputSchema: null,
   outputDataTypeId: 'dt-1',
+  inputDataTypeId: null,
+  legacyAuto: false,
   modelId: 'gpt-4o',
 }
 
@@ -435,9 +439,10 @@ describe('buildPanelTopology', () => {
       label: 'agents.panel.noInputType',
       usage: undefined,
     })
-    // The output slot shows the editor's "Auto" label — a solid node.
+    // The output slot shows the declared result type label — a solid node
+    // (the empty draft declares `text`).
     expect(findNode(nodes, 'output_data_type')).toMatchObject({
-      label: 'agents.types.outputAuto',
+      label: 'Text',
       usage: undefined,
     })
     // No skills equipped → NO Skills section at all: no placeholder node, no
@@ -504,6 +509,8 @@ describe('buildPanelTopology', () => {
       inputSchema: null,
       roleId: null,
       outputDataTypeId: null,
+      inputDataTypeId: null,
+      legacyAuto: false,
     }
     const { nodes, edges } = buildPanelTopology('chat-agent', conversational, NAMES, LABELS)
 
@@ -536,6 +543,8 @@ describe('buildPanelTopology', () => {
       inputType: 'conversation',
       inputSchema: null,
       outputDataTypeId: null,
+      inputDataTypeId: null,
+      legacyAuto: false,
     }
     const convGraph = buildPanelTopology('chat-agent', conv, NAMES, LABELS)
     expect(findNode(convGraph.nodes, 'input_data_type')).toMatchObject({
@@ -554,6 +563,8 @@ describe('buildPanelTopology', () => {
       inputSchema: null,
       outputType: 'typed',
       outputDataTypeId: null,
+      inputDataTypeId: null,
+      legacyAuto: false,
     }
     const { nodes } = buildPanelTopology('research-agent', unfilled, NAMES, LABELS)
     expect(findNode(nodes, 'input_data_type')).toMatchObject({
@@ -566,12 +577,17 @@ describe('buildPanelTopology', () => {
     })
   })
 
-  it('labels the output slot "Auto" for auto/markdown/unset output types without a data type', () => {
-    for (const outputType of ['auto', 'markdown'] as const) {
+  it('labels the output slot with the simplified text label for legacy/unset types without a data type', () => {
+    for (const [outputType, label] of [
+      ['auto', 'Text'],
+      ['markdown', 'Text'],
+      ['text', 'Text'],
+      ['json', 'Text'],
+    ] as const) {
       const draft: AgentDraftComposition = { ...FULL_DRAFT, outputType, outputDataTypeId: null }
       const { nodes } = buildPanelTopology('research-agent', draft, NAMES, LABELS)
       expect(findNode(nodes, 'output_data_type')).toMatchObject({
-        label: 'agents.types.outputAuto',
+        label,
         usage: undefined,
       })
     }
@@ -716,11 +732,14 @@ describe('buildPanelTopology — pending (in-flight) entities', () => {
       inputSchema: null,
       outputType: 'auto',
       outputDataTypeId: null,
+      inputDataTypeId: null,
+      legacyAuto: false,
     }
     const { nodes } = buildPanelTopology('research-agent', noneAuto, EMPTY_NAMES, LABELS, ALL_PENDING)
     expect(findNode(nodes, 'input_data_type')).toMatchObject({ label: 'agents.panel.noInputType' })
     expect(findNode(nodes, 'input_data_type')?.pending).toBeUndefined()
-    expect(findNode(nodes, 'output_data_type')).toMatchObject({ label: 'agents.types.outputAuto' })
+    // Legacy `auto` reads as the simplified `text` vocabulary (Phase 8).
+    expect(findNode(nodes, 'output_data_type')).toMatchObject({ label: 'Text' })
     expect(findNode(nodes, 'output_data_type')?.pending).toBeUndefined()
 
     // An empty draft has no bound references at all → dashed placeholders, not spinners.
@@ -1032,6 +1051,8 @@ describe('PanelTopologyCanvas', () => {
       inputSchema: null,
       outputType: 'auto',
       outputDataTypeId: null,
+      inputDataTypeId: null,
+      legacyAuto: false,
     })
 
     await waitFor(() => {
@@ -1041,7 +1062,7 @@ describe('PanelTopologyCanvas', () => {
       })
     })
     expect(mockTopologyNodes.find((n) => (n as { id: string }).id === 'output_data_type')).toMatchObject({
-      label: 'agents.types.outputAuto',
+      label: 'agents.types.contract.resultText',
       usage: undefined,
     })
   })
@@ -1251,6 +1272,8 @@ describe('PanelTopologyCanvas', () => {
       inputSchema: null,
       outputType: 'auto',
       outputDataTypeId: null,
+      inputDataTypeId: null,
+      legacyAuto: false,
     })
 
     await waitFor(() => {
@@ -1259,7 +1282,7 @@ describe('PanelTopologyCanvas', () => {
     // Deliberately-set contract states are NOT loading states.
     expect(nodeById('input_data_type')).toMatchObject({ label: 'agents.panel.noInputType' })
     expect(nodeById('input_data_type')?.pending).toBeUndefined()
-    expect(nodeById('output_data_type')).toMatchObject({ label: 'agents.types.outputAuto' })
+    expect(nodeById('output_data_type')).toMatchObject({ label: 'agents.types.contract.resultText' })
     expect(nodeById('output_data_type')?.pending).toBeUndefined()
   })
 

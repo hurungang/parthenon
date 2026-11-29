@@ -15,6 +15,7 @@ from app.db.models.agents import (
     AgentJobStatus,
     AgentOutputType,
     AgentPlanStatus,
+    AgentResultValidationStatus,
     AgentTokenStatus,
     GuardrailConversationalContinuationPolicy,
     GuardrailConversationalTokenVisibilityMode,
@@ -44,6 +45,7 @@ from app.db.models.termination_request import (
     TerminationRequestStatus,
     TerminationScope,
 )
+from app.services.agents.io_contract import DeclaredResultType, describe_agent_contract
 
 _MIN_MAX_ITERATIONS = 1
 _MAX_MAX_ITERATIONS = 1000
@@ -469,6 +471,13 @@ class AgentJobStatusRead(BaseModel):
     triggered_by_user_name: str | None = None
     output_id: uuid.UUID | None = None  # FK to AgentOutput for typed outputs
     output_type: AgentOutputType | None = None  # Resolved from AgentType; None for legacy records
+    # Task 3.12/3.13: envelope facts surfaced as first-class fields so lists
+    # can filter without parsing the payload. ``declared_result_type`` is the
+    # recorded fact for new rows and is resolved through the read adapter for
+    # historical rows (auto → text, conversational → markdown); it is set by
+    # the session service as a transient attribute — never written back.
+    declared_result_type: str | None = None
+    result_validation_status: AgentResultValidationStatus | None = None
 
 
 class AgentJobRead(BaseModel):
@@ -491,6 +500,9 @@ class AgentJobRead(BaseModel):
     agent_type_name: str | None = None
     triggered_by_user_name: str | None = None
     output_id: uuid.UUID | None = None  # FK to AgentOutput for typed outputs
+    # Task 3.12/3.13: envelope facts (see AgentJobStatusRead).
+    declared_result_type: str | None = None
+    result_validation_status: AgentResultValidationStatus | None = None
 
 
 # ── A2A (Agent-to-Agent) Communication Schemas ────────────────────────────────
@@ -908,9 +920,17 @@ class AgentTypeCreate(BaseModel):
     system_instruction: str | None = None
     input_type: AgentInputType = AgentInputType.none
     input_schema: dict[str, Any] | None = None
-    output_type: AgentOutputType = AgentOutputType.auto
+    #: Required when ``input_type='text'`` — explains what to provide.
+    input_description: str | None = None
+    #: Declared result type. Omitted → ``text`` for task agents and
+    #: ``markdown`` (forced) for conversational agents. ``auto`` is rejected for
+    #: new configurations — the legacy value is readable, never selectable.
+    output_type: AgentOutputType | None = None
     output_schema: dict[str, Any] | None = None
     output_data_type_id: uuid.UUID | None = None
+    #: Optional input contract (non-conversational agents with input_type
+    #: ``typed``). Must resolve inside the calling tenant.
+    input_data_type_id: uuid.UUID | None = None
     sop_bindings: list[SopBindingCreate] = []
     skill_bindings: list[SkillBindingCreate] = []
     # System-provided agent types are seeded (never user-created); this
@@ -948,14 +968,6 @@ class AgentTypeCreate(BaseModel):
         )
         return self
 
-    @model_validator(mode="after")
-    def _validate_output_data_type(self) -> "AgentTypeCreate":
-        if self.input_type == AgentInputType.conversation and self.output_data_type_id is not None:
-            raise ValueError(
-                "output_data_type_id cannot be set when input_type is 'conversation'"
-            )
-        return self
-
 
 class AgentTypeUpdate(BaseModel):
     name: Annotated[
@@ -970,9 +982,11 @@ class AgentTypeUpdate(BaseModel):
     system_instruction: str | None = None
     input_type: AgentInputType | None = None
     input_schema: dict[str, Any] | None = None
+    input_description: str | None = None
     output_type: AgentOutputType | None = None
     output_schema: dict[str, Any] | None = None
     output_data_type_id: uuid.UUID | None = None
+    input_data_type_id: uuid.UUID | None = None
     sop_bindings: list[SopBindingCreate] | None = None
     skill_bindings: list[SkillBindingCreate] | None = None
     # System-provided agent types are protected from user-driven mutation;
@@ -1008,14 +1022,6 @@ class AgentTypeUpdate(BaseModel):
             )
         return self
 
-    @model_validator(mode="after")
-    def _validate_output_data_type(self) -> "AgentTypeUpdate":
-        if self.input_type == AgentInputType.conversation and self.output_data_type_id is not None:
-            raise ValueError(
-                "output_data_type_id cannot be set when input_type is 'conversation'"
-            )
-        return self
-
 
 class AgentTypeRead(BaseModel):
     model_config = {"from_attributes": True}
@@ -1031,10 +1037,31 @@ class AgentTypeRead(BaseModel):
     system_instruction: str | None
     input_type: AgentInputType
     input_schema: dict[str, Any] | None
+    input_description: str | None = None
     output_type: AgentOutputType
     output_schema: dict[str, Any] | None
     output_data_type_id: uuid.UUID | None = None
     output_data_type_name: str | None = None
+    plan_stale: bool = False
+    output_data_type_slug: str | None = None
+    input_data_type_id: uuid.UUID | None = None
+    input_data_type_name: str | None = None
+    input_data_type_slug: str | None = None
+    # ── resolved contract (task 2.7) ──────────────────────────────────────
+    #: Normalised declared result type (``auto`` reads as ``text`` for task
+    #: agents and ``markdown`` for conversational agents).
+    declared_result_type: DeclaredResultType = DeclaredResultType.text
+    is_conversational: bool = False
+    #: Legacy markers — present for pre-change rows; the stored values are
+    #: never rewritten.
+    legacy_contract: bool = False
+    legacy_reasons: list[str] = []
+    legacy_auto: bool = False
+    typed_without_data_type: bool = False
+    legacy_input_schema: bool = False
+    legacy_output_schema: bool = False
+    input_data_type_guided_representable: bool | None = None
+    output_data_type_guided_representable: bool | None = None
     sop_bindings: list[SopBindingResponse] = []
     skill_bindings: list[SkillBindingResponse] = []
     guardrail_max_iterations: int
@@ -1059,6 +1086,8 @@ class AgentTypeRead(BaseModel):
             plan: AgentPlanRead | None = None
             sop_bindings: list[SopBindingResponse] = []
             skill_bindings: list[SkillBindingResponse] = []
+            input_data_type = None
+            output_data_type = None
             try:
                 insp = sa_inspect(obj)
                 # Only access the plan relationship if it has already been loaded
@@ -1066,6 +1095,10 @@ class AgentTypeRead(BaseModel):
                     plan_orm = obj.plan
                     if plan_orm is not None:
                         plan = AgentPlanRead.model_validate(plan_orm)
+                if "input_data_type" not in insp.unloaded:
+                    input_data_type = obj.input_data_type
+                if "output_data_type" not in insp.unloaded:
+                    output_data_type = obj.output_data_type
                 # Extract binding data from loaded relationships
                 if "sop_bindings" not in insp.unloaded:
                     for b in obj.sop_bindings:
@@ -1092,6 +1125,15 @@ class AgentTypeRead(BaseModel):
             except Exception:
                 pass  # Relationship not loaded or inspect failed
 
+            contract_view = describe_agent_contract(
+                stored_result_type=obj.output_type,
+                input_type=obj.input_type,
+                input_schema=obj.input_schema,
+                output_schema=obj.output_schema,
+                input_data_type=input_data_type,
+                output_data_type=output_data_type,
+            )
+
             data = {
                 "id": obj.id,
                 "name": obj.name,
@@ -1104,14 +1146,28 @@ class AgentTypeRead(BaseModel):
                 "system_instruction": obj.system_instruction,
                 "input_type": obj.input_type,
                 "input_schema": obj.input_schema,
+                "input_description": obj.input_description,
                 "output_type": obj.output_type,
                 "output_schema": obj.output_schema,
                 "output_data_type_id": obj.output_data_type_id,
-                "output_data_type_name": (
-                    obj.output_data_type.name
-                    if "output_data_type" not in insp.unloaded
-                    and obj.output_data_type is not None
-                    else None
+                "output_data_type_name": contract_view.output_data_type.name,
+                "output_data_type_slug": contract_view.output_data_type.slug,
+                "input_data_type_id": obj.input_data_type_id,
+                "input_data_type_name": contract_view.input_data_type.name,
+                "input_data_type_slug": contract_view.input_data_type.slug,
+                "declared_result_type": contract_view.declared_result_type,
+                "is_conversational": contract_view.conversational,
+                "legacy_contract": contract_view.legacy,
+                "legacy_reasons": list(contract_view.legacy_reasons),
+                "legacy_auto": contract_view.legacy_auto,
+                "typed_without_data_type": contract_view.typed_without_data_type,
+                "legacy_input_schema": contract_view.legacy_input_schema,
+                "legacy_output_schema": contract_view.legacy_output_schema,
+                "input_data_type_guided_representable": (
+                    contract_view.input_data_type.guided_representable
+                ),
+                "output_data_type_guided_representable": (
+                    contract_view.output_data_type.guided_representable
                 ),
                 "sop_bindings": sop_bindings,
                 "skill_bindings": skill_bindings,

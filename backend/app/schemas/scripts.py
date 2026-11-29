@@ -315,7 +315,9 @@ class ExecutionReportRequest(BaseModel):
     script_version_id: uuid.UUID | None = None
     outcome: ScriptExecutionOutcome
     duration_ms: int | None = None
-    tools_invoked: list[dict[str, Any]] | None = None
+    # AR telemetry may report bare tool-name strings (sandboxed python_source)
+    # or {step, tool_name} dicts (declarative steps) — both accepted.
+    tools_invoked: list[dict[str, Any] | str] | None = None
     model_backed_steps_used: list[dict[str, Any]] | None = None
     session_id: uuid.UUID | None = None
     identity_parity_confirmed: bool | None = None

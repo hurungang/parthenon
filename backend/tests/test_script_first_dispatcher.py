@@ -584,7 +584,10 @@ class TestStringOutputPassthrough:
         )
 
         assert not called_llm
-        assert data_client.completed == ["hello world"]
+        # Task 3.5: the completion payload is the envelope; the rendered text
+        # is the business result under ``result``.
+        assert [env.result for env in data_client.completed] == ["hello world"]
+        assert all(env.producer.path.value == "fully_scripted" for env in data_client.completed)
 
     async def test_dict_result_kept_as_is(self):
         """Dict results (deterministic outputs) are stored as-is."""
@@ -617,7 +620,10 @@ class TestStringOutputPassthrough:
             run_llm=run_llm,
         )
 
-        assert data_client.completed == [{"a": 1}]
+        # Task 3.5 + vocabulary simplification: the completion payload is the
+        # envelope; under a ``text`` contract a deterministic dict result is
+        # serialised to its JSON string (one format per result everywhere).
+        assert [env.result for env in data_client.completed] == ['{"a": 1}']
 
 
 # ── fully_scripted dispatch gating (product decision) ─────────────────────────

@@ -77,7 +77,7 @@ async def test_on_llm_start_raises_when_iteration_limit_exceeded():
     with pytest.raises(GuardrailStop) as exc_info:
         await cb.on_llm_start(serialized={}, prompts=["hello"])
 
-    assert exc_info.value.reason == "iteration_limit"
+    assert exc_info.value.reason == "iteration_limit_exceeded"
 
 
 @pytest.mark.asyncio

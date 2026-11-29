@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Alert, Box, Chip, CircularProgress, Collapse, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
-import type { TFunction } from 'i18next'
 import type { AgentOutputType, AgentDataType } from '../../types'
 import { useDataType } from '../../hooks/useDataTypes'
 import { TypedOutputRenderer } from './TypedOutputRenderer'
@@ -9,19 +8,30 @@ import { ContentRenderer } from '../ContentRenderer'
 import { MarkdownRenderer } from '../common/MarkdownRenderer'
 import { MaximizableContent } from '../MaximizableContent'
 import { escapeHtml } from '../../utils/markdown'
+import {
+  resolveDisplayedResultType,
+  resultTypeBadge,
+  resultScriptabilityKey,
+  type DeclaredResultType,
+} from '../../utils/resultContract'
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
 interface OutputTypeResultTabProps {
+  /** The agent type's stored output type (legacy rows only — see 5.14). */
   outputType: AgentOutputType
   outputData: Record<string, unknown> | null
   outputSchema?: Record<string, unknown> | null
+  /** Server-declared envelope fact (task 3.12) — always wins when present. */
+  declaredResultType?: string | null
+  /** Conversational turns are always markdown. */
+  isConversational?: boolean
   /** When set, the typed output uses a data type schema for structured rendering */
   dataTypeId?: string | null
   /** Pre-resolved schema — if not provided, component will fetch by dataTypeId */
   dataTypeSchema?: AgentDataType | null
   /** Validation status for typed outputs (from AgentOutput.validation_status) */
-  validationStatus?: 'valid' | 'validation_error' | null
+  validationStatus?: 'valid' | 'validation_error' | 'not_applicable' | null
   /** Raw output text fallback for validation errors */
   rawOutput?: string | null
   /** Data type display name (for badge) */
@@ -29,35 +39,7 @@ interface OutputTypeResultTabProps {
 }
 
 // ── Badge config ──────────────────────────────────────────────────────────────
-
-interface BadgeStyle {
-  label: string
-  bg: string
-  color: string
-}
-
-function badgeForType(
-  outputType: AgentOutputType,
-  t: TFunction,
-  dataTypeName?: string | null,
-): BadgeStyle {
-  if (outputType === 'typed' && dataTypeName) {
-    return {
-      label: dataTypeName,
-      bg: '#DBEAFE',
-      color: '#1D4ED8',
-    }
-  }
-  switch (outputType) {
-    case 'markdown':
-      return { label: t('agents.agentType.outputMarkdown', { defaultValue: 'Markdown' }), bg: '#EDE9FE', color: '#7C3AED' }
-    case 'typed':
-      return { label: t('agents.agentType.outputTyped', { defaultValue: 'Typed' }), bg: '#DBEAFE', color: '#1D4ED8' }
-    case 'auto':
-    default:
-      return { label: t('agents.agentType.outputAuto', { defaultValue: 'Auto' }), bg: '#DCFCE7', color: '#15803D' }
-  }
-}
+// Badge styles live in utils/resultContract.ts (single origin, task 5.12).
 
 // ── JSON tree renderer (recursive, deterministic IDs) ─────────────────────────
 
@@ -204,6 +186,8 @@ export function OutputTypeResultTab({
   outputType,
   outputData,
   outputSchema,
+  declaredResultType,
+  isConversational,
   dataTypeId,
   dataTypeSchema: externalSchema,
   validationStatus,
@@ -219,24 +203,38 @@ export function OutputTypeResultTab({
   )
   const effectiveSchema = externalSchema ?? fetchedSchema ?? null
 
-  const badge = badgeForType(outputType, t, dataTypeName)
+  // ── Displayed result type (task 5.12/5.14) ─────────────────────────────────
+  // Server-declared envelope fact first; the payload `__output_type` marker
+  // and the legacy `auto → text|markdown` adaptation are fallbacks only. The
+  // payload's appearance is NEVER re-inferred.
+  const effectiveType: DeclaredResultType = useMemo(
+    () =>
+      resolveDisplayedResultType({
+        declared:
+          declaredResultType ??
+          (outputData?.['declared_result_type'] as string | null | undefined) ??
+          null,
+        marker: (outputData?.['__output_type'] as string | null | undefined) ?? null,
+        agentStoredType: outputType,
+        isConversational,
+      }),
+    [declaredResultType, outputData, outputType, isConversational],
+  )
+  const legacyAuto = !declaredResultType && outputType === 'auto'
+  const badge = resultTypeBadge(effectiveType, t, { legacyAuto, dataTypeName })
+  const scriptabilityKey = resultScriptabilityKey(effectiveType)
 
-  // ── Markdown source ──
-  const mdSource = useMemo(() => {
-    if (outputType !== 'markdown' || !outputData) return ''
+  // ── Plain-text extraction (text results — Claude content blocks or plain;
+  //     legacy cached `markdown` payloads keep their historical keys) ──
+  const textExtracted = useMemo(() => {
+    if (effectiveType !== 'text' || !outputData) return null
     return (
-      extractResultText(outputData['markdown']) ??
       extractResultText(outputData['result']) ??
-      JSON.stringify(outputData, null, 2)
+      extractResultText(outputData['content']) ??
+      extractResultText(outputData['markdown']) ??
+      null
     )
-  }, [outputType, outputData])
-
-  // ── Auto output text extraction (Claude content blocks or plain text) ──
-  // When result is content blocks or a plain string, render that text instead of raw JSON tree.
-  const autoExtractedText = useMemo(() => {
-    if (outputType !== 'auto' || !outputData) return null
-    return extractResultText(outputData['result']) ?? extractResultText(outputData['content']) ?? null
-  }, [outputType, outputData])
+  }, [effectiveType, outputData])
 
   // ── Typed field values ──
   // For typed outputs with schema, extract field_values from outputData
@@ -250,14 +248,14 @@ export function OutputTypeResultTab({
     return outputData
   }, [outputData])
 
-  // ── Typed JSON tree (fallback for typed without schema) ──
+  // ── JSON tree for typed results without a schema ──
   const jsonTreeHtml = useMemo(() => {
-    if (outputType !== 'typed') return ''
-    // Only render JSON tree if we have no schema (typed but without data type)
+    if (effectiveType !== 'typed') return ''
+    // Typed WITH a schema renders structurally; otherwise fall back to the tree.
     if (effectiveSchema) return ''
     jsonNodeCounter = 0
     return renderJsonValue(fieldValues, 0, 'root')
-  }, [outputType, fieldValues, effectiveSchema])
+  }, [effectiveType, fieldValues, effectiveSchema])
 
   // ── Schema tree ──
   const schemaTreeHtml = useMemo(() => {
@@ -319,11 +317,32 @@ export function OutputTypeResultTab({
             color: badge.color,
           }}
         />
-        {outputType === 'typed' && outputSchema && !effectiveSchema && (
+        {/* Scriptability hint (task 5.12): typed/json boundaries are
+            scriptable; text/markdown crossings need a semantic step. */}
+        <Chip
+          label={t(scriptabilityKey, {
+            defaultValue: scriptabilityKey.endsWith('scriptableBoundary')
+              ? 'Scriptable boundary'
+              : 'Semantic step — not scriptable',
+          })}
+          size="small"
+          variant="outlined"
+          data-testid="scriptability-hint"
+          sx={{ fontSize: 11, fontWeight: 500 }}
+        />
+        {effectiveType === 'typed' && outputSchema && !effectiveSchema && (
           <Chip
             label={t('executions.resultTab.validated', { defaultValue: 'Validated ✓' })}
             size="small"
             sx={{ fontSize: 11, bgcolor: '#F1F5F9', color: '#475569', fontWeight: 500 }}
+          />
+        )}
+        {validationStatus === 'valid' && effectiveType === 'typed' && (
+          <Chip
+            label={t('executions.resultTab.validationValid', { defaultValue: 'Validated ✓' })}
+            size="small"
+            data-testid="validation-valid-chip"
+            sx={{ fontSize: 11, bgcolor: '#F0FDF4', color: '#15803D', fontWeight: 600 }}
           />
         )}
         {showValidationError && (
@@ -360,28 +379,8 @@ export function OutputTypeResultTab({
         </Box>
       )}
 
-      {/* ── Markdown Output ── */}
-      {outputType === 'markdown' && (
-        <MaximizableContent title={t('agents.agentType.outputMarkdown', { defaultValue: 'Markdown' })}>
-          <MarkdownRenderer content={mdSource} sx={{
-            '& h2': { fontSize: 20, fontWeight: 700, color: 'text.primary', mb: 1.5, pb: 1, borderBottom: 2, borderColor: 'divider' },
-            '& h3': { fontSize: 16, fontWeight: 600, color: 'text.primary', mt: 2.5, mb: 1 },
-            '& h4': { fontSize: 14, fontWeight: 600, color: 'text.primary', mt: 2, mb: 1 },
-            '& p': { fontSize: 14, lineHeight: 1.65, mb: 1.25, color: 'text.primary' },
-            '& strong': { fontWeight: 700 },
-            '& ul, & ol': { pl: 3, mb: 1.5 },
-            '& li': { fontSize: 14, lineHeight: 1.65, mb: 0.5 },
-            '& code': { bgcolor: '#F1F5F9', px: 0.75, borderRadius: 0.5, fontSize: 13, fontFamily: 'monospace', color: '#C2410C' },
-            '& pre': { bgcolor: '#1E293B', color: '#E2E8F0', p: 2, borderRadius: 1, overflowX: 'auto', fontSize: 13, lineHeight: 1.5, mb: 1.5, '& code': { bgcolor: 'transparent', color: 'inherit', p: 0, fontSize: 13 } },
-            '& em': { fontStyle: 'italic', color: 'text.secondary' },
-            '& blockquote': { borderLeft: 4, borderColor: 'primary.main', pl: 2, py: 1, my: 1.5, bgcolor: '#EFF6FF', borderRadius: '0 4px 4px 0', fontStyle: 'italic', color: 'text.secondary' },
-            '& hr': { border: 'none', borderTop: 1, borderColor: 'divider', my: 2.5 },
-          }} />
-        </MaximizableContent>
-      )}
-
       {/* ── Typed Output (schema-based structured view) ── */}
-      {outputType === 'typed' && effectiveSchema && outputData && (
+      {effectiveType === 'typed' && effectiveSchema && outputData && (
         <Box>
           <Typography
             variant="caption"
@@ -407,7 +406,7 @@ export function OutputTypeResultTab({
       )}
 
       {/* ── Typed JSON Output (fallback when no schema) ── */}
-      {outputType === 'typed' && !effectiveSchema && outputData && (
+      {effectiveType === 'typed' && !effectiveSchema && outputData && (
         <Box>
           <Typography
             variant="caption"
@@ -514,8 +513,8 @@ export function OutputTypeResultTab({
         </Box>
       )}
 
-      {/* ── Auto Output ── */}
-      {outputType === 'auto' && (
+      {/* ── Text Output (rendered as markdown — covers legacy markdown/auto) ── */}
+      {effectiveType === 'text' && (
         <Box>
           <Typography
             variant="caption"
@@ -524,9 +523,9 @@ export function OutputTypeResultTab({
             {t('executions.resultTab.agentOutput', { defaultValue: 'Agent Output' })}
           </Typography>
           <MaximizableContent title={t('executions.resultTab.agentOutput', { defaultValue: 'Agent Output' })}>
-            {autoExtractedText ? (
+            {textExtracted ? (
               // Use ContentRenderer for auto content-type-aware rendering
-              <ContentRenderer mode="auto" content={autoExtractedText} />
+              <ContentRenderer mode="auto" content={textExtracted} />
             ) : (
               <Box
                 component="pre"

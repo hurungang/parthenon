@@ -62,6 +62,7 @@ const MOCK_OUTPUTS = {
       field_values: { title: 'Server down', severity: 'high' },
       validation_status: 'valid' as const,
       raw_output: null,
+      result_type: 'typed',
       created_at: '2026-01-15T10:00:00Z',
     },
     {
@@ -74,6 +75,7 @@ const MOCK_OUTPUTS = {
       field_values: null,
       validation_status: 'validation_error' as const,
       raw_output: 'Server issue detected',
+      result_type: 'typed',
       created_at: '2026-01-15T11:00:00Z',
     },
   ],
@@ -218,6 +220,45 @@ describe('AgentOutputsPage', () => {
       // The data types and agent types load quickly, but outputs are loading
       // We just verify it doesn't crash
       expect(screen.getByText('admin.agentOutputs.title')).toBeDefined()
+    })
+  })
+
+  it('shows result-type badges from the recorded envelope fact (task 5.13)', async () => {
+    const { AgentOutputsPage } = await import('../pages/agent-outputs/AgentOutputsPage')
+    render(<AgentOutputsPage />, { wrapper })
+    await waitFor(() => {
+      // Typed results render the data-type name badge (declared fact).
+      expect(screen.getByTestId('result-type-out-1')).toHaveTextContent('Incident Report')
+      expect(screen.getByTestId('result-type-out-2')).toHaveTextContent('Incident Report')
+      // Result Type column header is present.
+      expect(screen.getByText('admin.agentOutputs.columnResultType')).toBeDefined()
+    })
+  })
+
+  it('falls back to a legacy text badge when result_type is absent', async () => {
+    apiClientMock.get.mockImplementation((url: string) => {
+      if (url === '/data-types') return Promise.resolve({ data: MOCK_DATA_TYPES })
+      if (url === '/agents/types') return Promise.resolve({ data: MOCK_AGENT_TYPES })
+      if (url === '/agent-outputs') {
+        return Promise.resolve({
+          data: {
+            items: [{ ...MOCK_OUTPUTS.items[0], result_type: null }],
+            total: 1,
+            page: 1,
+            page_size: 20,
+          },
+        })
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`))
+    })
+    const { AgentOutputsPage } = await import('../pages/agent-outputs/AgentOutputsPage')
+    render(<AgentOutputsPage />, { wrapper })
+    await waitFor(() => {
+      // No recorded fact → the declared vocabulary falls back to the
+      // legacy-adapted text badge (never blank, never 'auto').
+      expect(screen.getByTestId('result-type-out-1')).toHaveTextContent(
+        'executions.resultTab.typeText',
+      )
     })
   })
 })

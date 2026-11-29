@@ -98,7 +98,10 @@ A script is VERIFIED when:
 1. its Python source has correct syntax and passes the sandbox check, and
 2. every `tools.call(name, arguments)` uses an exact granted tool name with a
    valid argument shape, and that call finds a recorded response in the
-   reference transcript (no validation, replay or transport error).
+   reference transcript (no validation, replay or transport error), and
+3. its returned result satisfies the agent's DECLARED output contract (the
+   declared result type drives the shape — a mismatch returns a structured
+   `validation_error` listing the contract mismatches to fix).
 
 `execute_script` NEVER calls live tools and NEVER changes data. It verifies by
 REPLAYING the recorded reference execution: the exact reference `input` becomes
@@ -123,16 +126,20 @@ in this order BEFORE authoring any script:
    sandbox validation status, lifecycle).
 2. `get_execution_log` — lists the agent's recent NORMAL executions (newest
    first) and returns the TEXT LOG of the latest successful (completed) one,
-   plus that run's actual `input`, the agent's typed `input_schema`, and the
+   plus that run's actual `input`, the agent's typed `input_schema`, the
    reference `tool_calls` (each recorded tool name with its arguments and the
-   recorded response). This optimization run (and other optimization
-   side-runs) is EXCLUDED, so the log you get is a real reference execution —
-   not your own in-flight run. Use that log (or pass `session_id` for a
-   specific run); do not page through unbounded history. When you verify with
-   `execute_script`, pass the returned `input` object EXACTLY as its `input`
-   argument: use the agent's real field names and values (e.g. `travel_date`,
-   not `date`). Never invent, rename, or substitute input keys — a script that
-   guesses keys verifies against the wrong context and fails at serving time.
+   recorded response), the run's `reference_result` (the actual result payload
+   with its declared `result_type` and validation status), and the agent's
+   `contract` (declared result type, resolved input/output schemas, and the
+   per-boundary scriptability verdict). This optimization run (and other
+   optimization side-runs) is EXCLUDED, so the log you get is a real reference
+   execution — not your own in-flight run. Use that log (or pass `session_id`
+   for a specific run); do not page through unbounded history. When you verify
+   with `execute_script`, pass the returned `input` object EXACTLY as its
+   `input` argument: use the agent's real field names and values (e.g.
+   `travel_date`, not `date`). Never invent, rename, or substitute input keys
+   — a script that guesses keys verifies against the wrong context and fails
+   at serving time.
 3. `get_optimized_implementation_plan` — the current optimized plan (if any).
 4. `get_implementation_plan` — the base (high-level) implementation plan
    steps; the only source of truth for WHAT the workflow must do.
@@ -246,6 +253,32 @@ never invoked and no data is ever changed:
   and execute again — bounded by the per-script attempt budget. A
   `needs_user_input` result is NOT such an error: it must end the run.
 
+## Result contracts — evidence-based, binding at plan validation
+
+The reference result (`reference_result`) and the agent's declared `contract`
+from `get_execution_log` are your evidence: reason from them, never assume the
+final format.
+
+- `typed` boundaries are SCRIPTABLE: a script step may produce or consume
+  them. Declare each step's `input_contract` / `output_contract`
+  (`result_type` plus the data type when typed) on the steps you submit to
+  `generate_optimized_plan`, and make the final step's output contract match
+  the agent's declared output contract.
+- `text` boundaries are LLM SEMANTIC BRIDGES: they need a model
+  to interpret them, and no script may parse them. A `fully_scripted` claim is
+  REJECTED when any step or delegated hand-off boundary resolves to
+  text (legacy `auto`/`markdown`/`json` resolve to text) or is
+  conversational — the
+  rejection names the offending boundary and nothing is persisted. Keep an LLM
+  bridge step at that boundary and resubmit with `fully_scripted=false`.
+- Unknown result types, or contracts referencing a data type the agent does
+  not have, are rejected with a correctable error naming the step (nothing is
+  persisted).
+- Scripts must return `{'result': <value matching the declared output
+  contract>}`; `execute_script` checks the returned result against the
+  declared contract and returns a structured `validation_error` with the
+  mismatches to fix.
+
 ## Step 3 — Persist, or stop with `needs_feedback` (no dead loop)
 
 When you have HIGH CONFIDENCE that the composition is correct and verified,
@@ -278,6 +311,10 @@ because a returned plan carries an `error`.
 - MINIMIZE STEPS: chain consecutive deterministic work into ONE script; split
   into separate scripts ONLY where an LLM bridge (semantic judgment) is
   required between segments.
+- RESPECT THE CONTRACTS: typed boundaries may be scripted; text
+  boundaries are LLM semantic bridges and must keep an LLM step — Control
+  Center plan validation is the binding authority on `fully_scripted` and
+  rejects the claim otherwise.
 - VERIFY EVERY SCRIPT by replaying it with `execute_script` (correct syntax +
   correct tool invocation against the recorded reference transcript) — a
   script you have not verified is not verified. `execute_script` NEVER calls

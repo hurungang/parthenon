@@ -37,6 +37,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AgentTypeForm,
   defaultAgentTypeFormValues,
+  agentTypeToFormValues,
+  validateAgentTypeContract,
   type AgentTypeFormValues,
 } from './AgentTypeForm'
 import { AgentJobLaunchDialog } from './AgentJobLaunchDialog'
@@ -156,6 +158,7 @@ export function AgentManagementPage() {
     const state = location.state as { openDialogFor?: string; editAgentType?: AgentType } | null
     if (state?.openDialogFor) {
       setDetailsDialogTypeId(state.openDialogFor)
+      setDetailsDialogInitialTab(1) // Plan Preview tab — regenerate from here
       // Clear the state so it doesn't reopen on next navigation
       navigate(location.pathname, { replace: true, state: {} })
     } else if (state?.editAgentType) {
@@ -180,30 +183,19 @@ export function AgentManagementPage() {
     // System agent types are backend-protected — refuse to open the editor.
     if (at.is_system) return
     setEditType(at)
-    setForm({
-      name: at.name,
-      description: at.description ?? '',
-      identity_id: at.identity_id ?? '',
-      role_id: at.role_id ?? '',
-      model_id: at.model_id ?? '',
-      system_instruction: at.system_instruction ?? '',
-      input_type: at.input_type,
-      input_schema: at.input_schema ? JSON.stringify(at.input_schema, null, 2) : '',
-      output_type: at.output_type,
-      output_schema: at.output_schema ? JSON.stringify(at.output_schema, null, 2) : '',
-      output_data_type_id: at.output_data_type_id ?? '',
-      sop_bindings: (at.sop_bindings ?? []).map((b) => ({ sop_id: b.sop_id, order: b.order })),
-      skill_bindings: (at.skill_bindings ?? []).map((b) => ({ skill_id: b.skill_id, order: b.order })),
-      guardrail_max_iterations: at.guardrail_max_iterations ?? 10,
-      guardrail_max_delegation_depth: at.guardrail_max_delegation_depth ?? 3,
-      guardrail_max_delegated_steps: at.guardrail_max_delegated_steps ?? 20,
-      guardrail_execution_timeout_seconds: at.guardrail_execution_timeout_seconds ?? 300,
-      guardrail_token_budget: rawTokenBudgetToK(at.guardrail_token_budget),
-      guardrail_token_enforcement_mode: at.guardrail_token_enforcement_mode ?? 'observe',
-      guardrail_token_fallback_mode: at.guardrail_token_fallback_mode ?? 'observe_and_log',
-      guardrail_conversational_token_visibility_mode: at.guardrail_conversational_token_visibility_mode ?? 'enabled',
-      guardrail_conversational_continuation_policy: at.guardrail_conversational_continuation_policy ?? 'allow',
-    })
+    setForm(
+      agentTypeToFormValues(at, {
+        guardrail_max_iterations: at.guardrail_max_iterations ?? 10,
+        guardrail_max_delegation_depth: at.guardrail_max_delegation_depth ?? 3,
+        guardrail_max_delegated_steps: at.guardrail_max_delegated_steps ?? 20,
+        guardrail_execution_timeout_seconds: at.guardrail_execution_timeout_seconds ?? 300,
+        guardrail_token_budget: rawTokenBudgetToK(at.guardrail_token_budget),
+        guardrail_token_enforcement_mode: at.guardrail_token_enforcement_mode ?? 'observe',
+        guardrail_token_fallback_mode: at.guardrail_token_fallback_mode ?? 'observe_and_log',
+        guardrail_conversational_token_visibility_mode: at.guardrail_conversational_token_visibility_mode ?? 'enabled',
+        guardrail_conversational_continuation_policy: at.guardrail_conversational_continuation_policy ?? 'allow',
+      }),
+    )
     setDialogError(null)
     setDialogOpen(true)
   }
@@ -222,6 +214,21 @@ export function AgentManagementPage() {
         setSaving(false)
         return
       }
+      const contractErrors = validateAgentTypeContract(form)
+      if (contractErrors.output_data_type_id || contractErrors.output_type) {
+        setDialogError(new Error(t('agents.types.contract.saveBlocked', {
+          defaultValue: 'Resolve the result-type contract before saving.',
+        })))
+        setSaving(false)
+        return
+      }
+      if (contractErrors.input_data_type_id || contractErrors.input_type || contractErrors.input_description) {
+        setDialogError(new Error(t('agents.types.contract.saveBlockedInput', {
+          defaultValue: 'Resolve the input contract before saving.',
+        })))
+        setSaving(false)
+        return
+      }
       const body = {
         name: form.name,
         description: form.description || null,
@@ -230,9 +237,14 @@ export function AgentManagementPage() {
         model_id: form.model_id || null,
         system_instruction: form.system_instruction || null,
         input_type: form.input_type,
-        input_schema: form.input_schema ? JSON.parse(form.input_schema) : null,
+        input_description: form.input_description.trim() || null,
+        // Legacy free-text schemas are never edited; when present they are
+        // NOT re-sent (undefined = key dropped) so the stored values stay
+        // untouched until the operator migrates them (task 5.14).
+        input_schema: form.legacy_input_schema ? undefined : null,
+        input_data_type_id: form.input_data_type_id || null,
         output_type: form.output_type,
-        output_schema: form.output_schema ? JSON.parse(form.output_schema) : null,
+        output_schema: form.legacy_output_schema ? undefined : null,
         output_data_type_id: form.output_data_type_id || null,
         sop_bindings: form.sop_bindings,
         skill_bindings: form.skill_bindings,

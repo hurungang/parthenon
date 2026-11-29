@@ -384,10 +384,9 @@ describe('AgentJobLaunchDialog', () => {
     )
 
     const note = await screen.findByTestId('stale-plan-note')
-    // The note explains staleness AND how to fix it (explicit regeneration in
-    // the Plan Preview tab) — it is not an action here.
-    expect(note.textContent).toContain('This plan is older than the current role definition.')
-    expect(note.textContent).toContain('agents.sessions.stalePlanHint')
+    // Single concise alert: plans outdated + excluded from this run
+    // (operator amendment — no per-definition breakdown, no action button).
+    expect(note.textContent).toContain('agents.sessions.plansStaleAlert')
     expect(screen.queryByTestId('plan-regenerate')).toBeNull()
 
     // Informational only: opening the dialog regenerates nothing.
@@ -427,5 +426,44 @@ describe('AgentJobLaunchDialog', () => {
       // Verify no dialogError/permission denied alert is shown
       expect(screen.queryByText('app.error')).toBeNull()
     })
+  })
+
+  // ── Phase 8: text input type ────────────────────────────────────────────────
+
+  it('renders a required textarea labelled by input_description for input_type=text and submits { text }', async () => {
+    const { AgentJobLaunchDialog } = await import('../pages/agents/AgentJobLaunchDialog')
+    defaultGetRouting()
+    const agentType = makeAgentType({
+      input_type: 'text',
+      input_description: 'Describe the incident you want triaged',
+    })
+    mockPost.mockResolvedValue({ data: { id: 'ses-1' } })
+
+    render(
+      <AgentJobLaunchDialog
+        open={true}
+        agentType={agentType}
+        onClose={onClose}
+        onLaunched={onLaunched}
+      />,
+      { wrapper },
+    )
+
+    const launchArea = (await screen.findByTestId('text-input-field')) as HTMLElement
+    const area = launchArea.querySelector('textarea') as HTMLTextAreaElement
+    expect(area).not.toBeNull()
+    // Empty submit is blocked.
+    expect(screen.getByText('agents.sessions.launch').closest('button')).toBeDisabled()
+    fireEvent.change(area, { target: { value: 'Disk full on host-7' } })
+    await act(async () => {
+      fireEvent.click(screen.getByText('agents.sessions.launch'))
+    })
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith('/agents/sessions', {
+        agent_type_id: 'at-1',
+        input_data: { text: 'Disk full on host-7' },
+      })
+    })
+    expect(onLaunched).toHaveBeenCalledWith('ses-1')
   })
 })

@@ -889,8 +889,16 @@ class PlanGenerationService:
         )
 
     @staticmethod
-    def _compute_config_hash(agent_type: AgentType) -> str:
-        """Compute a deterministic hash of the agent configuration inputs."""
+    def _compute_config_hash(
+        agent_type: AgentType,
+        data_type_stamps: list[str] | None = None,
+    ) -> str:
+        """Compute a deterministic hash of the agent configuration inputs.
+
+        ``data_type_stamps`` carries ``"<id>@<updated_at>"`` stamps for the
+        input/output data types the agent uses — a data type EDIT is a config
+        change and must invalidate previously generated plans.
+        """
         from sqlalchemy.orm import attributes
 
         state = attributes.instance_state(agent_type)
@@ -912,5 +920,47 @@ class PlanGenerationService:
             "|".join(skill_binding_ids),
             str(agent_type.system_instruction or ""),
         ]
+        # Data-type usage participates in the signature ONLY when the agent
+        # actually references one — legacy agents without data-type contracts
+        # keep their previously generated plan hashes.
+        dt_parts = [
+            str(getattr(agent_type, "input_data_type_id", None) or ""),
+            str(getattr(agent_type, "output_data_type_id", None) or ""),
+            "|".join(sorted(data_type_stamps or [])),
+        ]
+        if any(dt_parts):
+            parts.extend(dt_parts)
         raw = "|".join(parts)
         return hashlib.sha256(raw.encode()).hexdigest()
+
+    @staticmethod
+    async def compute_config_signature(
+        db: Any,
+        agent_type: AgentType,
+    ) -> str:
+        """Current config signature, including referenced data-type versions.
+
+        Async (reads the referenced data types for their content stamps) —
+        used by the staleness gates: a signature that differs from a stored
+        ``agent_config_hash`` means the plan predates the latest change.
+        """
+        from sqlalchemy import select
+
+        from app.db.models.agent_data_type import AgentDataType
+
+        stamps: list[str] = []
+        dt_ids = [
+            dt_id
+            for dt_id in (
+                getattr(agent_type, "input_data_type_id", None),
+                getattr(agent_type, "output_data_type_id", None),
+            )
+            if dt_id
+        ]
+        if dt_ids:
+            rows = await db.execute(
+                select(AgentDataType).where(AgentDataType.id.in_(dt_ids))
+            )
+            for row in rows.scalars():
+                stamps.append(f"{row.id}@{row.updated_at.isoformat()}")
+        return PlanGenerationService._compute_config_hash(agent_type, stamps)

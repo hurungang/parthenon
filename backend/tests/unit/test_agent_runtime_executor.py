@@ -14,6 +14,8 @@ import uuid
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.schemas.result_envelope import ResultEnvelope
+
 
 # ── Instantiation ──────────────────────────────────────────────────────────────
 
@@ -723,7 +725,13 @@ async def test_run_marks_completed_on_success():
 
     await executor.run(session_id, data_client)
 
-    data_client.mark_session_completed.assert_called_once_with(session_id, output)
+    # Task 3.2: the completion payload is the canonical result envelope — a
+    # legacy dict outcome is normalised into it.
+    data_client.mark_session_completed.assert_called_once()
+    envelope = data_client.mark_session_completed.call_args.args[1]
+    assert isinstance(envelope, ResultEnvelope)
+    assert envelope.result_type.value == "text"
+    assert envelope.producer.path.value == "llm"
 
 
 # ── Identity-role assignment validation ───────────────────────────────────────

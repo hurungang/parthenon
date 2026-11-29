@@ -22,6 +22,13 @@ class ResultRecordRead(BaseModel):
     payload: dict[str, Any]
     tags: list[str] | None
     created_at: datetime
+    # Task 3.12/3.13: envelope facts resolved at READ time from the record's
+    # content type (the write path already derived it from the declared
+    # result type). Historical rows resolve through the same read-time map —
+    # nothing is written back and no retroactive validation runs.
+    status: str | None = None
+    result_type: str | None = None
+    validation_status: str | None = None
 
 
 class SaveResultRequest(BaseModel):

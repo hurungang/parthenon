@@ -127,6 +127,24 @@ async def validate_client_internal(
         client.key_type.value,
     )
 
+    # Task 6.1 — resolved input contract on the client-facing config surface.
+    # Same resolver as everywhere else (the pure contract module); no
+    # management call is required beyond the client's own credential.
+    input_contract: dict | None = None
+    if agent_type.input_type != AgentInputType.conversation:
+        try:
+            from app.services.agents.input_contract_validation import (
+                resolve_input_contract_snapshot,
+            )
+
+            snapshot = await resolve_input_contract_snapshot(
+                db, agent_type, tenant_id=tenant_id
+            )
+            if snapshot.input_contract.present:
+                input_contract = snapshot.input_contract.as_dict()
+        except Exception as exc:  # noqa: BLE001 — exposure must never break auth
+            logger.warning("Input-contract exposure failed: %s", exc)
+
     return ClientValidateResponse(
         valid=True,
         client_id=client.id,
@@ -135,6 +153,7 @@ async def validate_client_internal(
         agent_type_name=agent_type.name,
         agent_type_input_type=agent_type.input_type.value,
         agent_type_input_schema=agent_type.input_schema,
+        input_contract=input_contract,
         key_type=client.key_type.value,
         white_label_theme=client.white_label_theme,
         allowed_origins=client.allowed_origins,

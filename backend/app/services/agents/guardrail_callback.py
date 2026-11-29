@@ -236,7 +236,7 @@ class GuardrailCallback(AsyncCallbackHandler):
             )
             logger.warning("GuardrailCallback: %s", msg)
             raise GuardrailStop(
-                reason="iteration_limit",
+                reason="iteration_limit_exceeded",
                 details={
                     "iteration_count": current_iter,
                     "max_iterations": max_iter,

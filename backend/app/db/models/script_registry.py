@@ -75,6 +75,9 @@ class FallbackTriggerReason(str, enum.Enum):
     output_validation_failure = "output_validation_failure"
     sandbox_violation = "sandbox_violation"
     resource_limit_exceeded = "resource_limit_exceeded"
+    # Phase 3.5: a script result that mismatches its declared step/output
+    # contract routes to the LLM path (never a run failure).
+    contract_mismatch = "contract_mismatch"
 
 
 class SandboxValidationStatus(str, enum.Enum):

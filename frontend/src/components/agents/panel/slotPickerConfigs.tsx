@@ -29,6 +29,7 @@ export type SlotDraftApi = Pick<
   | 'assignSop'
   | 'unassignSop'
   | 'setInputType'
+  | 'setInputDataType'
   | 'setInputSchema'
   | 'setOutputType'
   | 'setOutputDataType'
@@ -120,11 +121,12 @@ function reconcileMulti(
   }
 }
 
-/** Resolves the applied input data type by comparing composed JSON schemas. */
+/** Resolves the applied input data type (explicit id first, schema fallback). */
 function resolveAppliedInputDataType(
   draft: AgentDraftComposition,
   items: ResourcePickerItem[],
 ): string | null {
+  if (draft.inputDataTypeId) return draft.inputDataTypeId
   if (draft.inputType !== 'typed' || draft.inputSchema == null) return null
   const serialized = JSON.stringify(draft.inputSchema)
   const applied = items.find(
@@ -251,9 +253,13 @@ export const SLOT_PICKER_CONFIGS: Record<AgentEquipmentSlotId, SlotPickerConfig>
       return applied ? [applied] : []
     },
     apply: (draftApi, ids, items) => {
-      const dataType = items.find((item) => item.id === firstId(ids))?.dataType
+      const id = firstId(ids)
+      if (!id) return
+      const dataType = items.find((item) => item.id === id)?.dataType
       if (!dataType) return
       draftApi.setInputType('typed')
+      draftApi.setInputDataType(id)
+      // Legacy schema mirror (kept until the legacy column is retired).
       draftApi.setInputSchema(dataTypeToInputSchema(dataType))
     },
     createRequest: { kind: 'input_data_type' },

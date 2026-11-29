@@ -18,6 +18,37 @@ logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
 
 
+def _job_declared_result_type(job: AgentJob) -> str | None:
+    """Resolve a session row's declared result type at READ time (3.12/3.13).
+
+    The recorded envelope fact wins; a historical row resolves through the
+    single legacy read adapter (``resolve_stored_result_type`` — auto reads as
+    text for task agents, markdown for conversational agents, and the legacy
+    ``__output_type`` payload marker is respected). Pure derivation on the
+    loaded row: nothing is written back and no retroactive validation runs.
+    """
+    agent_type = getattr(job, "agent_type", None)
+    try:
+        from app.services.agents.io_contract import resolve_stored_result_type
+
+        declared = resolve_stored_result_type(
+            recorded=getattr(job, "result_type", None),
+            payload=getattr(job, "output_data", None),
+            stored_result_type=getattr(agent_type, "output_type", None),
+            input_type=getattr(agent_type, "input_type", None),
+            has_output_data_type=(
+                bool(getattr(agent_type, "output_data_type_id", None))
+                if agent_type is not None
+                else None
+            ),
+        )
+        return declared.value if declared is not None else None
+    except Exception:  # defensive: a read must never fail on resolution
+        logger.debug("Failed to resolve declared result type for session %s", getattr(job, "id", None))
+        recorded = getattr(job, "result_type", None)
+        return getattr(recorded, "value", None)
+
+
 @dataclass(frozen=True)
 class OptimizationGate:
     """Read-only plan/optimize preconditions for an agent type.
@@ -62,6 +93,9 @@ class OptimizationGate:
 #: explicit plan-generation endpoint (mirrored in frontend copy).
 REASON_CONVERSATIONAL_AGENT = "conversational_agent"
 REASON_NO_SUCCESSFUL_EXECUTION = "no_successful_execution"
+#: The agent configuration changed after the latest successful execution —
+#: the optimizer needs a fresh reference execution of the CURRENT config.
+REASON_CONFIG_CHANGED_SINCE_LAST_EXECUTION = "config_changed_since_last_execution"
 
 
 class AgentSessionService:
@@ -218,6 +252,39 @@ class AgentSessionService:
         )
         return int(result.scalar_one() or 0)
 
+    async def _last_successful_execution_at(
+        self, db: AsyncSession, agent_type_id: uuid.UUID
+    ) -> Any:
+        """Latest ``completed_at`` across completed executions (or None)."""
+        result = await db.execute(
+            select(func.max(AgentJob.completed_at))
+            .select_from(AgentJob)
+            .where(
+                AgentJob.agent_type_id == agent_type_id,
+                AgentJob.status == AgentJobStatus.completed,
+            )
+        )
+        return result.scalar_one()
+
+    @staticmethod
+    def _config_changed_at(agent_type: AgentType) -> Any:
+        """Latest touch across the agent configuration surface.
+
+        Covers the agent type row (instructions, data-type assignments,
+        output vocabulary), its SOP/skill bindings, and the content stamps of
+        the referenced data types where loaded.
+        """
+        stamps = [getattr(agent_type, "updated_at", None)]
+        for binding in (
+            getattr(agent_type, "sop_bindings", None) or []
+        ) + (getattr(agent_type, "skill_bindings", None) or []):
+            stamps.append(getattr(binding, "created_at", None))
+        input_dt = getattr(agent_type, "input_data_type", None)
+        output_dt = getattr(agent_type, "output_data_type", None)
+        for dt in (input_dt, output_dt):
+            stamps.append(getattr(dt, "updated_at", None))
+        return max((s for s in stamps if s is not None), default=None)
+
     async def get_optimization_gate(
         self,
         db: AsyncSession,
@@ -252,7 +319,6 @@ class AgentSessionService:
         successful = await self.count_successful_executions(db, agent_type_id)
 
         can_generate_plan = model_state.usable and not is_conversational
-        can_optimize = can_generate_plan and successful > 0
 
         reason: str | None = None
         reason_code: str | None = None
@@ -272,6 +338,30 @@ class AgentSessionService:
                 "this agent. Run the agent successfully first so the optimizer "
                 "has a real reference execution to learn from."
             )
+        else:
+            # A config change after the latest successful execution means the
+            # reference run predates the CURRENT instructions/bindings/data
+            # types — the optimizer must learn from a fresh run.
+            config_changed_at = self._config_changed_at(agent_type)
+            last_run_at = await self._last_successful_execution_at(
+                db, agent_type_id
+            )
+            if (
+                config_changed_at is not None
+                and last_run_at is not None
+                and config_changed_at > last_run_at
+            ):
+                reason_code = REASON_CONFIG_CHANGED_SINCE_LAST_EXECUTION
+                reason = (
+                    "This agent was changed after its latest successful "
+                    "execution. Run the agent once with the current "
+                    "configuration, then optimize so the optimizer learns "
+                    "from a reference execution of the CURRENT behaviour."
+                )
+
+        can_optimize = (
+            can_generate_plan and successful > 0 and reason_code is None
+        )
 
         # ── Conversation availability (additive; does NOT change can_optimize) ─
         # The optimization conversation is a mode of the agent itself, so it is
@@ -324,9 +414,16 @@ class AgentSessionService:
     async def _populate_agent_job_names(
         self, job: AgentJob, db: AsyncSession
     ) -> None:
-        """Set agent_type_name, triggered_by_user_name, and output_type on a single AgentJob."""
+        """Set agent_type_name, triggered_by_user_name, and output_type on a single AgentJob.
+
+        Also resolves the read-time envelope facts (tasks 3.12/3.13):
+        ``declared_result_type`` is the recorded fact for new rows and is
+        derived through the legacy read adapter for historical rows — a
+        transient attribute, never written back.
+        """
         job.agent_type_name = job.agent_type.name if job.agent_type else None
         job.output_type = job.agent_type.output_type if job.agent_type else None
+        job.declared_result_type = _job_declared_result_type(job)
         if job.triggered_by_user_id:
             identity_stmt = select(Identity).where(Identity.id == job.triggered_by_user_id)
             identity_result = await db.execute(identity_stmt)
@@ -383,6 +480,9 @@ class AgentSessionService:
             job.triggered_by_user_name = (
                 identity_map.get(job.triggered_by_user_id) if job.triggered_by_user_id else None
             )
+            # Task 3.12/3.13: read-time envelope facts (transient, never
+            # written back) so lists can filter on the declared result type.
+            job.declared_result_type = _job_declared_result_type(job)
 
         return jobs
 

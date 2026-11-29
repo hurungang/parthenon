@@ -4,6 +4,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
@@ -29,11 +30,12 @@ import PermissionDeniedAlert from '../../components/permissions/PermissionDenied
 import { useDataTypes, useDeleteDataType, fetchDataTypeUsage } from '../../hooks/useDataTypes'
 import { usePagination } from '../../hooks/usePagination'
 import { DataTypeFormDialog } from '../../components/agents/DataTypeFormDialog'
-import type { AgentDataType, ReferencingAgentType } from '../../types'
+import type { AgentDataType, DataTypeUsageInfo } from '../../types'
 
 /**
- * Data Types admin page — list, create, edit, delete data types
- * with pagination and delete-usage guard.
+ * Data Types admin page — list, create, edit, delete data types.
+ * Per row: field count, child-reference count, consumers ("Referenced by") and
+ * a legacy marker for definitions the guided editor cannot represent.
  */
 export function DataTypesPage() {
   const { t } = useTranslation()
@@ -51,11 +53,12 @@ export function DataTypesPage() {
 
   // Delete confirmation state
   const [deleteTarget, setDeleteTarget] = useState<AgentDataType | null>(null)
-  const [deleteUsageInfo, setDeleteUsageInfo] = useState<ReferencingAgentType[] | null>(null)
+  const [deleteUsage, setDeleteUsage] = useState<DataTypeUsageInfo | null>(null)
   const [deleteLoading, setDeleteLoading] = useState(false)
   const [deleteError, setDeleteError] = useState<unknown>(null)
 
   const items = dataTypesResponse?.items ?? []
+  const usageMap = dataTypesResponse?.usage ?? {}
 
   const handleOpenCreate = () => {
     setEditDataType(null)
@@ -76,16 +79,38 @@ export function DataTypesPage() {
     // Data is refreshed automatically via React Query cache invalidation
   }
 
+  /** Rendered text for the "Referenced by" cell of one row. */
+  const referencedBySummary = (dt: AgentDataType): string => {
+    const usage = dt.usage ?? usageMap[dt.id]
+    if (!usage) return '—'
+    const parts: string[] = []
+    const parentNames = usage.parent_data_types.map((p) => p.name)
+    if (parentNames.length > 0) parts.push(parentNames.join(', '))
+    const agentCount = usage.output_agent_types.length + usage.input_agent_types.length
+    if (agentCount > 0) parts.push(t('admin.dataTypes.agentTypesCount', { count: agentCount }))
+    if (usage.decision_tools.length > 0)
+      parts.push(t('admin.dataTypes.decisionToolsCount', { count: usage.decision_tools.length }))
+    return parts.length > 0 ? parts.join(' · ') : '—'
+  }
+
   const handleDeleteClick = async (dt: AgentDataType) => {
     setDeleteTarget(dt)
     setDeleteError(null)
-    setDeleteUsageInfo(null)
+    setDeleteUsage(null)
     try {
       const usage = await fetchDataTypeUsage(dt.id)
-      setDeleteUsageInfo(usage)
+      setDeleteUsage(usage)
     } catch {
-      // If usage fetch fails, allow delete without guard info
-      setDeleteUsageInfo([])
+      // If the usage fetch fails, still allow the flow — the server re-checks.
+      setDeleteUsage({
+        referencing_agent_types: [],
+        output_agent_types: [],
+        input_agent_types: [],
+        parent_data_types: [],
+        decision_tools: [],
+        child_references: [],
+        total_dependents: 0,
+      })
     }
   }
 
@@ -96,8 +121,9 @@ export function DataTypesPage() {
       setDeleteLoading(true)
       await deleteMutation.mutateAsync(deleteTarget.id)
       setDeleteTarget(null)
-      setDeleteUsageInfo(null)
+      setDeleteUsage(null)
     } catch (err) {
+      // A 409 here names the dependents — render it in the dialog.
       setDeleteError(err)
     } finally {
       setDeleteLoading(false)
@@ -106,11 +132,12 @@ export function DataTypesPage() {
 
   const handleCloseDelete = () => {
     setDeleteTarget(null)
-    setDeleteUsageInfo(null)
+    setDeleteUsage(null)
     setDeleteError(null)
   }
 
-  const isReferenced = (deleteUsageInfo ?? []).length > 0
+  const dependents = deleteUsage
+  const isReferenced = (dependents?.total_dependents ?? 0) > 0
 
   const total = dataTypesResponse?.total ?? items.length
 
@@ -147,6 +174,8 @@ export function DataTypesPage() {
                   <TableCell>{t('admin.dataTypes.name')}</TableCell>
                   <TableCell>{t('admin.dataTypes.slug')}</TableCell>
                   <TableCell>{t('admin.dataTypes.fieldCount')}</TableCell>
+                  <TableCell>{t('admin.dataTypes.childrenCount')}</TableCell>
+                  <TableCell>{t('admin.dataTypes.referencedByColumn')}</TableCell>
                   <TableCell>{t('app.createdAt')}</TableCell>
                   <TableCell>{t('app.actions')}</TableCell>
                 </TableRow>
@@ -154,20 +183,32 @@ export function DataTypesPage() {
               <TableBody>
                 {items.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} align="center">
+                    <TableCell colSpan={7} align="center">
                       {t('app.noData')}
                     </TableCell>
                   </TableRow>
                 ) : (
                   items.map((dt) => {
+                    const notRepresentable =
+                      dt.schema != null && dt.is_guided_representable === false
                     return (
-                      <TableRow key={dt.id}>
+                      <TableRow key={dt.id} data-testid={`data-type-row-${dt.slug}`}>
                         <TableCell>
                           <Typography fontWeight={500}>{dt.name}</Typography>
                           {dt.description && (
                             <Typography variant="body2" color="text.secondary" noWrap sx={{ maxWidth: 300 }}>
                               {dt.description}
                             </Typography>
+                          )}
+                          {notRepresentable && (
+                            <Chip
+                              size="small"
+                              color="warning"
+                              variant="outlined"
+                              sx={{ mt: 0.5 }}
+                              label={t('admin.dataTypes.legacyMarker')}
+                              data-testid={`legacy-marker-${dt.slug}`}
+                            />
                           )}
                         </TableCell>
                         <TableCell>
@@ -176,6 +217,12 @@ export function DataTypesPage() {
                           </Typography>
                         </TableCell>
                         <TableCell>{dt.fields.length}</TableCell>
+                        <TableCell data-testid={`children-count-${dt.slug}`}>
+                          {dt.child_reference_count ?? 0}
+                        </TableCell>
+                        <TableCell data-testid={`referenced-by-${dt.slug}`}>
+                          {referencedBySummary(dt)}
+                        </TableCell>
                         <TableCell>
                           {new Date(dt.created_at).toLocaleString()}
                         </TableCell>
@@ -230,7 +277,7 @@ export function DataTypesPage() {
         onSaved={handleSaved}
       />
 
-      {/* Delete Confirmation Dialog with Usage Guard */}
+      {/* Delete Confirmation Dialog with Named Dependents */}
       <Dialog
         open={!!deleteTarget}
         onClose={handleCloseDelete}
@@ -243,21 +290,76 @@ export function DataTypesPage() {
             <PermissionDeniedAlert error={deleteError} fallbackMessage={t('app.error')} />
           )}
 
-          {isReferenced ? (
-            <Box>
+          {isReferenced && dependents ? (
+            <Box data-testid="delete-blocked-dependents">
               <Alert severity="warning" sx={{ mb: 2 }}>
                 {t('admin.dataTypes.inUse')}
               </Alert>
-              <DialogContentText sx={{ mb: 1 }}>
-                {t('admin.dataTypes.referencedBy')}
-              </DialogContentText>
-              <Box component="ul" sx={{ mt: 0, pl: 2 }}>
-                {deleteUsageInfo!.map((ref) => (
-                  <li key={ref.id}>
-                    <Typography variant="body2">{ref.name}</Typography>
-                  </li>
-                ))}
-              </Box>
+              {dependents.parent_data_types.length > 0 && (
+                <>
+                  <DialogContentText sx={{ mb: 0.5 }}>
+                    {t('admin.dataTypes.parentDataTypes')}
+                  </DialogContentText>
+                  <Box component="ul" sx={{ mt: 0, pl: 2, mb: 1 }}>
+                    {dependents.parent_data_types.map((p) => (
+                      <li key={p.id}>
+                        <Typography variant="body2">
+                          {p.name} ·{' '}
+                          {p.fields
+                            .map((f) =>
+                              f.is_list
+                                ? t('admin.dataTypes.listOfField', { field: f.field_name })
+                                : f.field_name,
+                            )
+                            .join(', ')}
+                        </Typography>
+                      </li>
+                    ))}
+                  </Box>
+                </>
+              )}
+              {dependents.output_agent_types.length > 0 && (
+                <>
+                  <DialogContentText sx={{ mb: 0.5 }}>
+                    {t('admin.dataTypes.outputAgentTypes')}
+                  </DialogContentText>
+                  <Box component="ul" sx={{ mt: 0, pl: 2, mb: 1 }}>
+                    {dependents.output_agent_types.map((a) => (
+                      <li key={a.id}>
+                        <Typography variant="body2">{a.name}</Typography>
+                      </li>
+                    ))}
+                  </Box>
+                </>
+              )}
+              {dependents.input_agent_types.length > 0 && (
+                <>
+                  <DialogContentText sx={{ mb: 0.5 }}>
+                    {t('admin.dataTypes.inputAgentTypes')}
+                  </DialogContentText>
+                  <Box component="ul" sx={{ mt: 0, pl: 2, mb: 1 }}>
+                    {dependents.input_agent_types.map((a) => (
+                      <li key={a.id}>
+                        <Typography variant="body2">{a.name}</Typography>
+                      </li>
+                    ))}
+                  </Box>
+                </>
+              )}
+              {dependents.decision_tools.length > 0 && (
+                <>
+                  <DialogContentText sx={{ mb: 0.5 }}>
+                    {t('admin.dataTypes.decisionTools')}
+                  </DialogContentText>
+                  <Box component="ul" sx={{ mt: 0, pl: 2, mb: 1 }}>
+                    {dependents.decision_tools.map((d) => (
+                      <li key={d.id}>
+                        <Typography variant="body2">{d.name}</Typography>
+                      </li>
+                    ))}
+                  </Box>
+                </>
+              )}
             </Box>
           ) : (
             <DialogContentText>
@@ -274,6 +376,7 @@ export function DataTypesPage() {
             color="error"
             onClick={handleDeleteConfirm}
             disabled={isReferenced || deleteLoading}
+            data-testid="confirm-delete-button"
           >
             {deleteLoading ? t('app.saving') : t('app.delete')}
           </Button>

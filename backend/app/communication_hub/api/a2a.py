@@ -13,11 +13,26 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from app.schemas.agents import A2ARequest, A2AResponse
+from app.services.agents.io_contract import is_envelope_shaped
 from app.services.comm_hub.broker import MessageBroker
 from app.communication_hub.data_client import ControlCenterDataClient, ControlCenterDataError
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/internal/a2a", tags=["a2a"])
+
+
+def _failed_envelope_shaped(message: str, category: str = "internal_error") -> dict[str, Any]:
+    """Return a failed result in envelope shape (task 3.7).
+
+    A failed child yields ``status`` + ``error.message`` / ``error.category``
+    rather than a differently shaped error object. This synthesises only the
+    transport-level failure (a pre-execution failure never produced a child
+    envelope); a child that DID persist an envelope is relayed byte-identical.
+    """
+    return {
+        "status": "failed",
+        "error": {"message": message, "category": category},
+    }
 
 
 async def _wait_for_receiver_result(
@@ -73,9 +88,14 @@ async def _wait_for_receiver_result(
                     receiver_session_id,
                     failure.get("error"),
                 )
+                _message = failure.get("error") or "Receiver session failed"
                 return {
                     "status": "failed",
-                    "error": failure.get("error") or "Receiver session failed",
+                    "error": _message,
+                    # Task 3.7: the parent always receives envelope shape for a
+                    # failed child — synthesised here (transport-level failure,
+                    # no child envelope existed to relay).
+                    "output_data": _failed_envelope_shaped(_message),
                 }
 
             prev_is_waiting = is_waiting
@@ -187,19 +207,46 @@ async def _wait_for_receiver_result(
                         "A2A session %s: completed via pub/sub",
                         receiver_session_id,
                     )
+                    _output = content.get("output_data", {})
+                    if not _output and is_envelope_shaped(content):
+                        # The dispatched content itself IS the child envelope:
+                        # relay it byte-identical, no reshaping (task 3.7).
+                        _output = content
                     return {
                         "status": "completed",
-                        "output_data": content.get("output_data", {}),
+                        # The child's persisted envelope (payload) passes
+                        # through unchanged — byte-identical relay, no
+                        # interpretation (task 3.7).
+                        "output_data": _output,
                     }
                 if payload_status == "failed":
                     logger.info(
                         "A2A session %s: failed via pub/sub",
                         receiver_session_id,
                     )
+                    _failed_output = content.get("output_data") or {}
+                    if not _failed_output and is_envelope_shaped(content):
+                        _failed_output = content
+                    if is_envelope_shaped(_failed_output):
+                        # The child persisted a failure envelope: relay it
+                        # unchanged rather than reshaping the error (3.7).
+                        return {
+                            "status": "failed",
+                            "error": (
+                                (_failed_output.get("error") or {}).get("message")
+                                if isinstance(_failed_output.get("error"), dict)
+                                else content.get("error")
+                            )
+                            or "Receiver session failed",
+                            "output_data": _failed_output,
+                            "stop_category": content.get("stop_category"),
+                            "stop_reason": content.get("stop_reason"),
+                            "stop_details": content.get("stop_details"),
+                        }
                     return {
                         "status": "failed",
                         "error": content.get("error") or "Receiver session failed",
-                        "output_data": content.get("output_data", {}),
+                        "output_data": _failed_output,
                         "stop_category": content.get("stop_category"),
                         "stop_reason": content.get("stop_reason"),
                         "stop_details": content.get("stop_details"),
@@ -308,6 +355,14 @@ async def request_a2a(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail) from exc
         if "returned 400" in detail:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail) from exc
+        if "returned 422" in detail:
+            # Task 3.6: Control Center refused the delegated input against the
+            # child's input contract. Relay the structured body (field-level
+            # errors) unchanged — the Communication Hub interprets nothing.
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(exc.detail if exc.detail is not None else detail),
+            ) from exc
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail) from exc
 
     receiver_instance_id = str(prepared.get("receiver_instance_id"))

@@ -49,10 +49,10 @@ Testing is **assertion-first on observable outcomes**: a passing test must name 
 | Area | Why it is critical | What the tests must prove |
 |---|---|---|
 | Declared result type resolution | Every result must have exactly one declared type; a second inference path would recreate the original bug | Four explicit types resolve unchanged; unknown/absent values normalise deterministically |
-| Legacy `auto` | Existing agents must keep working with no operator action | Resolves to `text`; a markdown-looking body is **not** reclassified; an attached data type is surfaced as legacy and not enforced |
+| Legacy `auto` | Existing agents must keep working with no operator action | Task agents resolve to `text` and a markdown-looking body is **not** reclassified; conversational agents resolve to `markdown`; an attached data type is surfaced as legacy and not enforced |
 | Legacy `typed` without data type | Pre-existing invalid state must stay readable | Resolves to `text` on read; no write-back; row becomes saveable once an explicit value is chosen |
 | Legacy free-text schemas | No definition may be lost; enforcement must stop | `contract.source = legacy_schema`; may inform the prompt; never sent as provider structured output; never validated against |
-| Conversational restriction | Turns are semantic bridges, never typed boundaries | Only conversation input; `typed` rejected; selector not offered |
+| Conversational restriction | Turns are semantic bridges, never typed boundaries | Only conversation input; no result-type or data-type selector; effective type always `markdown`; any other stored value rejected |
 
 ### 2.2 Envelope producers
 
@@ -83,7 +83,7 @@ Testing is **assertion-first on observable outcomes**: a passing test must name 
 | Child reference (single + list) | The passenger-list use case | Child rows created with field name and list flag; expansion yields child properties in the resolved schema; two fields may reference the same child |
 | One-level rule | Keeps schemas reviewable; prevents unbounded nesting | Child that already has children is rejected; a data type already used as a child cannot gain children; message names the field |
 | Self-reference / cycles | The only expressible cycle | Rejected on save with a specific message |
-| Same-tenant rule | Tenant isolation is non-negotiable | Cross-tenant child rejected by the application rule and by the composite reference |
+| Same-tenant rule | Tenant isolation is non-negotiable | Cross-tenant child rejected by the application rule with a clear message; the DB projection does not enforce tenancy |
 | Delete protection | Silent deletion would orphan parents and agents | 409 names parent data types + field names, input agent types, output agent types, and decision tools; unreferenced delete still succeeds |
 | Parent deletion / rename survival | References are keyed by id | Deleting a parent removes only its own child rows; renaming a child leaves parents resolving unchanged |
 | Guided ↔ source views | The PRD's explicit no-silent-loss requirement | Same save path; switching tabs never mutates the draft; unrepresentable definitions preserved and flagged; invalid source rejected with a field path |
@@ -145,7 +145,7 @@ Scenario IDs are referenced by §5. All are WHEN/THEN; no implementation steps.
 - **S2 — legacy `auto`.** **WHEN** a stored legacy row with `output_type = auto` runs and produces a markdown-looking body, **THEN** the envelope reports `result_type = text`, `validation_status = not_applicable`, the body is rendered as text (not markdown, not JSON), any attached data type is labelled legacy and not enforced, and the stored `auto` value is unchanged after the read.
 - **S3 — legacy `typed` without data type.** **WHEN** a pre-change row stores `typed` with no output data type, **THEN** reads resolve `result_type = text`, the agent type detail opens without error and reports the legacy marker, and saving is possible only after an explicit result type is chosen.
 - **S4 — legacy free-text schema.** **WHEN** an agent type has `input_schema`/`output_schema` and no data type, **THEN** the resolved contract reports `contract.source = legacy_schema`, no structured-output schema is sent to the provider, no payload is validated against it, and the stored schema is byte-identical before and after the run.
-- **S5 — conversational agent.** **WHEN** a conversational agent is configured and a turn runs, **THEN** only `text`, `markdown`, or `json` can be stored, `typed` selection is unavailable and rejected by every write path, and the turn is classified as a non-scriptable boundary.
+- **S5 — conversational agent.** **WHEN** a conversational agent is configured and a turn runs, **THEN** no result-type or data-type setting is offered, every turn is declared `markdown` automatically, any other submitted result type is rejected by every write path, and the turn is classified as a non-scriptable boundary.
 - **S6 — unresolvable assignment.** **WHEN** an agent type references a data type that does not exist in the calling tenant, **THEN** the read/validation reports a reference error naming the identifier rather than returning a null contract, and no envelope is built from the missing contract.
 
 ### B. Envelope producers (S7–S17)
@@ -187,8 +187,8 @@ Scenario IDs are referenced by §5. All are WHEN/THEN; no implementation steps.
 
 - **S33 — typed without data type.** **WHEN** a create or update sets `typed` with no output data type, **THEN** the save is rejected with a message naming the output data type as the field to set, identically on REST, assistant-managed, and form paths.
 - **S34 — data type on non-typed.** **WHEN** an output data type is attached while the result type is `text`, `markdown`, or `json`, **THEN** the save is rejected rather than silently converting the result type to `typed`, and the form prevents the combination while showing why.
-- **S35 — conversational restrictions.** **WHEN** a conversational agent is created or updated, **THEN** `typed` and any data-type assignment are rejected, the input data-type selector is not offered, and `conversation` remains the only input type accepted.
-- **S36 — auto retirement.** **WHEN** a new configuration or an edit submits `auto`, **THEN** it is rejected with guidance to choose an explicit value; **WHEN** an existing `auto` row is opened, **THEN** it displays `text` with a legacy note, no `auto` option is selected or offered, and saving with an explicit value succeeds without changing any other stored field.
+- **S35 — conversational restrictions.** **WHEN** a conversational agent is created or updated, **THEN** the result-type and data-type selectors are not offered, the effective result type is `markdown`, `text`/`json`/`typed` and any data-type assignment are rejected, the input data-type selector is not offered, and `conversation` remains the only input type accepted.
+- **S36 — auto retirement.** **WHEN** a new configuration or an edit submits `auto`, **THEN** it is rejected with guidance to choose an explicit value; **WHEN** an existing task-agent `auto` row is opened, **THEN** it displays `text` with a legacy note; **WHEN** an existing conversational `auto` row is opened, **THEN** it displays `markdown` with no selector; no `auto` option is selected or offered, and saving succeeds without changing any other stored field.
 - **S37 — propagation without re-entry.** **WHEN** a data type used as input and output is edited, **THEN** the agent-type dialog preview, decision-tool schema, and result rendering reflect it on next load, invalidated queries refresh without a page reload, and the agent type was not re-saved.
 
 ### F. In-dialog contract preview (S38–S39)
@@ -243,7 +243,7 @@ Scenario IDs are referenced by §5. All are WHEN/THEN; no implementation steps.
 | 2 | Data type edited mid-run | The run uses its immutable snapshot; the change applies to the next run; no mid-run re-resolution | Otherwise a run could be validated against a schema it never received |
 | 3 | Legacy free-text schema that cannot be expressed faithfully | Stays readable and non-enforcing, flagged as legacy, operator migration note explains manual review; never blocked | Compatibility-over-purity is an explicit PRD constraint |
 | 4 | Same result, different content type across surfaces | One content type derived from the declared result type everywhere; typed/JSON is JSON, text is text | The original defect was one result described as text in one surface and JSON in another |
-| 5 | Tenant scoping on child references and assignments | Application rule plus composite reference; foreign identifiers are errors, never nulls | A silent null would look like "no contract" rather than a misconfiguration |
+| 5 | Tenant scoping on child references and assignments | Application rule; foreign identifiers are errors, never nulls | A silent null would look like "no contract" rather than a misconfiguration |
 | 6 | Migration ordering | Structure revision (inert, nullable/defaulted) → backfill → readers prefer canonical definition; enum values exist before any writer persists them | Out-of-order deployment would make the running application read a definition that does not exist yet |
 | 7 | Migration rollback | Both migrations reversible; downgrade leaves legacy columns/values untouched; new enum values may remain unused (harmless); re-upgrade succeeds | A failed deployment must not destroy definitions or history |
 | 8 | Large lists (input payload and result payload) | Validation runs once per result; list rows and array items are validated without per-field round trips; UI remains operable | A passenger-list contract is the headline use case, not an exotic case |
@@ -344,6 +344,41 @@ Status legend: `[ ]` planned, to be ticked when the referenced scenario passes i
 
 Paths follow `easyspec-config.yaml` → `source.tests`. Existing suites are extended where the tech-spec's "Tests to extend" map names them; new files follow the folder's existing naming style (`test_<feature>.py`, `PascalCase.test.tsx`, `kebab-case.spec.ts`).
 
+### 6.0 Implemented test files (post-implementation)
+
+Implemented and passing during `/es-change-apply` (counts from the phase runs):
+
+| Layer | File | Status | Covers |
+|---|---|---|---|
+| Backend | `backend/tests/db/test_unified_agent_io_contract_migration.py` | **New — implemented** | Migration verification (information_schema columns, enum labels incl. text/json, validation-status enum, FK actions child-restrict/parent-cascade, no composite tenant reference by design, backfill presence/versioning, AgentOutput backfill) + revision `a7c2e9b4d1f8` legacy-input conversion (every typed agent has an input contract, provenance-marked data types, verbatim `pattern`/`minimum` survival, free-prompt rows not converted) |
+| Backend | `backend/tests/test_data_types_canonical.py` | **New** | S22–S32: canonical schema round-trip, child rules, list fields, delete protection, drift repair |
+| Backend | `backend/tests/test_agent_io_contract.py` | **New** | S1–S6, S33–S37: contract resolution matrix, legacy adapter, invariants, scriptability, envelope models |
+| Backend | `backend/tests/api/v1/internal/test_agent_context_contract_snapshot.py` | **New** | S7/S31: context snapshot + deprecated aliases + no secrets |
+| Backend | `backend/tests/agent_runtime/test_runtime_output_envelope.py` | **New** | S7–S12: LLM envelope producers (text/markdown/json/typed) |
+| Backend | `backend/tests/agent_runtime/test_script_step_contracts.py` | **New** | S13–S14: fully-scripted step contracts, mismatch → fallback |
+| Backend | `backend/tests/agent_runtime/test_delegation_envelope_contract.py` | **New** | S15–S16: delegation envelope, child input validation, no session on invalid input |
+| Backend | `tests/communication_hub/test_a2a_envelope_passthrough.py` | **New** | S17: CH pass-through (completed + failed), no stored state |
+| Backend | `backend/tests/api/v1/internal/test_session_envelope_persistence.py` | **New** | S18: CC persists result_type + validation_status; termination guard; legacy clients |
+| Backend | `backend/tests/agent_runtime/test_failed_run_envelope.py` | **New** | S19: failed/terminated envelopes, error categories, stop attribution |
+| Backend | `backend/tests/agent_runtime/test_conversation_turn_envelope.py` | **New** | S20: conversational envelope (markdown fixed, internal-only) |
+| Backend | `backend/tests/api/v1/internal/test_result_envelope_read_paths.py` | **New** | S21: read paths + backward-compat read adapter |
+| Backend | `backend/tests/test_optimization_contract_integration.py` | **New** | S49–S55: reference result + contract exposure, step-contract validation, fully_scripted binding authority, replay contract check |
+| Backend | `backend/tests/test_phase6_third_party_decision_parity.py` | **New** | S46–S48: input contract exposure, submit validation, envelope poll, decision-tool schema/parity |
+| Backend | `backend/tests/test_contract_matrix_regression.py` | **New** | S1–S6/S33–S37 (7.1): full matrix + legacy states through the API |
+| Backend | `backend/tests/test_cross_surface_consistency.py` | **New** | S18–S21 (7.2): one result/shape/content type across surfaces |
+| Backend | `backend/tests/test_service_segregation_structure.py` | **New** | S56–S59 (7.4): structural segregation incl. pure contract module |
+| Frontend | `frontend/src/__tests__/DataTypeFormDialog.test.tsx`, `DataTypesPage.test.tsx`, `useDataTypes.test.tsx` | **Extended/New** | S22–S32 UI: tabs, source mode, child/list editing, blocked delete, invalidation |
+| Frontend | `frontend/src/__tests__/AgentTypeForm.test.tsx`, `AgentManagementPage.test.tsx` | **Extended** | S33–S39: result-type radios, conversational fixed markdown, legacy auto |
+| Frontend | `frontend/src/__tests__/StructuredInputForm.test.tsx` | **New** | S40–S45: derived structured form, child rows, validation |
+| Frontend | `frontend/src/__tests__/OutputTypeResultTab.test.tsx`, `AgentOutputsPage.test.tsx` | **Extended** | S12/S18–S21 UI: envelope rendering, result-type badge, validation fallback |
+| E2E | `e2e/tests/unified-io-contract.spec.ts` | **New — authored; run blocked by environment** | 4 full journeys: data type editor, agent contract form, structured launch, envelope rendering |
+| E2E | `e2e/tests/unified-io-contract.real-backend.spec.ts` | **New — authored; gated on REAL_API_TOKEN** | DB-change policy: real-backend data-type CRUD round-trip |
+
+**Scenario audit (S1–S61):** every scenario group maps to at least one implemented suite. The only plan-named file not created as planned is `backend/tests/db/test_unified_agent_io_contract_migration.py`, which WAS created (above) — the earlier per-phase runs verified migrations manually via the runbook and alembic probes. No scenario is left without automated coverage at unit/integration level.
+
+**Known E2E execution block (environment, not product):** during the apply session the local machine degraded severely — `page.goto('http://localhost:5173/...')` never reached `load` (nor `domcontentloaded`) within 90s, and the PRE-EXISTING `e2e/tests/data-types-crud.spec.ts` fails identically at the same step, proving the block is environmental. The specs are authored and must be executed once the dev server/machine is stable.
+
+
 ### Backend — unit (pure logic)
 
 | File | Status | Focus |
@@ -383,7 +418,7 @@ Paths follow `easyspec-config.yaml` → `source.tests`. Existing suites are exte
 
 | File | Status | Focus |
 |---|---|---|
-| `backend/tests/db/test_unified_agent_io_contract_migration.py` | **New** | `information_schema` checks: new `agent_data_types.schema`/`schema_version`/`is_guided_representable`, `agent_types.input_data_type_id`, `agent_jobs.result_type`/`result_validation_status`, `agent_outputs.result_type`, child-reference table columns; nullability/defaults match the additive contract; FK actions (child side restricts, parent side cascades); tenant-scoped unique constraint present; indexes on (tenant, result type) and (tenant, validation status); enum labels for declared result type and validation status; **negative constraint inserts** (cross-tenant child reference, duplicate parent+field, deleting a referenced child); backfill derived definitions; idempotent second run; downgrade then upgrade round-trip; legacy columns and values preserved |
+| `backend/tests/db/test_unified_agent_io_contract_migration.py` | **New** | `information_schema` checks: new `agent_data_types.schema`/`schema_version`/`is_guided_representable`, `agent_types.input_data_type_id`, `agent_jobs.result_type`/`result_validation_status`, `agent_outputs.result_type`, child-reference table columns; nullability/defaults match the additive contract; FK actions (child side restricts, parent side cascades); tenant-scoped unique constraint present; indexes on (tenant, result type) and (tenant, validation status); enum labels for declared result type and validation status; **negative constraint inserts** at the service layer for cross-tenant child references (DB intentionally does not enforce tenancy on this projection) and at the DB layer for duplicate parent+field and deleting a referenced child; backfill derived definitions; idempotent second run; downgrade then upgrade round-trip; legacy columns and values preserved |
 | `backend/tests/db/test_agent_type_text_json_enum_migration.py` | **New** (may be merged into the file above if the revision is single-purpose) | Enum additive behaviour: old labels still valid, new labels present, no OID recreation of existing enums |
 | `backend/tests/db/test_drop_execution_mode_migration.py` | Nearest-pattern reference | Real-Postgres, skip-gated migration test pattern to follow |
 | `backend/tests/db/test_model_provider_enum_migration.py` | Nearest-pattern reference | Enum/column `information_schema` assertion style |
@@ -452,7 +487,7 @@ Two additive revisions on pre-change head **`7b1e4c2d9f03`** (verified as the cu
 | 4 | Session columns | `agent_jobs.result_type` and `result_validation_status` exist and are nullable; validation-status enum has exactly `not_applicable`, `valid`, `validation_error` | `information_schema` + enum label assertions |
 | 5 | Output column | `agent_outputs.result_type` exists, nullable at this stage (backfill fills it) | `information_schema` |
 | 6 | Child-reference entity | Table exists with tenant, parent, child, field name, list flag, timestamp; both FKs declared; tenant-scoped unique constraint on (parent, field name); child-side reference prevents deleting a referenced child; parent-side rows disappear with the parent | `information_schema` + FK action assertions |
-| 7 | Same-tenant composite reference | The (data type id, tenant) uniqueness the composite reference points at exists | `information_schema.table_constraints` |
+| 7 | Same-tenant child reference (application rule) | A cross-tenant child save is rejected by the API with a clear message; no projection row is written | Data-type API integration test; `information_schema` confirms the projection FKs/unique exist |
 | 8 | Indexes | Indexes for (tenant, result type) and (tenant, validation status) exist on sessions; filtering queries use them | `information_schema.indexes` / query plan assertion |
 | 9 | Negative constraint tests | Inserting a child reference whose child tenant differs from the parent tenant fails; a duplicate (parent, field name) fails; deleting a referenced child fails | direct constraint-violation tests |
 | 10 | Inertness | With the structure revision applied but before any reader prefers the canonical definition, existing data-type/agent-type/output list endpoints still respond successfully | API smoke in the same suite |

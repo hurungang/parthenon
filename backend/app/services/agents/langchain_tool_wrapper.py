@@ -318,6 +318,22 @@ def _guardrail_depth(guardrail_state: Any | None, attribute: str) -> int:
     return value if isinstance(value, int) else 0
 
 
+def _is_envelope_payload(payload: Any) -> bool:
+    """Whether a delegation wait result's payload is a serialised envelope.
+
+    Structural check only (delegates to the pure contract module's
+    ``is_envelope_shaped``): the tool returns the child's envelope with its
+    declared result type when present, and keeps the legacy bare-payload
+    behaviour for children recorded before the change.
+    """
+    try:
+        from app.services.agents.io_contract import is_envelope_shaped
+
+        return is_envelope_shaped(payload)
+    except Exception:  # pragma: no cover — the envelope shape check never blocks
+        return isinstance(payload, dict) and "envelope_version" in payload
+
+
 def build_langchain_tools_for_ar_path(
     tool_definitions: list[dict[str, Any]],
     comm_hub_client: Any,
@@ -668,23 +684,67 @@ def build_langchain_tools_for_ar_path(
                             pass
 
                         # Accumulate child token usage into parent guardrail state.
+                        # The child result is an envelope (task 3.6): token usage
+                        # rides ``producer.telemetry.guardrail_usage``; the legacy
+                        # payload location stays supported for old children.
                         if guardrail_state is not None and _wait_result.get("status") == "completed":
-                            _child_usage = (
-                                _wait_result
-                                .get("output_data", {})
-                                .get("guardrail_usage", {})
-                                .get("token_usage_current_session", 0)
-                            )
+                            _child_output = _wait_result.get("output_data") or {}
+                            _child_usage: Any = 0
+                            if isinstance(_child_output, dict):
+                                _producer = _child_output.get("producer")
+                                if isinstance(_producer, dict):
+                                    _telemetry = _producer.get("telemetry")
+                                    if isinstance(_telemetry, dict):
+                                        _guardrail = _telemetry.get("guardrail_usage")
+                                        if isinstance(_guardrail, dict):
+                                            _child_usage = _guardrail.get(
+                                                "token_usage_current_session", 0
+                                            )
+                                if not _child_usage:
+                                    # Legacy (pre-envelope) child payload.
+                                    _child_usage = (
+                                        _child_output
+                                        .get("guardrail_usage", {})
+                                        .get("token_usage_current_session", 0)
+                                        if isinstance(_child_output.get("guardrail_usage"), dict)
+                                        else 0
+                                    )
                             if isinstance(_child_usage, (int, float)) and _child_usage > 0:
                                 guardrail_state.token_usage_current_session += int(_child_usage)
 
-                        # Return only the sub-agent's clean output_data to the LLM
+                        # Return the child's persisted ENVELOPE to the parent
+                        # (task 3.6): status, declared result type, result,
+                        # contract identity and producer metadata — so the
+                        # parent sees the declared type instead of a bare dump
+                        # of the child's business payload. Legacy children that
+                        # persisted a pre-envelope payload keep the old shape.
                         _final_status = _wait_result.get("status", "")
                         _output = _wait_result.get("output_data") or {}
+                        _is_envelope = _is_envelope_payload(_output)
                         if _final_status == "completed":
                             _tool_response = json.dumps(_output) if isinstance(_output, (dict, list)) else str(_output)
+                        elif _is_envelope:
+                            # Failed child: relay its failure envelope
+                            # (status + error block) instead of a differently
+                            # shaped error object (task 3.7 alignment).
+                            _tool_response = json.dumps(_output)
                         else:
                             _tool_response = json.dumps({"error": _wait_result.get("error", f"Delegation {_final_status}"), "status": _final_status})
+
+                        # Declared-type classification of the boundary without
+                        # payload inspection: the envelope's result type and,
+                        # when typed, the contract's data-type identity.
+                        _envelope_result_type: str | None = None
+                        _declared_type: str | None = None
+                        if _is_envelope and isinstance(_output, dict):
+                            _rt = _output.get("result_type")
+                            _envelope_result_type = _rt if isinstance(_rt, str) else None
+                            _contract = _output.get("contract")
+                            if isinstance(_contract, dict):
+                                _declared_type = (
+                                    _contract.get("data_type_name")
+                                    or _contract.get("data_type_slug")
+                                ) or None
 
                         # Log the exact string being returned to the parent LLM so we can
                         # distinguish LLM re-delegation decisions from response delivery failures.
@@ -701,6 +761,8 @@ def build_langchain_tools_for_ar_path(
                                     "delegation_target": slug,
                                     "status": _final_status,
                                     "response_preview": _tool_response[:1000],
+                                    "result_type": _envelope_result_type,
+                                    "declared_type": _declared_type,
                                 },
                             )
                         except Exception:

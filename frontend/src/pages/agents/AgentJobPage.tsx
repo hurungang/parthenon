@@ -605,21 +605,19 @@ export function AgentJobPage({ sessionId: sessionIdProp, hideResults = false, hi
             <OutputTypeResultTab
               outputType="typed"
               outputData={typedOutput.field_values}
+              declaredResultType={typedOutput.result_type ?? 'typed'}
               dataTypeId={typedOutput.data_type_id}
               validationStatus={typedOutput.validation_status}
               rawOutput={typedOutput.raw_output}
               dataTypeName={typedOutput.data_type_name}
             />
-          ) : typeof session.output_data === 'object' &&
-          'markdown' in session.output_data &&
-          typeof session.output_data.markdown === 'string' ? (
-            <Box
-              sx={{
-                '& p': { mb: 1 },
-                '& code': { fontFamily: 'monospace', bgcolor: 'grey.100', px: 0.5, borderRadius: 0.5 },
-                '& pre': { bgcolor: 'grey.100', p: 2, borderRadius: 1, overflow: 'auto' },
-              }}
-              dangerouslySetInnerHTML={{ __html: session.output_data.markdown }}
+          ) : typeof session.output_data === 'object' ? (
+            // Envelope-backed rendering: the declared type comes from the
+            // session (server fact), never from the payload's appearance.
+            <OutputTypeResultTab
+              outputType="auto"
+              outputData={session.output_data as Record<string, unknown>}
+              declaredResultType={session.declared_result_type ?? null}
             />
           ) : (
             <Box

@@ -45,19 +45,51 @@ class AgentIdentityStatus(str, enum.Enum):
 
 
 class AgentInputType(str, enum.Enum):
-    """How an agent accepts input."""
+    """How an agent accepts input.
+
+    ``text`` was added by the vocabulary simplification amendment: free-text
+    input described by a required ``input_description``.
+    """
 
     none = "none"
     typed = "typed"
     conversation = "conversation"
+    text = "text"
 
 
 class AgentOutputType(str, enum.Enum):
-    """How an agent produces output."""
+    """Declared result type of an agent type (stored in ``output_type``).
+
+    Product/API vocabulary: "declared result type". The column is still named
+    ``output_type`` for backward compatibility — do not rename it.
+
+    Simplified vocabulary (operator amendment): ``typed`` and ``text`` are the
+    only values a new or edited configuration may hold; ``text`` covers what
+    ``markdown`` used to. ``auto``, ``markdown`` and ``json`` are legacy
+    values: they are never offered for new or edited configurations and read
+    through the adapter as ``text``. They are retained here so existing rows
+    stay readable; no value is removed.
+    """
 
     auto = "auto"
     typed = "typed"
     markdown = "markdown"
+    text = "text"
+    json = "json"
+
+
+class AgentResultValidationStatus(str, enum.Enum):
+    """Contract verdict recorded on a session result envelope.
+
+    ``not_applicable`` covers text, markdown and contract-less JSON results;
+    ``valid`` / ``validation_error`` record the outcome of validating a typed
+    payload against its resolved data type. Historical sessions predating
+    ``unified-agent-io-contract`` keep NULL and read through the adapter.
+    """
+
+    not_applicable = "not_applicable"
+    valid = "valid"
+    validation_error = "validation_error"
 
 
 class AgentJobStatus(str, enum.Enum):
@@ -155,6 +187,10 @@ class SessionStopReason(str, enum.Enum):
     execution_timeout_exceeded = "execution_timeout_exceeded"
     token_budget_exceeded_non_conversational = "token_budget_exceeded_non_conversational"
     token_guardrail_fallback_applied = "token_guardrail_fallback_applied"
+    # Degenerate loop: same tool + same arguments repeated without progress
+    # (repeated-identical-call guard). Enabled for all task runs under the
+    # skill-scoped lazy tool-loading design.
+    repeated_tool_call = "repeated_tool_call"
 
 
 class AgentTerminationCategory(str, enum.Enum):
@@ -534,17 +570,25 @@ class ModelConfig(Base):
 class AgentType(Base):
     """Definition of an agent: role, identity, model binding, and input/output configuration.
 
-    Tenant ownership is mandatory; bindings (skills, SOPs, output data
+    Tenant ownership is mandatory; bindings (skills, SOPs, input/output data
     type) resolve within the same tenant only, and A2A delegation names
     resolve by ``(tenant, name)``. NOT NULL on ``tenant_id`` is enforced
     at the database level by migration ``b8c9d0e1f2a3``; the ORM column
     stays nullable for legacy paths.
+
+    Declared result type
+    --------------------
+    The stored column is still ``output_type``; in product/API terms it is the
+    **declared result type** (``text``, ``markdown``, ``json``, ``typed``).
+    It is not renamed here to avoid a flag day; the read adapter normalises the
+    legacy ``auto`` value and validates the typed↔data-type invariant on save.
     """
 
     __tablename__ = "agent_types"
     __table_args__ = (
         UniqueConstraint("tenant_id", "name", name="uq_agent_types_tenant_name"),
         Index("ix_agent_types_tenant_id", "tenant_id"),
+        Index("ix_agent_types_input_data_type_id", "input_data_type_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -580,6 +624,9 @@ class AgentType(Base):
         default=AgentInputType.none,
     )
     input_schema: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: Free-text input description (required when ``input_type='text'``) —
+    #: explains what the caller must provide; appended to the system prompt.
+    input_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     output_type: Mapped[AgentOutputType] = mapped_column(
         Enum(AgentOutputType, name="agent_output_type_enum"),
         nullable=False,
@@ -589,6 +636,14 @@ class AgentType(Base):
 
     # Typed output data type reference (non-conversational agents)
     output_data_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_data_types.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # Optional input contract (non-conversational agents). Null keeps the
+    # free-prompt behaviour; the assigned data type must resolve in the same
+    # tenant (reference error otherwise, enforced by the service layer).
+    input_data_type_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("agent_data_types.id", ondelete="SET NULL"),
         nullable=True,
@@ -709,6 +764,9 @@ class AgentType(Base):
     )
     output_data_type: Mapped["AgentDataType | None"] = relationship(
         "AgentDataType", back_populates="agent_types", foreign_keys=[output_data_type_id]
+    )
+    input_data_type: Mapped["AgentDataType | None"] = relationship(
+        "AgentDataType", back_populates="input_agent_types", foreign_keys=[input_data_type_id]
     )
     # Third-party integration: clients that grant access to this type's input interface.
     clients: Mapped[list["AgentClient"]] = relationship(
@@ -851,11 +909,35 @@ class AgentInstance(Base):
 
 
 class AgentJob(Base):
-    """Tracks a single agent execution session from submission through completion."""
+    """Tracks a single agent execution session from submission through completion.
+
+    Result envelope
+    ---------------
+    ``output_data`` is the result **payload**; ``result_type`` records the
+    declared result type as it was at execution time (so a later edit of the
+    agent type cannot retroactively change what a past result was) and
+    ``result_validation_status`` records the contract verdict for every result,
+    including those with no typed output record.
+
+    Both are nullable: rows recorded before ``unified-agent-io-contract`` keep
+    NULL and are read through the single legacy adapter (which resolves the
+    declared type from the agent type, normalising ``auto``). They are never
+    rewritten by the migration.
+    """
 
     __tablename__ = "agent_jobs"
     __table_args__ = (
         Index("ix_agent_jobs_tenant_id", "tenant_id"),
+        Index(
+            "ix_agent_jobs_tenant_id_result_type",
+            "tenant_id",
+            "result_type",
+        ),
+        Index(
+            "ix_agent_jobs_tenant_id_result_validation_status",
+            "tenant_id",
+            "result_validation_status",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -915,6 +997,20 @@ class AgentJob(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     output_data: Mapped[dict | str | list | None] = mapped_column(JSON, nullable=True)
+    # Declared result type as recorded at execution time. NULL only for rows
+    # recorded before unified-agent-io-contract (read through the adapter).
+    result_type: Mapped[AgentOutputType | None] = mapped_column(
+        Enum(AgentOutputType, name="agent_output_type_enum"),
+        nullable=True,
+    )
+    # Contract verdict for this result; NULL only for pre-change rows.
+    result_validation_status: Mapped[AgentResultValidationStatus | None] = mapped_column(
+        Enum(
+            AgentResultValidationStatus,
+            name="agent_result_validation_status_enum",
+        ),
+        nullable=True,
+    )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     stop_category: Mapped[SessionStopCategory | None] = mapped_column(
         Enum(SessionStopCategory, name="agent_job_stop_category_enum"),

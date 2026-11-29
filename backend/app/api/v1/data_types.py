@@ -1,6 +1,13 @@
-"""Data Type API router — CRUD endpoints for the Agent Data Type registry."""
+"""Data Type API router — CRUD endpoints for the Agent Data Type registry.
+
+Routes return the canonical definition (``schema``), the guided projection
+(``fields``), guided representability, child references and expanded usage so a
+single detail response is enough to render both editor views and the delete
+dialog. A validate-only route parses a source-mode definition without writing.
+"""
 import logging
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
@@ -13,12 +20,16 @@ from app.schemas.data_types import (
     DataTypeListResponse,
     DataTypeResponse,
     DataTypeUpdate,
+    DataTypeValidateSourceRequest,
+    DataTypeValidateSourceResponse,
 )
+from app.services.data_types import schema_canonicalizer as canonical
 from app.services.data_types.service import (
     DataTypeConflictError,
     DataTypeDuplicateError,
     DataTypeNotFoundError,
     DataTypeService,
+    DataTypeValidationError,
 )
 
 logger = logging.getLogger(__name__)
@@ -28,16 +39,16 @@ DataTypeRouter = APIRouter(prefix="/data-types", tags=["Data Types"])
 _service = DataTypeService()
 
 
-VALID_FIELD_TYPES = frozenset({"string", "number", "boolean", "date", "enum"})
+#: Guided field types the API can render. Legacy rows may carry artifacts of the
+#: old JSON-Schema output migration (``array``/``object``); those are coerced to
+#: ``string`` so Pydantic still validates the response.
+VALID_FIELD_TYPES = frozenset(
+    {"string", "number", "boolean", "date", "enum", "child"}
+)
 
 
 def _to_field_response(fields: list) -> list[DataTypeFieldResponse]:
-    """Convert raw field dicts from the DB to DataTypeFieldResponse objects.
-
-    Legacy data may contain fields with unsupported types (e.g. ``array``,
-    ``object`` from JSON Schema output_schema migration). These are coerced
-    to ``string`` to prevent Pydantic validation failures.
-    """
+    """Convert raw field dicts from the DB to DataTypeFieldResponse objects."""
     result: list[DataTypeFieldResponse] = []
     for f in fields:
         if not isinstance(f, dict):
@@ -50,13 +61,71 @@ def _to_field_response(fields: list) -> list[DataTypeFieldResponse]:
     return result
 
 
+def _definition(dt) -> tuple[dict[str, Any] | None, bool]:
+    """Resolve the definition to return: canonical, or derived for legacy rows."""
+    if isinstance(getattr(dt, "schema", None), dict) and dt.schema:
+        return dt.schema, bool(dt.is_guided_representable)
+    schema, representable = canonical.resolve_definition(
+        None, getattr(dt, "fields", None)
+    )
+    # Respect the backfill's representability verdict for pre-change rows.
+    stored_flag = getattr(dt, "is_guided_representable", True)
+    return schema, bool(representable) and bool(stored_flag)
+
+
+def _to_response(
+    dt,
+    *,
+    usage: dict[str, Any] | None = None,
+    child_reference_count: int = 0,
+    dependent_parents: list[dict[str, Any]] | None = None,
+) -> DataTypeResponse:
+    schema, representable = _definition(dt)
+    child_references = (usage or {}).get("child_references", [])
+    return DataTypeResponse(
+        id=dt.id,
+        name=dt.name,
+        slug=dt.slug,
+        description=dt.description,
+        fields=_to_field_response(getattr(dt, "fields", []) or []),
+        canonical_schema=schema,
+        schema_version=int(getattr(dt, "schema_version", 1) or 1),
+        is_guided_representable=representable,
+        child_references=child_references,
+        child_reference_count=child_reference_count
+        if child_reference_count
+        else len(child_references),
+        dependent_parents=dependent_parents or [],
+        usage=usage,
+        created_at=dt.created_at,
+        updated_at=dt.updated_at,
+    )
+
+
+def _validation_http_error(exc: DataTypeValidationError) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail={
+            "error": str(exc),
+            "problems": [p.as_dict() for p in exc.problems],
+        },
+    )
+
+
+def _tenant_id_for(request: Request) -> uuid.UUID | None:
+    from app.core.tenant_context import get_tenant_context
+
+    tenant_context = get_tenant_context(request)
+    return tenant_context.tenant_id if tenant_context.is_set else None
+
+
 @DataTypeRouter.get("", response_model=DataTypeListResponse)
 async def list_data_types(
     db: DbSession,
     page: int = Query(1, ge=1, description="Page number (1-indexed)"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     search: str | None = Query(None, description="Search by name, slug, or description"),
-    usage: bool = Query(False, description="Include referencing agent type info"),
+    usage: bool = Query(False, description="Include expanded consumer usage"),
     _: dict = Depends(require_permission(RT_AGENT_DATA_TYPES, "read")),
 ) -> DataTypeListResponse:
     """List data types with pagination, optional search, and usage info."""
@@ -68,26 +137,76 @@ async def list_data_types(
         usage=usage,
     )
 
-    dt_responses = []
-    for dt in items:
-        fields = _to_field_response(getattr(dt, "fields", []) or [])
-        dt_responses.append(
-            DataTypeResponse(
-                id=dt.id,
-                name=dt.name,
-                slug=dt.slug,
-                description=dt.description,
-                fields=fields,
-                created_at=dt.created_at,
-                updated_at=dt.updated_at,
-            )
-        )
+    ids = [item.id for item in items]
+    counts = await _service.count_child_references(db, ids)
+    usage_map = await _service.get_usage_map(db, ids) if usage else {}
 
     return DataTypeListResponse(
-        items=dt_responses,
+        items=[
+            _to_response(
+                dt,
+                usage=usage_map.get(dt.id) if usage else None,
+                child_reference_count=counts.get(dt.id, 0),
+            )
+            for dt in items
+        ],
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+@DataTypeRouter.post(
+    "/validate-source",
+    response_model=DataTypeValidateSourceResponse,
+)
+async def validate_source_definition(
+    body: DataTypeValidateSourceRequest,
+    _: dict = Depends(require_permission(RT_AGENT_DATA_TYPES, "create")),
+) -> DataTypeValidateSourceResponse:
+    """Parse and validate a source-mode definition without persisting it.
+
+    Declared before the identifier routes so the literal path is never captured
+    as a data-type identifier.
+    """
+    schema = body.canonical_schema
+    fields = (
+        [f.model_dump() for f in body.fields] if body.fields is not None else None
+    )
+
+    problems: list[canonical.SchemaProblem] = []
+    projected: list[dict[str, Any]] = []
+
+    if schema is None and fields is None:
+        problems = [
+            canonical.SchemaProblem(None, "Provide either 'schema' or 'fields'")
+        ]
+    elif schema is not None:
+        schema = canonical.strip_unsupported_keywords(schema)
+        problems = canonical.validate_schema(schema)
+        projected = canonical.schema_to_fields(schema)
+    else:
+        try:
+            derived = canonical.fields_to_schema(fields, strict=True)
+            projected = canonical.schema_to_fields(derived)
+            schema = derived
+        except canonical.SchemaDefinitionError as exc:
+            problems = exc.problems
+            projected = canonical.schema_to_fields(
+                canonical.fields_to_schema(fields, strict=False)
+            )
+
+    representable = (
+        not problems
+        and schema is not None
+        and canonical.is_guided_representable(schema)
+    )
+    return DataTypeValidateSourceResponse(
+        valid=not problems,
+        is_guided_representable=representable,
+        canonical_schema=schema,
+        fields=_to_field_response(projected),
+        problems=[p.as_dict() for p in problems],
     )
 
 
@@ -100,32 +219,28 @@ async def create_data_type(
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT_DATA_TYPES, "create")),
 ) -> DataTypeResponse:
-    """Create a new data type with typed fields."""
-    from app.core.tenant_context import get_tenant_context
-
-    tenant_context = get_tenant_context(request)
+    """Create a new data type from guided fields, a canonical definition, or both."""
+    fields_dicts = (
+        [f.model_dump() for f in body.fields] if body.fields is not None else None
+    )
     try:
-        fields_dicts = [f.model_dump() for f in body.fields]
-        dt = await _service.create(
+        result = await _service.create(
             db=db,
             name=body.name,
             slug=body.slug,
             description=body.description,
             fields=fields_dicts,
-            tenant_id=tenant_context.tenant_id if tenant_context.is_set else None,
+            schema=body.canonical_schema,
+            tenant_id=_tenant_id_for(request),
         )
     except DataTypeDuplicateError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except DataTypeValidationError as exc:
+        raise _validation_http_error(exc)
 
-    return DataTypeResponse(
-        id=dt.id,
-        name=dt.name,
-        slug=dt.slug,
-        description=dt.description,
-        fields=_to_field_response(dt.fields),
-        created_at=dt.created_at,
-        updated_at=dt.updated_at,
-    )
+    dt = result.data_type
+    usage_map = await _service.get_usage_map(db, [dt.id])
+    return _to_response(dt, usage=usage_map.get(dt.id))
 
 
 @DataTypeRouter.get("/{data_type_id}", response_model=DataTypeResponse)
@@ -134,7 +249,7 @@ async def get_data_type(
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT_DATA_TYPES, "read")),
 ) -> DataTypeResponse:
-    """Get a single data type by ID."""
+    """Get a single data type with its definition, child references and dependents."""
     dt = await _service.get(db=db, id=data_type_id)
     if not dt:
         raise HTTPException(
@@ -142,15 +257,8 @@ async def get_data_type(
             detail=f"Data type {data_type_id} not found",
         )
 
-    return DataTypeResponse(
-        id=dt.id,
-        name=dt.name,
-        slug=dt.slug,
-        description=dt.description,
-        fields=_to_field_response(dt.fields),
-        created_at=dt.created_at,
-        updated_at=dt.updated_at,
-    )
+    usage_map = await _service.get_usage_map(db, [dt.id])
+    return _to_response(dt, usage=usage_map.get(dt.id))
 
 
 @DataTypeRouter.put("/{data_type_id}", response_model=DataTypeResponse)
@@ -161,36 +269,34 @@ async def update_data_type(
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT_DATA_TYPES, "update")),
 ) -> DataTypeResponse:
-    """Update an existing data type."""
-    from app.core.tenant_context import get_tenant_context
-
-    tenant_context = get_tenant_context(request)
+    """Update a data type; returns dependent parents when it is used as a child."""
+    fields_dicts = (
+        [f.model_dump() for f in body.fields] if body.fields is not None else None
+    )
     try:
-        fields_dicts = (
-            [f.model_dump() for f in body.fields] if body.fields is not None else None
-        )
-        dt = await _service.update(
+        result = await _service.update(
             db=db,
             id=data_type_id,
             name=body.name,
             slug=body.slug,
             description=body.description,
             fields=fields_dicts,
-            tenant_id=tenant_context.tenant_id if tenant_context.is_set else None,
+            schema=body.canonical_schema,
+            tenant_id=_tenant_id_for(request),
         )
     except DataTypeNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     except DataTypeDuplicateError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except DataTypeValidationError as exc:
+        raise _validation_http_error(exc)
 
-    return DataTypeResponse(
-        id=dt.id,
-        name=dt.name,
-        slug=dt.slug,
-        description=dt.description,
-        fields=_to_field_response(dt.fields),
-        created_at=dt.created_at,
-        updated_at=dt.updated_at,
+    dt = result.data_type
+    usage_map = await _service.get_usage_map(db, [dt.id])
+    return _to_response(
+        dt,
+        usage=usage_map.get(dt.id),
+        dependent_parents=result.dependent_parents,
     )
 
 
@@ -205,7 +311,8 @@ async def delete_data_type(
     """Delete a data type.
 
     Returns 204 on success.
-    Returns 409 if the data type is referenced by any agent types.
+    Returns 409 with named dependents when the type is referenced as a child by
+    a parent data type, as an input or output contract, or by a decision tool.
     """
     try:
         await _service.delete(db=db, id=data_type_id)
@@ -215,7 +322,12 @@ async def delete_data_type(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
-                "error": f"Cannot delete data type: referenced by agent types",
+                "error": str(exc),
+                # Pre-change key (output agent types) kept for old clients.
                 "referencing_agent_types": exc.referencing_types,
+                "parent_data_types": exc.parent_data_types,
+                "input_agent_types": exc.input_agent_types,
+                "output_agent_types": exc.output_agent_types,
+                "decision_tools": exc.decision_tools,
             },
         )

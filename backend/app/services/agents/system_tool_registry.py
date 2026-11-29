@@ -717,14 +717,22 @@ SystemToolRegistry.register(SystemTool(
         "`order` of its parent step so the plan renders as a tree; use "
         "`sop_invocation`/`skill_invocation`/`tool_call` only when the step "
         "invokes an existing SOP/skill/tool, otherwise `processing`), "
-        "fully_scripted, output_mode, output_template, and status."
+        "fully_scripted, output_mode, output_template, and status. Each step "
+        "may declare `input_contract` / `output_contract` ({result_type: "
+        "text|markdown|json|typed, data_type_id when typed}) — the final "
+        "step's output contract must match the agent's declared output "
+        "contract. fully_scripted is accepted ONLY when every step and "
+        "delegated hand-off boundary is typed/json (a text/markdown boundary "
+        "is an LLM semantic bridge and rejects the claim by name — resubmit "
+        "with fully_scripted=false). Invalid or inconsistent contracts are "
+        "rejected with a correctable error and nothing is persisted."
     ),
     parameters={
         "type": "object",
         "properties": {
             "agent_type_id": {"type": "string", "description": "The target agent type id"},
-            "steps": {"type": "array", "description": "The authored composition steps"},
-            "fully_scripted": {"type": "boolean", "description": "Zero-LLM end-to-end script?"},
+            "steps": {"type": "array", "description": "The authored composition steps (each may declare input_contract/output_contract)"},
+            "fully_scripted": {"type": "boolean", "description": "Zero-LLM end-to-end script? Only when every boundary is typed/json — plan validation is the binding authority."},
             "output_mode": {"type": "string", "description": "deterministic | llm_render"},
             "output_template": {"type": "string", "description": "Optional output template"},
             "status": {"type": "string", "description": "ready | failed | needs_feedback"},
@@ -740,7 +748,8 @@ SystemToolRegistry.register(SystemTool(
     description=(
         "Sandbox-compile validate then save a draft script version for an "
         "agent type. Returns the version id; rejected (unsafe/broken) source "
-        "returns a reason you must fix and retry."
+        "returns a reason you must fix and retry. The script must return "
+        "{'result': <value matching the agent's declared output contract>}."
     ),
     parameters={
         "type": "object",
@@ -766,13 +775,17 @@ SystemToolRegistry.register(SystemTool(
         "and the request warrants it. Inside the sandbox, `tools` is available "
         "to call YOUR associated MCP tools by their names — the facade exposes "
         "exactly the tools associated with you. Define run(context, tools), "
-        "which must return a dict. Do NOT use it for a single tool call or a "
+        "which must return {'result': <value matching the agent's declared "
+        "output contract>}. Do NOT use it for a single tool call or a "
         "purely conversational answer — call those tools directly / reply "
         "directly. Verification use (REPLAY-ONLY, the verification primitive "
         "for optimization): `execute_script` validates "
         "a script by replaying the reference execution's exact `input` and its "
         "recorded `tool_calls` responses (from `get_execution_log`) in the real "
-        "sandbox. It NEVER calls live MCP tools and NEVER changes data. Pass "
+        "sandbox. It NEVER calls live MCP tools and NEVER changes data. The "
+        "replayed result is also checked against the agent's declared output "
+        "contract — a mismatch returns a structured validation_error with the "
+        "contract mismatches to fix. Pass "
         "inline `python_source` (or a saved `script_version_id`); a script that "
         "runs here runs at serving time. When no recorded tool data exists the "
         "tool returns a validation_error instead of executing."
@@ -850,11 +863,18 @@ SystemToolRegistry.register(SystemTool(
     description=(
         "Self-reflection: list the agent's recent normal executions and return "
         "the TEXT LOG of the latest successful (completed) execution, plus "
-        "that execution's actual `input`, the agent's typed `input_schema`, and "
-        "its `tool_calls` (recorded tool name + arguments + response). Use the "
+        "that execution's actual `input`, the agent's typed `input_schema`, "
+        "its `tool_calls` (recorded tool name + arguments + response), its "
+        "`reference_result` (the actual result payload with its declared "
+        "result_type and validation status), and the agent's `contract` "
+        "(declared result type, resolved input/output schemas, per-boundary "
+        "scriptability: typed/json boundaries are scriptable, text/markdown "
+        "boundaries are LLM semantic bridges). Use the "
         "returned `input` keys/values EXACTLY as the script `context` and pass "
         "it as `execute_script`'s `input` — do not invent or rename input "
-        "fields. `execute_script` replays ONLY these recorded responses; a tool "
+        "fields. Reason from `reference_result` and `contract` rather than "
+        "assuming the final format. `execute_script` replays ONLY these "
+        "recorded responses; a tool "
         "call that is not in `tool_calls` cannot be verified. The current "
         "optimization run and other optimization side-runs are excluded. Pass "
         "`session_id` to read a specific execution's log instead."
@@ -941,6 +961,43 @@ SystemToolRegistry.register(SystemTool(
     cc_endpoint_path="/api/v1/internal/system-tools/request-live-test",
     mcp_hub_id=uuid.UUID("00000000-0000-0000-0000-000000000059"),
 ))
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Skill dispatcher tools (Phase 9 — skill-scoped lazy tool loading,
+# unified-agent-io-contract operator amendment).  These are ALWAYS in the
+# agent toolset (exempt from lazy hiding): the agent context preloads only
+# skill summaries; ``load_skill`` fetches a skill's full instructions plus
+# the schemas of its bound tools as an appendix of the instructions.
+# LOADED skill's bound tools.  Visibility/permission is structural: CC
+# re-validates the skill binding + tool membership per invocation.
+#
+# UUID allocation (continue the reserved system-tool block):
+#   00000000-0000-0000-0000-000000000060  → load_skill
+SystemToolRegistry.register(SystemTool(
+    name="load_skill",
+    description=(
+        "Load a skill's FULL instructions plus the schemas of the tools it "
+        "binds. Your context lists your available skills as short summaries "
+        "only — call this before using any skill's tools. Pass the skill "
+        "name exactly as listed."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "skill": {"type": "string", "description": "Name of the skill to load"},
+        },
+        "required": ["skill"],
+    },
+    cc_endpoint_path="/api/v1/internal/skills/load",
+    mcp_hub_id=uuid.UUID("00000000-0000-0000-0000-000000000060"),
+))
+
+
+#: Bare names of the always-available skill dispatcher tools. They are exempt
+#: from the lazy-hiding rule (no skill binding of their own) and stay
+#: available on optimization runs and command runs alike.
+SKILL_DISPATCHER_TOOL_NAMES: frozenset[str] = frozenset({"load_skill"})
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1135,8 +1192,8 @@ def _enum_field(values: tuple[str, ...], desc: str) -> dict[str, Any]:
 
 #: Exact enum value lists (mirrors of the SQLAlchemy models — verified by the
 #: registry invariant test against app.db.models).
-_INPUT_TYPES: tuple[str, ...] = ("none", "typed", "conversation")  # AgentInputType
-_OUTPUT_TYPES: tuple[str, ...] = ("auto", "typed", "markdown")  # AgentOutputType
+_INPUT_TYPES: tuple[str, ...] = ("none", "text", "typed", "conversation")  # AgentInputType
+_OUTPUT_TYPES: tuple[str, ...] = ("text", "typed")  # AgentOutputType (simplified vocabulary)
 _IDENTITY_TYPES: tuple[str, ...] = (
     "realm_user",
     "oauth",
@@ -1316,13 +1373,32 @@ _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
             "system_instruction": _s("System instruction for the agent."),
             "input_type": _enum_field(
                 _INPUT_TYPES,
-                "How the agent accepts input (default none). Conversational types cannot take output_data_type_id.",
+                "How the agent accepts input (default none). 'text' requires an "
+                "input_description. 'conversation' is the only input type for a "
+                "conversational agent (it then has NO result-type setting and NO "
+                "data-type contract). 'typed' requires an input contract "
+                "(input_data_type_id).",
             ),
-            "input_schema": _obj_field("JSON schema for typed input (input_type=typed)."),
-            "output_type": _enum_field(_OUTPUT_TYPES, "How the agent produces output (default auto)."),
-            "output_schema": _obj_field("JSON schema for typed output."),
+            "input_schema": _obj_field(
+                "Legacy free-text JSON schema for typed input (input_type=typed). Readable "
+                "and accepted for compatibility; prefer input_data_type_id."
+            ),
+            "input_data_type_id": _s(
+                f"Agent Data Type for the input contract {_ID_OR_NAME}. Only valid when "
+                "input_type=typed; REJECTED for conversational agent types — structured 400."
+            ),
+            "output_type": _enum_field(
+                _OUTPUT_TYPES,
+                "Declared result type (default text; conversational agents are always "
+                "text — no selector). Legacy values auto/markdown/json are RETIRED — "
+                "never send them for a create/update.",
+            ),
+            "output_schema": _obj_field(
+                "Legacy free-text JSON schema for output (read-only guidance; never enforced)."
+            ),
             "output_data_type_id": _s(
-                f"Agent Data Type for typed outputs {_ID_OR_NAME}. REJECTED for conversational "
+                f"Agent Data Type for typed results {_ID_OR_NAME} — REQUIRED when "
+                "output_type=typed and forbidden otherwise. REJECTED for conversational "
                 "(input_type=conversation) agent types — structured 400."
             ),
             "skill_ids": _slist(f"Skill ids or names to ASSOCIATE with the agent type {_ID_OR_NAME}; bindings are additive and idempotent."),

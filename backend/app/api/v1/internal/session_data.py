@@ -100,6 +100,11 @@ class SessionResponse(BaseModel):
     #: Runtime seeds its guardrail state from this value so a delegated child
     #: evaluates nested delegation from its real chain depth instead of zero.
     delegation_depth: int
+    # Envelope facts recorded at completion (tasks 3.8/3.12). NULL for
+    # pre-change rows — consumers resolve the declared type through the
+    # read-time adapter instead of parsing the payload.
+    result_type: str | None = None
+    result_validation_status: str | None = None
 
 
 class ConversationHistoryResponse(BaseModel):
@@ -115,6 +120,11 @@ class SessionResultRequest(BaseModel):
     output_data: dict[str, Any] | str | list[Any] = Field(
         ..., description="Execution output payload to persist"
     )
+    # Optional envelope facts sent by Agent Runtime (the envelope itself is the
+    # payload). Accepted for forward compatibility; task 3.8 owns persisting
+    # them on the session row.
+    result_type: str | None = None
+    validation_status: str | None = None
 
 
 class SessionResultResponse(BaseModel):
@@ -152,11 +162,106 @@ class SessionStatusUpdateRequest(BaseModel):
     stop_details: dict | None = None
     intervene_request_id: str | None = None
     conversation_history: list | None = None
+    # Optional envelope facts carried by Agent Runtime's completion call (the
+    # payload itself is the serialised envelope). Accepted for forward
+    # compatibility; task 3.8 owns persisting them on the session row.
+    result_type: str | None = None
+    validation_status: str | None = None
 
 
 class SessionStatusUpdateResponse(BaseModel):
     session_id: uuid.UUID
     status: str
+
+
+def _normalize_session_result_type(raw: Any) -> "AgentOutputType | None":
+    """Map an envelope ``result_type`` value onto the session column enum.
+
+    Only the declared result types a run can record are accepted
+    (``text``/``markdown``/``json``/``typed``); ``auto`` and unknown values
+    return ``None`` so the row keeps the read-time legacy behaviour instead of
+    persisting a value no producer can write.
+    """
+    from app.db.models.agents import AgentOutputType
+
+    candidate = getattr(raw, "value", raw)
+    if not isinstance(candidate, str):
+        return None
+    candidate = candidate.strip()
+    if candidate == AgentOutputType.auto.value:
+        return None
+    try:
+        return AgentOutputType(candidate)
+    except ValueError:
+        return None
+
+
+def _normalize_session_validation_status(raw: Any) -> "AgentResultValidationStatus | None":
+    """Map an envelope ``validation_status`` value onto the session column enum."""
+    from app.db.models.agents import AgentResultValidationStatus
+
+    candidate = getattr(raw, "value", raw)
+    if not isinstance(candidate, str):
+        return None
+    try:
+        return AgentResultValidationStatus(candidate.strip())
+    except ValueError:
+        return None
+
+
+def _session_envelope_facts(
+    body_result_type: Any,
+    body_validation_status: Any,
+    output_data: Any,
+) -> tuple["AgentOutputType | None", "AgentResultValidationStatus | None"]:
+    """Resolve the envelope facts to persist on an ``AgentJob`` row (task 3.8).
+
+    Explicit request fields win; otherwise the facts are read from an
+    envelope-shaped payload (the serialised envelope IS the payload). A legacy
+    payload-only client resolves to ``(None, None)`` — the row stays nullable
+    and the type is derived at read time through the adapter (task 3.13).
+    """
+    from app.services.agents.io_contract import is_envelope_shaped
+
+    result_type = _normalize_session_result_type(body_result_type)
+    validation_status = _normalize_session_validation_status(body_validation_status)
+
+    if (result_type is None or validation_status is None) and is_envelope_shaped(
+        output_data
+    ):
+        payload = output_data if isinstance(output_data, dict) else {}
+        if result_type is None:
+            result_type = _normalize_session_result_type(payload.get("result_type"))
+        if validation_status is None:
+            validation_status = _normalize_session_validation_status(
+                payload.get("validation_status")
+            )
+    return result_type, validation_status
+
+
+def _apply_session_envelope_facts(job: Any, facts: tuple[Any, Any]) -> None:
+    """Write resolved envelope facts onto the session row (no-op on legacy)."""
+    result_type, validation_status = facts
+    if result_type is not None:
+        job.result_type = result_type
+    if validation_status is not None:
+        job.result_validation_status = validation_status
+
+
+def _result_content_type(
+    envelope_result_type: Any, agent_type_output_value: str | None
+) -> str:
+    """One content type per result, derived from the declared type (task 3.9).
+
+    Thin wrapper over the canonical derivation in the result store (the
+    repository's single rule): the envelope's recorded ``result_type`` decides
+    (typed/JSON → JSON, markdown → markdown, text → text). The agent type's
+    stored output type is only the fallback for legacy rows that carry no
+    recorded facts.
+    """
+    from app.services.results.store import content_type_for_result_type
+
+    return content_type_for_result_type(envelope_result_type, agent_type_output_value)
 
 
 class LogExecutionEventRequest(BaseModel):
@@ -438,6 +543,94 @@ class A2ADataResponse(BaseModel):
     receiver_session_id: uuid.UUID | None = None
 
 
+async def _validate_delegated_input(
+    db: AsyncSession,
+    *,
+    target_agent_type: Any,
+    request_payload: dict,
+    tenant_id: uuid.UUID | None,
+) -> None:
+    """Validate a delegated input against the child's resolved input contract.
+
+    Task 3.6 (Control Center owns contract truth): before a delegated step is
+    prepared, the supplied ``request_payload`` is validated against the child
+    agent type's input data type. An invalid payload raises a structured 422
+    naming every offending field — **no child session is created and no child
+    execution is started**.
+
+    A child without an enforced input data-type contract accepts the same
+    payloads it accepted before this change (legacy free-text input schemas
+    stay readable and non-enforcing, per the backward-compat adapter).
+    """
+    from sqlalchemy import select
+
+    from app.db.models.agent_data_type import AgentDataType
+    from app.services.agents.io_contract import ContractSource, resolve_contract
+    from app.services.validation.schema_validation_service import SchemaValidationService
+
+    input_data_type_id = getattr(target_agent_type, "input_data_type_id", None)
+    if input_data_type_id is None:
+        return  # no input contract — nothing to enforce
+
+    input_row = await db.get(AgentDataType, input_data_type_id)
+    if input_row is None or (
+        tenant_id is not None
+        and getattr(input_row, "tenant_id", None) is not None
+        and input_row.tenant_id != tenant_id
+    ):
+        # A dangling/cross-tenant assignment never silently passes.
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "invalid_delegation_input",
+                "message": (
+                    f"The input contract of '{target_agent_type.name}' does not "
+                    "resolve in this workspace; the delegated step was not started."
+                ),
+                "agent_type": target_agent_type.name,
+                "fields": [],
+            },
+        )
+
+    snapshot = resolve_contract(target_agent_type, input_data_type=input_row)
+    input_contract = snapshot.input_contract
+    if (
+        input_contract.source is not ContractSource.data_type
+        or not input_contract.enforced
+    ):
+        return  # legacy/unenforced contract — never enforced on delegation
+
+    fields = input_row.fields or []
+    if not fields:
+        return  # a contract with no projected fields enforces nothing
+
+    validation = SchemaValidationService().validate(request_payload or {}, fields)
+    if validation.valid:
+        return
+
+    logger.info(
+        "Delegation to '%s' rejected: delegated input violates the child's "
+        "input contract (%d field error(s))",
+        target_agent_type.name,
+        len(validation.errors),
+    )
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "error": "invalid_delegation_input",
+            "message": (
+                f"The delegated input does not satisfy the input contract of "
+                f"'{target_agent_type.name}'. No child execution was started."
+            ),
+            "agent_type": target_agent_type.name,
+            "fields": [
+                {"field": err.field, "message": err.message}
+                for err in validation.errors
+            ],
+        },
+    )
+
+
 def _build_no_agent_message(has_session: bool, has_agent_type: bool) -> str:
     if not has_session:
         return "Conversation session not found."
@@ -501,6 +694,14 @@ async def get_session(
         conversation_history=job.conversation_history,
         created_at=job.created_at,
         delegation_depth=job.delegation_depth or 0,
+        result_type=(
+            job.result_type.value if getattr(job, "result_type", None) else None
+        ),
+        result_validation_status=(
+            job.result_validation_status.value
+            if getattr(job, "result_validation_status", None)
+            else None
+        ),
     )
 
 
@@ -556,10 +757,18 @@ async def post_session_result(
     job.status = AgentJobStatus.completed
     job.completed_at = datetime.now(timezone.utc)
     job.output_data = body.output_data
+    # Task 3.8: persist the envelope facts (declared result type + contract
+    # verdict). A legacy payload-only client resolves to (None, None) and the
+    # type is derived at read time through the adapter.
+    _result_type_fact, _validation_status_fact = _session_envelope_facts(
+        body.result_type, body.validation_status, body.output_data
+    )
+    _apply_session_envelope_facts(job, (_result_type_fact, _validation_status_fact))
     await db.flush()
 
-    # If the output contains an explicit result (e.g. from save_result via CommHub),
-    # persist it to the Result Repository so it appears in the UI.
+    # If the output contains an explicit result (e.g. from save_result via CommHub,
+    # or the envelope's ``result``), persist it to the Result Repository so it
+    # appears in the UI.
     result_content: str | None = (
         body.output_data.get("result")
         if isinstance(body.output_data, dict)
@@ -575,13 +784,10 @@ async def post_session_result(
             agent_type = await db.get(AgentType, job.agent_type_id)
             output_type = agent_type.output_type if agent_type else AgentOutputType.auto
             output_value = output_type.value if isinstance(output_type, AgentOutputType) else str(output_type)
-            content_type = (
-                "text/markdown"
-                if output_value == AgentOutputType.markdown.value
-                else "application/json"
-                if output_value == AgentOutputType.typed.value
-                else "text/plain"
-            )
+            # Task 3.9: one content type per result, derived from the declared
+            # result type (envelope fact first; the agent type's stored output
+            # type is only the legacy-row fallback).
+            content_type = _result_content_type(_result_type_fact, output_value)
 
             store = ResultStore()
             await store.save(
@@ -831,6 +1037,16 @@ async def update_session_status(
         )
         if body.output_data is not None:
             job.output_data = body.output_data
+        # Task 3.8: the operator-termination refusal still records the output
+        # the agent would have produced; record its envelope facts too (the
+        # status, termination attribution and stop fields are untouched).
+        if body.output_data is not None or body.result_type is not None:
+            _apply_session_envelope_facts(
+                job,
+                _session_envelope_facts(
+                    body.result_type, body.validation_status, body.output_data
+                ),
+            )
         await db.flush()
         await db.commit()
         return SessionStatusUpdateResponse(
@@ -838,12 +1054,18 @@ async def update_session_status(
         )
 
     now = datetime.now(timezone.utc)
+    # Task 3.8: envelope facts ride both terminal transitions — explicit
+    # request fields win; an envelope-shaped payload supplies them otherwise.
+    _facts = _session_envelope_facts(
+        body.result_type, body.validation_status, body.output_data
+    )
     if body.status == "running":
         job.status = AgentJobStatus.running
         job.started_at = now
     elif body.status == "completed":
         job.status = AgentJobStatus.completed
         job.completed_at = now
+        _apply_session_envelope_facts(job, _facts)
         if body.output_data is not None:
             job.output_data = body.output_data
             # Extract output_id from output_data if present (set by typed output persistence)
@@ -868,6 +1090,9 @@ async def update_session_status(
     elif body.status == "failed":
         job.status = AgentJobStatus.failed
         job.completed_at = now
+        # Task 3.8: a failed run with a (partial) failure envelope persists its
+        # facts; a legacy failure without a payload keeps NULL columns.
+        _apply_session_envelope_facts(job, _facts)
         if body.output_data is not None:
             job.output_data = body.output_data
         if body.error_message is not None:
@@ -974,6 +1199,17 @@ async def prepare_a2a_request(
                     f"to '{body.target_agent_type_slug}'"
                 ),
             )
+
+    # Task 3.6: validate the delegated input against the child agent type's
+    # resolved input contract BEFORE any child session is created — an
+    # invalid payload returns field-level errors to the parent and starts
+    # no child execution.
+    await _validate_delegated_input(
+        db,
+        target_agent_type=target_agent_type,
+        request_payload=body.request_payload,
+        tenant_id=tenant_ctx.tenant_id,
+    )
 
     if body.session_link_id:
         existing = await db.execute(

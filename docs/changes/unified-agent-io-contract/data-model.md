@@ -53,7 +53,7 @@ erDiagram
         enum input_type "none | typed | conversation"
         uuid input_data_type_id "optional input contract; same tenant"
         json legacy_input_schema "legacy free-form; readable, never written"
-        enum result_type "text | markdown | json | typed; legacy auto reads as text"
+        enum result_type "text | markdown | json | typed; legacy auto reads as text; conversational always markdown"
         uuid output_data_type_id "required when result_type = typed"
         json legacy_output_schema "legacy free-form; readable, never written"
         boolean is_active
@@ -135,7 +135,7 @@ child-reference entity mirrors it for integrity.**
 
 | Rule | Enforcement |
 |---|---|
-| Child must be in the same tenant as the parent | Same-tenant composite reference on the projection; rejected with a clear message |
+| Child must be in the same tenant as the parent | Enforced by the Control Center service before the projection is written, rejected with a clear message. The projection's single-column FKs provide integrity and deletion protection; they do not replace tenant enforcement |
 | One level only | Save rejects a child that itself has child references, and rejects a data type that is already used as a child from gaining children |
 | No self-reference | Rejected on save (a data type may not be its own child) |
 | No cycles | Impossible once depth is capped at one; self-reference is the only cycle expressible and is rejected |
@@ -198,12 +198,15 @@ repairs it by regenerating from `schema`, never by trusting `fields`. A row with
 | **Legacy** `auto` | Accepted on read only; normalised on read to **`text`** (free text, which may be rendered as markdown). A legacy `auto` agent that also carries an output data type still surfaces as `text` — it does not become `typed` by implication. Only an explicitly stored `typed` produces typed output. New and edited configurations must choose an explicit value | Preserves every existing agent without an operator action, and no result is left without a declared type |
 | **Retain** `input_schema` / `output_schema` (json, nullable) | Frozen legacy definitions: readable, surfaced as read-only legacy, never written by the new editor, never dropped | No production definition is lost; free-text schemas stop being an enforcement mechanism but stay auditable |
 | **Retain** `input_type` | `typed` now means "structured input expected", satisfied by `input_data_type_id` (preferred) or a legacy `input_schema` | Avoids a second flag for "has structured input" |
-| **Contract invariants (validated on save, not retroactively on legacy rows)** | `result_type = typed` ⇒ `output_data_type_id` non-null; `result_type ≠ typed` ⇒ `output_data_type_id` null; conversational types carry neither input nor output data type | "Typed without a data type" and "data type on a non-typed result" become unsaveable states |
+| **Contract invariants (validated on save, not retroactively on legacy rows)** | `result_type = typed` ⇒ `output_data_type_id` non-null; `result_type ≠ typed` ⇒ `output_data_type_id` null; conversational types carry neither input nor output data type and have no user-selectable result type — their effective result type is always `markdown` | "Typed without a data type", "data type on a non-typed result", and an incompatible conversational contract become unsaveable states |
 | **Legacy states tolerated on read** | `typed` with no data type normalises to `text`; `auto` normalises to `text` whether or not a data type is attached | Existing rows must stay valid; normalisation is a read view, stored values are not rewritten |
 
-On the PRD wording "normalised on read to text or markdown": `markdown` remains available as
-an explicit, deliberately chosen result type. `auto` itself always normalises to `text`, and
-a legacy body that happens to look like markdown is still text — it is not reclassified.
+On result-type normalisation: for task agents, `markdown` remains available as an explicit,
+deliberately chosen result type and `auto` always normalises to `text` — a legacy body that
+happens to look like markdown is still text and is not reclassified. Conversational agents
+are the exception: they have no selectable result type, and their effective type is always
+`markdown` (a legacy `auto` on a conversational agent reads as markdown so existing chat
+rendering is preserved).
 
 ### 2.3 `AgentSession` (`AgentJob`) — the persisted result envelope
 
@@ -232,9 +235,11 @@ are out of scope — the recorded `validation_status` stays the historical verdi
 the data type is later edited); a producer enum.
 
 **Conversational turns.** A conversational turn records the same envelope facts, so a turn
-result is described in the same vocabulary as any other result. A **failed** conversational
-turn persists its envelope internally and in logs only — the chat error surface, retry
-behaviour and conversation UX are unchanged, and this change introduces no new chat UI.
+result is described in the same vocabulary as any other result. Its recorded `result_type` is
+always `markdown`; there is no result-type setting on a conversational agent and no data-type
+contract. A **failed** conversational turn persists its envelope internally and in logs only
+— the chat error surface, retry behaviour and conversation UX are unchanged, and this change
+introduces no new chat UI.
 
 ### 2.4 `AgentOutput` — typed results stay the typed record
 
@@ -288,9 +293,10 @@ current head `7b1e4c2d9f03`, autogenerated then hand-reviewed:
 
 1. **Structure revision** — add the nullable new columns on data types, agent types,
    sessions and outputs; add the new enum values and the new validation-status enum;
-   create the child-reference entity with its tenant-scoped uniqueness; add the
-   (data type id, tenant) uniqueness needed for a same-tenant composite reference and
-   point the new references at it; add the supporting indexes for result-type and
+   create the child-reference entity with its parent+field uniqueness; same-tenant
+   validation is enforced by the Control Center service before the projection is
+   written (the projection's FKs provide integrity and deletion protection only);
+   add the supporting indexes for result-type and
    validation-status filtering. Every addition is nullable or defaulted, so the running
    application is unaffected before cutover. The projection entity's child-side
    reference must prevent deleting a referenced child, while the parent side removes
@@ -341,7 +347,7 @@ Do **not** put column-level or DDL detail in the master pages — point at
 |---|---|
 | `agent_data_types.fields` | Still readable and still written as the guided projection. A row without a canonical definition is read as if its definition were derived from `fields`. "At least one field" validation now applies to the canonical definition, so a definition the guided view cannot fully show is still savable |
 | `agent_types.input_schema` / `output_schema` | Readable, surfaced as read-only legacy definitions, never written or enforced, never dropped. Operators are directed to a data type; conversion is documented, not automated when it would not be faithful |
-| `agent_types.output_type = auto` | Kept on existing rows, normalised on read to `text` (free text; may render as markdown). A legacy `auto` row keeps a `text` declared type in new session envelopes even if an output data type is attached — only an explicitly stored `typed` yields typed results. New configurations cannot choose `auto` |
+| `agent_types.output_type = auto` | Kept on existing rows, normalised on read to `text` for task agents (free text; may render as markdown) and to `markdown` for conversational agents (preserving chat rendering). A legacy `auto` row keeps a `text` declared type in new session envelopes even if an output data type is attached — only an explicitly stored `typed` yields typed results. New configurations cannot choose `auto` |
 | `typed` with no data type (pre-existing state) | Tolerated on read and normalised to text; the invariant is enforced on save only, so no agent type becomes unsaveable without operator action |
 | `agent_jobs.output_data` and `agent_outputs` history | Untouched. Historical rows render exactly as today: the read path falls back to legacy behaviour when the envelope's result type or validation status is absent (for a historical row whose agent type is `auto`, that fallback is `text`) |
 | Historical validation verdicts | Not recomputed. `validation_status` recorded at write time stays the verdict even if the data type is later edited (schema versioning is out of scope) |

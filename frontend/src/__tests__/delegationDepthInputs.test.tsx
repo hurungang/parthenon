@@ -57,6 +57,8 @@ function makeDraftApi(
     outputType: 'auto',
     outputSchema: null,
     outputDataTypeId: null,
+    inputDataTypeId: null,
+    legacyAuto: false,
     modelId: null,
   }
 
@@ -81,6 +83,7 @@ function makeDraftApi(
     moveSop: vi.fn(),
     setInputType: vi.fn(),
     setInputSchema: vi.fn(),
+    setInputDataType: vi.fn(),
     setOutputType: vi.fn(),
     setOutputDataType: vi.fn(),
     setModel: vi.fn(),

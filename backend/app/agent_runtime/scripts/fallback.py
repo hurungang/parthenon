@@ -20,6 +20,7 @@ from opentelemetry import trace
 
 from app.agent_runtime.scripts.cc_client import ScriptRegistryClient
 from app.agent_runtime.scripts.runner import (
+    ContractMismatch,
     ExecutionError,
     OutputValidationFailure,
     SchemaMismatch,
@@ -40,6 +41,9 @@ TRIGGER_SCHEMA_MISMATCH = "tool_schema_mismatch"
 TRIGGER_OUTPUT_VALIDATION = "output_validation_failure"
 TRIGGER_SANDBOX_VIOLATION = "sandbox_violation"
 TRIGGER_RESOURCE_LIMIT = "resource_limit_exceeded"
+# Phase 3.5: a script result that mismatches its declared step/output contract
+# is an enumerated fallback trigger to the LLM path — never a run failure.
+TRIGGER_CONTRACT_MISMATCH = "contract_mismatch"
 
 ACTION_LLM_COMPLETED = "llm_completed"
 ACTION_REPAIR_PRODUCED = "repaired_candidate_produced"
@@ -91,31 +95,49 @@ class FallbackController:
             # Record the execution as fell_back first, so the fallback event
             # can link to the execution record (G2 provenance). Sandbox
             # failures carry termination + one-line violation detail (Flow C).
-            execution = await self._registry.report_execution(
-                {
-                    "script_version_id": script_version_id,
-                    "outcome": "fell_back",
-                    "tools_invoked": None,
-                    "model_backed_steps_used": None,
-                    "session_id": session_id,
-                    "tokens_saved_estimate": None,
-                    **self.sandbox_fields(exc),
-                }
-            )
-            execution_record_id = execution.get("id") if isinstance(execution, dict) else None
+            try:
+                execution = await self._registry.report_execution(
+                    {
+                        "script_version_id": script_version_id,
+                        "outcome": "fell_back",
+                        "tools_invoked": None,
+                        "model_backed_steps_used": None,
+                        "session_id": session_id,
+                        "tokens_saved_estimate": None,
+                        **self.sandbox_fields(exc),
+                    }
+                )
+                execution_record_id = (
+                    execution.get("id") if isinstance(execution, dict) else None
+                )
+            except Exception as report_exc:  # noqa: BLE001
+                # Bookkeeping failure — NEVER fail the run for it. The LLM
+                # fallback below still completes the session.
+                logger.warning(
+                    "Fallback execution-record report failed (non-fatal, "
+                    "session=%s): %s",
+                    session_id, report_exc,
+                )
+                execution_record_id = None
 
             if llm_fallback is None:
                 # Unconditional fallback is the fixed strategy — a missing LLM
                 # path is a wiring error, not a mode-conditional outcome.
-                await self._registry.report_fallback(
-                    {
-                        "execution_record_id": execution_record_id,
-                        "script_version_id": script_version_id,
-                        "trigger_reason": trigger,
-                        "resulting_action": ACTION_REPAIR_NOT_PRODUCED,
-                        "failure_detail": f"{detail}; no LLM fallback path wired",
-                    }
-                )
+                try:
+                    await self._registry.report_fallback(
+                        {
+                            "execution_record_id": execution_record_id,
+                            "script_version_id": script_version_id,
+                            "trigger_reason": trigger,
+                            "resulting_action": ACTION_REPAIR_NOT_PRODUCED,
+                            "failure_detail": f"{detail}; no LLM fallback path wired",
+                        }
+                    )
+                except Exception as report_exc:  # noqa: BLE001
+                    logger.warning(
+                        "Fallback report failed (non-fatal, session=%s): %s",
+                        session_id, report_exc,
+                    )
                 raise
 
             # F3: LLM path completes the run under the SAME identity/permissions.
@@ -123,26 +145,38 @@ class FallbackController:
                 result = await llm_fallback(run_context or {})
             except Exception as llm_exc:
                 logger.error("LLM fallback path failed: %s", llm_exc)
+                try:
+                    await self._registry.report_fallback(
+                        {
+                            "execution_record_id": execution_record_id,
+                            "script_version_id": script_version_id,
+                            "trigger_reason": trigger,
+                            "resulting_action": ACTION_REPAIR_NOT_PRODUCED,
+                            "failure_detail": f"{detail}; llm fallback failed: {llm_exc}",
+                        }
+                    )
+                except Exception as report_exc:  # noqa: BLE001
+                    logger.warning(
+                        "Fallback report failed (non-fatal, session=%s): %s",
+                        session_id, report_exc,
+                    )
+                raise
+
+            try:
                 await self._registry.report_fallback(
                     {
                         "execution_record_id": execution_record_id,
                         "script_version_id": script_version_id,
                         "trigger_reason": trigger,
-                        "resulting_action": ACTION_REPAIR_NOT_PRODUCED,
-                        "failure_detail": f"{detail}; llm fallback failed: {llm_exc}",
+                        "resulting_action": ACTION_LLM_COMPLETED,
+                        "failure_detail": detail,
                     }
                 )
-                raise
-
-            await self._registry.report_fallback(
-                {
-                    "execution_record_id": execution_record_id,
-                    "script_version_id": script_version_id,
-                    "trigger_reason": trigger,
-                    "resulting_action": ACTION_LLM_COMPLETED,
-                    "failure_detail": detail,
-                }
-            )
+            except Exception as report_exc:  # noqa: BLE001
+                logger.warning(
+                    "Fallback report failed (non-fatal, session=%s): %s",
+                    session_id, report_exc,
+                )
             return result
 
     # ── Classification (F1) ───────────────────────────────────────────────
@@ -152,6 +186,8 @@ class FallbackController:
             return TRIGGER_RESOURCE_LIMIT, str(exc)
         if isinstance(exc, SandboxViolationError):
             return TRIGGER_SANDBOX_VIOLATION, str(exc)
+        if isinstance(exc, ContractMismatch):
+            return TRIGGER_CONTRACT_MISMATCH, str(exc)
         if isinstance(exc, SchemaMismatch):
             return TRIGGER_SCHEMA_MISMATCH, str(exc)
         if isinstance(exc, OutputValidationFailure):

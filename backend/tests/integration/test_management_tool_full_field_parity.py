@@ -132,7 +132,7 @@ async def test_agent_type_create_accepts_full_ui_field_set(authed_client, allow_
                 "system_instruction": "be helpful",
                 "input_type": "none",
                 "input_schema": {"type": "object"},
-                "output_type": "auto",
+                "output_type": "typed",
                 "output_schema": {"type": "object"},
                 "output_data_type_id": dt["record"]["id"],
                 "guardrail_max_iterations": 24,
@@ -161,11 +161,22 @@ async def test_agent_type_create_accepts_full_ui_field_set(authed_client, allow_
     assert got["output_schema"] == {"type": "object"}
     assert got["output_data_type_id"] == dt["record"]["id"]
     assert got["output_data_type_name"] == "parity-dt"
+    assert got["declared_result_type"] == "typed"
     assert got["role_id"] == role["record"]["id"]
 
 
 @pytest.mark.asyncio
 async def test_agent_type_update_accepts_role_identity_types_and_output_data_type(authed_client, allow_all):
+    dt_in = await _invoke(
+        authed_client,
+        "create_data_type",
+        {"name": "parity-dt-in", "data": {"slug": "parity-dt-in", "fields": [{"name": "q", "type": "string"}]}},
+    )
+    dt_out = await _invoke(
+        authed_client,
+        "create_data_type",
+        {"name": "parity-dt-out", "data": {"slug": "parity-dt-out", "fields": [{"name": "a", "type": "string"}]}},
+    )
     role = await _invoke(authed_client, "create_agent_role", {"name": "parity-role-2", "data": {}})
     agent = await _invoke(
         authed_client, "create_agent_type", {"name": "parity-agent-2", "data": {}}
@@ -178,13 +189,30 @@ async def test_agent_type_update_accepts_role_identity_types_and_output_data_typ
             "data": {
                 "role_id": role["record"]["id"],
                 "input_type": "typed",
+                "input_data_type_id": dt_in["record"]["id"],
                 "output_type": "typed",
+                "output_data_type_id": dt_out["record"]["id"],
             },
         },
     )
     assert updated["record"]["role_id"] == role["record"]["id"]
     assert updated["record"]["input_type"] == "typed"
     assert updated["record"]["output_type"] == "typed"
+    assert updated["record"]["input_data_type_id"] == dt_in["record"]["id"]
+    assert updated["record"]["output_data_type_id"] == dt_out["record"]["id"]
+    assert updated["record"]["declared_result_type"] == "typed"
+
+
+@pytest.mark.asyncio
+async def test_agent_type_auto_is_rejected_for_new_configurations(authed_client, allow_all):
+    """The retired implicit value is refused with a correctable field error."""
+    problems = await _invoke_expect_400(
+        authed_client,
+        "create_agent_type",
+        {"name": "parity-auto", "data": {"output_type": "auto"}},
+    )
+    assert problems[0]["field"] == "output_type"
+    assert "auto" in problems[0]["problem"]
 
 
 @pytest.mark.asyncio

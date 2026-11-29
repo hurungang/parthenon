@@ -16,7 +16,7 @@ One canonical **Agent Result Envelope** on every execution path (LLM, fully-scri
 | Component | Service | Change |
 |---|---|---|
 | Data Type Registry | CC | Becomes the **single I/O contract unit**: assignable as input contract, output contract, or both. Gains **one level only** of same-tenant child reference (single value or list; deeper nesting and cross-tenant references are rejected), list support on any field, and one canonical schema behind guided-editor and source-editor views. Delete guard extends to parent-type references. |
-| Agent Type configuration | CC | Explicit declared result type (`text \| markdown \| json \| typed`) replaces inferred output type; `typed` requires a data type and a data type requires `typed`. Optional input data type assignment on non-conversational agent types; conversational turns keep their conversation input. |
+| Agent Type configuration | CC | Explicit declared result type (`text \| markdown \| json \| typed`) replaces inferred output type; `typed` requires a data type and a data type requires `typed`. Optional input data type assignment on non-conversational agent types; conversational turns keep their conversation input. Conversational agents expose no result-type or data-type setting — every turn is declared `markdown` automatically. |
 | Contract/validation services | CC | Output validation is joined by **input validation before dispatch**; both resolve against the same data type definition. |
 | Agent Type dialog + launch surface | UI | Read-only in-dialog preview of the selected input/output schema; structured entry form (nested groups, repeatable rows, allowed-value choices, field-level errors) derived from the input data type. |
 | Executor and result paths | AR | Every path — LLM loop, fully-scripted run, delegated step, conversational turn, failure — hands its raw outcome to one normalizer that produces the envelope. |
@@ -79,7 +79,7 @@ flowchart TB
 |---|---|---|---|
 | `typed`, `json` | Scriptable | Declared result type; classifier verdict, confirmed by plan validation in CC | A step may consume/produce it without an LLM; `fully_scripted` allowed if every boundary qualifies. |
 | `text`, `markdown` | Semantic bridge | Declared result type; plan validation in CC | No script step may parse it; an LLM step must interpret it; `fully_scripted: true` is rejected. |
-| Conversational turn | Always a semantic bridge | Declared `text`/`markdown` — typed I/O is not offered on turns | Never scriptable, never a typed hand-off. |
+| Conversational turn | Always a semantic bridge | Always `markdown` (fixed; no result-type selector, no data-type contract) | Never scriptable, never a typed hand-off. |
 | Legacy `auto` | Resolved on read to `text` | Backward-Compat Adapter, then as above | Never silently becomes scriptable. |
 
 A delegated hand-off publishes its declared result type with the envelope, so the parent's boundary is classified from the child's contract, not from the payload's appearance. The optimizer sees the reference execution's actual result plus contract, so the predicted final format and the verdict are evidence-based.
@@ -192,7 +192,7 @@ sequenceDiagram
 | `docs/master/architecture/modules/control-center/optimization-and-plans.md` | Document `get_execution_log` exposing the reference result and contract, and `generate_optimized_plan` validating step contracts and `fully_scripted` claims. |
 | `docs/master/architecture/modules/decision-tools/architecture.md` | Note that selected data types carry child references, list fields and the source view, and that selection stays read-only registry choice (no ad-hoc schemas). |
 | `docs/master/architecture/modules/third-party-agent-integration/architecture.md` | Note input validation against the input data type and envelope-shaped delivery with result type and validation status. |
-| `docs/master/architecture/modules/agent-management-panel.md`, `modules/agent-types.md` | Note in-dialog read-only schema preview, input data type slot, and result-type-labelled rendering; keep the canonical topology canvas wording (contract slots: input none/conversation, output declared result type). |
+| `docs/master/architecture/modules/agent-management-panel.md`, `modules/agent-types.md` | Note in-dialog read-only schema preview, input data type slot, and result-type-labelled rendering; keep the canonical topology canvas wording (contract slots: input none/conversation, output declared result type for task agents; conversational output fixed to markdown). |
 
 ## Risks & Assumptions
 

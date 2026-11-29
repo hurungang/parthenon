@@ -2,18 +2,31 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import apiClient from '../api/apiClient'
 import type {
   AgentDataType,
+  CanonicalSchema,
   DataTypeCreate,
   DataTypeUpdate,
   DataTypeListResponse,
-  ReferencingAgentType,
+  DataTypeUsageInfo,
+  DataTypeValidateSourceRequest,
+  DataTypeValidateSourceResponse,
 } from '../types'
 
 const DATA_TYPES_KEY = ['data-types'] as const
+/** Agent types embed data-type identity/name — must refresh on data-type saves. */
+const AGENT_TYPES_KEY = ['agents', 'types'] as const
+/** Decision tools resolve schemas from the registry. */
+const DECISION_TOOLS_KEY = ['decision-tools'] as const
 
 export interface DataTypeQueryParams {
   page?: number
   page_size?: number
   search?: string
+}
+
+function invalidateContractConsumers(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: DATA_TYPES_KEY })
+  void queryClient.invalidateQueries({ queryKey: AGENT_TYPES_KEY })
+  void queryClient.invalidateQueries({ queryKey: DECISION_TOOLS_KEY })
 }
 
 /**
@@ -37,9 +50,9 @@ export function useDataTypes(params?: DataTypeQueryParams) {
 }
 
 /**
- * React Query hook: data types with usage/enrichment info.
+ * React Query hook: data types with expanded usage info.
  * Calls GET /api/v1/data-types?usage=true.
- * Used by delete-guard UI to show referencing agent types.
+ * Used by the delete dialog and edit warnings to name every consumer.
  */
 export function useDataTypesWithUsage() {
   return useQuery<DataTypeListResponse>({
@@ -55,6 +68,8 @@ export function useDataTypesWithUsage() {
 
 /**
  * React Query hook: fetch a single data type by ID.
+ * The detail response carries the canonical definition, child references and
+ * dependents — enough to render both editor views.
  */
 export function useDataType(id: string) {
   return useQuery<AgentDataType>({
@@ -69,7 +84,9 @@ export function useDataType(id: string) {
 
 /**
  * React Query mutation: create a new data type.
- * Invalidates the data-types list query on success.
+ * Accepts guided ``fields`` or the canonical ``schema`` (source mode); the
+ * canonical definition wins server-side when both are supplied.
+ * Invalidates data-type, agent-type and decision-tool queries on success.
  */
 export function useCreateDataType() {
   const queryClient = useQueryClient()
@@ -79,14 +96,15 @@ export function useCreateDataType() {
       return data
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: DATA_TYPES_KEY })
+      invalidateContractConsumers(queryClient)
     },
   })
 }
 
 /**
  * React Query mutation: update an existing data type.
- * Invalidates the data-types list and single-item queries on success.
+ * The response carries ``dependent_parents`` for the child-edit warning.
+ * Invalidates data-type, agent-type and decision-tool queries on success.
  */
 export function useUpdateDataType() {
   const queryClient = useQueryClient()
@@ -96,14 +114,15 @@ export function useUpdateDataType() {
       return data
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: DATA_TYPES_KEY })
+      invalidateContractConsumers(queryClient)
     },
   })
 }
 
 /**
  * React Query mutation: delete a data type.
- * Invalidates the data-types list and usage queries on success.
+ * The server answers 409 with the named dependents when the type is referenced.
+ * Invalidates data-type, agent-type and decision-tool queries on success.
  */
 export function useDeleteDataType() {
   const queryClient = useQueryClient()
@@ -112,19 +131,47 @@ export function useDeleteDataType() {
       await apiClient.delete(`/data-types/${id}`)
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: DATA_TYPES_KEY })
-      void queryClient.invalidateQueries({ queryKey: [...DATA_TYPES_KEY, 'usage'] })
+      invalidateContractConsumers(queryClient)
     },
   })
 }
 
 /**
- * Fetches usage info for a single data type (referencing agent types).
- * Can be used by the delete confirmation flow.
+ * Validate-only source definition: POST /data-types/validate-source.
+ * Parses and validates a canonical definition without persisting it.
  */
-export async function fetchDataTypeUsage(id: string): Promise<ReferencingAgentType[]> {
+export function useValidateDataTypeSource() {
+  return useMutation<DataTypeValidateSourceResponse, Error, DataTypeValidateSourceRequest>({
+    mutationFn: async (payload) => {
+      const { data } = await apiClient.post<DataTypeValidateSourceResponse>(
+        '/data-types/validate-source',
+        payload,
+      )
+      return data
+    },
+  })
+}
+
+/**
+ * Fetches the expanded usage info for a single data type (parents, agent types
+ * split by input/output, decision tools). Used by the delete confirmation flow.
+ */
+export async function fetchDataTypeUsage(id: string): Promise<DataTypeUsageInfo> {
   const { data } = await apiClient.get<DataTypeListResponse>('/data-types', {
     params: { usage: true },
   })
-  return data.referencing_agent_types?.[id] ?? []
+  return (
+    data.usage?.[id] ?? {
+      referencing_agent_types: [],
+      output_agent_types: [],
+      input_agent_types: [],
+      parent_data_types: [],
+      decision_tools: [],
+      child_references: [],
+      total_dependents: 0,
+    }
+  )
 }
+
+/** Convenience export for callers that build a source-mode payload. */
+export type { CanonicalSchema }

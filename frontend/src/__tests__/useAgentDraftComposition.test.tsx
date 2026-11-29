@@ -102,10 +102,12 @@ describe('useAgentDraftComposition', () => {
       ],
       sopBindings: [{ sop_id: 'sop-1', order: 1 }],
       inputType: 'typed',
+      inputDataTypeId: null,
       inputSchema: { type: 'object', properties: {} },
       outputType: 'typed',
       outputSchema: null,
       outputDataTypeId: 'dt-1',
+      legacyAuto: false,
       modelId: 'gpt-4o',
     })
   })

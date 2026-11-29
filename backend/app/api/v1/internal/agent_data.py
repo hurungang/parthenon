@@ -27,6 +27,10 @@ from app.api.deps import require_internal_tenant_context, require_service_certif
 from app.db.models.agents import AgentType
 from app.db.models.mcp_hub import McpSessionAuthType
 from app.db.session import DbSession
+from app.services.agents.io_contract import (
+    build_contract_snapshot,
+    build_output_json_schema,
+)
 from app.services.agents.tool_naming import build_tool_name, parse_tool_name, is_system_tool
 from app.services.agents.system_tool_registry import SystemToolRegistry
 
@@ -95,6 +99,19 @@ class AgentContextResponse(BaseModel):
     (the optimization execution authors/verifies plans on the authoring
     model).  Only identifiers cross this boundary — Agent Runtime fetches the
     credentials per call via ``GET /model-configs/{model_config_id}``.
+
+    ``contract`` carries the resolved contract snapshot
+    (``ContractSnapshot.as_dict`` from the pure ``io_contract`` module):
+    declared result type, resolved input/output schema with one level of
+    child expansion and list markers, data-type identity/slug/name, schema
+    version, per-boundary scriptability verdicts, and the schema prompt
+    block. It contains no identity tokens, credentials, or provider secrets.
+
+    The separate ``output_type`` / ``output_data_type_id`` / ``output_schema``
+    / ``output_data_type_name`` / ``output_json_schema`` /
+    ``output_schema_prompt`` fields are **deprecated aliases** kept populated
+    for one release so existing readers keep working; Agent Runtime reads the
+    snapshot alone (unified-agent-io-contract task 3.1).
     """
 
     agent_type_id: uuid.UUID
@@ -105,12 +122,15 @@ class AgentContextResponse(BaseModel):
     role_name: str | None
     identity_name: str | None  # name only — never includes tokens
     input_type: str
+    # ── Deprecated aliases (kept populated for one release; see contract) ──
     output_type: str
     output_schema: dict | None
     output_data_type_id: str | None  # UUID string; non-null for typed output agent types
     output_data_type_name: str | None  # Resolved name of the assigned data type
     output_schema_prompt: str | None  # Pre-formatted schema block for system instruction injection
     output_json_schema: dict | None  # JSON Schema for provider-native structured output (response_format)
+    # ── Resolved contract snapshot (the authoritative block) ──────────────
+    contract: dict[str, Any] | None = None
     primary_sop_id: uuid.UUID | None  # Deprecated — first bound SOP id, kept for backward compat
     is_active: bool
     identity_role_valid: bool  # False → execution should be refused
@@ -269,7 +289,7 @@ async def get_agent_plan(
 
     Raises 404 if no successful plan exists.
     """
-    from sqlalchemy import select
+    from sqlalchemy import select, inspect
 
     from app.db.models.agents import AgentPlan, AgentPlanStatus
 
@@ -292,6 +312,36 @@ async def get_agent_plan(
             detail=f"No successful plan found for agent_type {agent_type_id}",
         )
 
+    # Staleness gate: the agent configuration (instructions, bindings, data
+    # types) changed after this plan was generated → the plan is retired
+    # until the operator regenerates it. The execution proceeds WITHOUT plan
+    # injection rather than following an outdated composition.
+    from app.services.agents.plan_generation_service import PlanGenerationService
+
+    agent_type_row = (
+        await db.execute(
+            select(AgentType)
+            .options(
+                selectinload(AgentType.input_data_type),
+                selectinload(AgentType.output_data_type),
+            )
+            .where(AgentType.id == agent_type_id)
+        )
+    ).scalar_one_or_none()
+    if agent_type_row is not None and plan.agent_config_hash:
+        current_signature = await PlanGenerationService.compute_config_signature(
+            db, agent_type_row
+        )
+        if plan.agent_config_hash != current_signature:
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    f"The implementation plan for agent_type {agent_type_id} is "
+                    "stale: the agent configuration changed after it was "
+                    "generated. Regenerate the plan to use it again."
+                ),
+            )
+
     return AgentPlanResponse(
         agent_type_id=plan.agent_type_id,
         plan_id=plan.id,
@@ -303,94 +353,66 @@ async def get_agent_plan(
     )
 
 
-def _build_output_json_schema(dt: Any) -> dict | None:
-    """Build a JSON Schema dict from data type fields for provider-native structured output."""
-    fields = dt.fields if isinstance(dt.fields, list) else []
-    if not fields:
-        return None
-    
-    # Data type name for the schema title (required by OpenAI for structured output)
-    dt_name = dt.name if hasattr(dt, 'name') else 'AgentOutput'
-    
-    schema: dict[str, Any] = {
-        "type": "object",
-        "title": dt_name,  # Required by OpenAI structured output
-        "properties": {},
-    }
-    required: list[str] = []
-    for f in fields:
-        if not isinstance(f, dict):
-            continue
-        name = f.get("name", "unknown")
-        ftype = f.get("type", "string")
-        description = f.get("description", "")
-        prop: dict[str, Any] = {}
-        if description:
-            prop["description"] = description
-        if ftype == "enum":
-            prop["type"] = "string"
-            raw_enum = f.get("enum_values")
-            if raw_enum:
-                prop["enum"] = [
-                    entry if isinstance(entry, str) else str(entry.get("value"))
-                    for entry in raw_enum
-                ]
-        elif ftype == "date":
-            prop["type"] = "string"
-        elif ftype in ("string", "number", "boolean"):
-            prop["type"] = ftype
-        else:
-            prop["type"] = "string"
-        schema["properties"][name] = prop
-        if f.get("required"):
-            required.append(name)
-    if required:
-        schema["required"] = required
-    return schema
+def _output_contract_aliases(snapshot: Any) -> tuple[dict | None, str | None]:
+    """Return the deprecated ``(output_json_schema, output_schema_prompt)`` aliases.
 
-
-def _build_output_schema_prompt(dt: Any) -> str | None:
-    """Build a structured prompt block describing the expected typed output schema."""
-    fields = dt.fields if isinstance(dt.fields, list) else []
-    if not fields:
-        return None
-    lines = [
-        "## Required Output Format",
-        "",
-        f"Your final result MUST be a JSON object matching the **{dt.name}** schema.",
-        "",
-    ]
-    for f in fields:
-        if not isinstance(f, dict):
-            continue
-        name = f.get("name", "unknown")
-        ftype = f.get("type", "string")
-        required = f.get("required", False)
-        description = f.get("description", "")
-        raw_enum = f.get("enum_values")
-        req_label = "**required**" if required else "optional"
-        type_detail = f"**{ftype}** ({req_label})"
-        if raw_enum:
-            enum_details = []
-            for entry in raw_enum:
-                if isinstance(entry, str):
-                    enum_details.append(f"`{entry}`")
-                else:
-                    val = str(entry.get("value"))
-                    desc = entry.get("description")
-                    enum_details.append(f"`{val}`" + (f" ({desc})" if desc else ""))
-            type_detail += " — allowed values: " + ", ".join(enum_details)
-        lines.append(f"- **{name}** ({type_detail})")
-        if description:
-            lines.append(f"  {description}")
-    lines.append("")
-    lines.append(
-        "When you have finished reasoning and have all the information needed, "
-        "respond with ONLY a valid JSON object matching this schema exactly. "
-        "Do not include any explanation, markdown fences, or additional text — "
-        "your entire final response must be the JSON object."
+    Both derive from the resolved contract snapshot (the contract module is
+    the single origin of schema truth). The provider structured-output schema
+    and the prompt block apply only to the **enforced typed** contract — a
+    legacy free-text schema stays read-only guidance and is never sent as
+    provider structured output.
+    """
+    output_contract = getattr(snapshot, "output_contract", None)
+    if output_contract is None:
+        return None, None
+    if not (
+        getattr(output_contract, "enforced", False)
+        and getattr(output_contract, "schema", None)
+    ):
+        return None, None
+    json_schema = build_output_json_schema(
+        output_contract.schema,
+        output_contract.data_type_name,
     )
-    return "\n".join(lines)
+    return json_schema, getattr(snapshot, "schema_prompt", None)
+
+
+async def _resolve_child_data_types(
+    db: Any,
+    parent_ids: list[uuid.UUID],
+) -> dict[str, Any]:
+    """Resolve the one-level child data types referenced by the given parents.
+
+    Reads the child-reference projection (same tenant, one level — enforced by
+    the data-type service on write) and returns ``{child_id: row}`` for the
+    snapshot's child expansion. Lookup failures never break the context: an
+    empty map simply keeps the unexpanded reference extension in the schema.
+    """
+    from sqlalchemy import select
+
+    from app.db.models.agent_data_type import (
+        AgentDataType,
+        AgentDataTypeChildReference,
+    )
+
+    if not parent_ids:
+        return {}
+    try:
+        rows = await db.execute(
+            select(AgentDataTypeChildReference.child_data_type_id).where(
+                AgentDataTypeChildReference.parent_data_type_id.in_(parent_ids)
+            )
+        )
+        child_ids = [row[0] for row in rows.fetchall()]
+        if not child_ids:
+            return {}
+        child_rows = await db.execute(
+            select(AgentDataType).where(AgentDataType.id.in_(child_ids))
+        )
+        return {str(child.id): child for child in child_rows.scalars().all()}
+    except Exception as exc:  # defensive: contract block must never break context
+        logger.warning("Child data-type resolution failed for context: %s", exc)
+        return {}
 
 
 @InternalAgentDataRouter.get(
@@ -443,7 +465,10 @@ async def get_agent_context(
 
     agent_type = await db.get(
         AgentType, agent_type_id,
-        options=[selectinload(AgentType.output_data_type)],
+        options=[
+            selectinload(AgentType.output_data_type),
+            selectinload(AgentType.input_data_type),
+        ],
     )
     if agent_type is None:
         raise HTTPException(
@@ -840,6 +865,7 @@ async def get_agent_context(
     # rows are created, and no confirmation/HITL applies (these are system
     # tools, not management wrapper calls).
     from app.services.agents.builtin_skills import (
+        get_inherent_canonical_tool_names,
         get_inherent_canonical_tool_names_for,
         get_inherent_skill_summaries_for,
     )
@@ -900,6 +926,27 @@ async def get_agent_context(
 
         for bare_tool in get_optimization_mode_tool_names():
             allowed_tools.add(build_tool_name("system", bare_tool))
+
+    # ── Skill dispatcher tools (Phase 9 — lazy tool loading) ─────────────
+    # ``load_skill`` / ``use_skill_tool`` are ALWAYS in the toolset (both
+    # branches, normal and optimization runs alike): they are the stable
+    # generic surface through which lazy-loaded skills and their bound
+    # tools are reached.
+    from app.services.agents.system_tool_registry import SKILL_DISPATCHER_TOOL_NAMES
+
+    for dispatcher_bare in SKILL_DISPATCHER_TOOL_NAMES:
+        allowed_tools.add(build_tool_name("system", dispatcher_bare))
+
+    # ── Skill-bound tools: BOUND BARE (name only, no description/params) ───
+    # Tool usage contracts load with the skill via ``load_skill`` — the model
+    # calls the tools directly by name once the skill is loaded. Visibility
+    # and permission stay inherited from the role grant; there is no
+    # name-based filtering anywhere.
+    # Management-category tools keep full advertisement (per-call user
+    # authorization rides the management meta-tool, not a dispatcher).
+    # Inherent skills auto-load on optimization runs; on normal runs their
+    # tools remain bound bare (the general instruction tells the model to
+    # load the owning skill before calling them).
     existing_summary_names = {s.name for s in skills_summary}
     for inherent_id, inherent_name in get_inherent_skill_summaries_for(
         optimization_requested
@@ -963,7 +1010,7 @@ async def get_agent_context(
                 "function": {
                     "name": sanitized,
                     "description": description,
-                    "parameters": build_input_schema(tool)
+                    "parameters": await build_input_schema(db, tool)
                     or {"type": "object", "properties": {}},
                 },
             }
@@ -1011,6 +1058,67 @@ async def get_agent_context(
             sanitized = canonical_tool_name.replace("____", "__")
             tool_name_map[sanitized] = canonical_tool_name
             tool_definitions.append(definition)
+
+    # ── Skill-scoped lazy tool disclosure ───────────────────────────────────
+    # Tools bound (via skill_tool_bindings) to the agent's bound skills — plus
+    # inherent-skill tools — are advertised BARE: name only, no description,
+    # no parameter schema. Their usage contract loads with the skill via the
+    # ``load_skill`` dispatcher tool, so the model never pays for schemas it
+    # has not been taught to use, and never sees tools outside its loaded
+    # skills' scope. Tools with no skill binding (role-granted orphans) stay
+    # fully advertised for backward compatibility.
+    from app.db.models.skills import SkillToolBinding
+    from app.db.models.agents import AgentTypeSkillBinding
+    from app.services.agents.builtin_skills import get_inherent_tool_names
+
+    # Row-attribute access (NOT .scalars().all()): the audit instrumentation
+    # wraps db.execute results in a non-iterable object, so follow the same
+    # row-iteration pattern the working queries in this module use.
+    # .all() via attribute delegation: the tenant-scoping audit proxy wraps
+    # db.execute results and does not support direct iteration (for row in
+    # result) — materialise to a list first.
+    bound_skill_ids = [
+        row.skill_id
+        for row in (
+            await db.execute(
+                select(AgentTypeSkillBinding.skill_id).where(
+                    AgentTypeSkillBinding.agent_type_id == agent_type.id
+                )
+            )
+        ).all()
+    ]
+
+    skill_bound_names: set[str] = set()
+    if bound_skill_ids:
+        tool_rows = (
+            await db.execute(
+                select(SkillToolBinding.tool_id, McpTool.name)
+                .join(McpTool, McpTool.id == SkillToolBinding.tool_id)
+                .where(SkillToolBinding.skill_id.in_(bound_skill_ids))
+            )
+        ).all()
+        for row in tool_rows:
+            if row.name:
+                skill_bound_names.add(row.name)
+                skill_bound_names.add(row.name.replace("____", "__"))
+
+    for bare_tool in get_inherent_tool_names():
+        skill_bound_names.add(f"system____{bare_tool}")
+        skill_bound_names.add(f"system__{bare_tool}")
+
+    if skill_bound_names:
+        for i, td in enumerate(tool_definitions):
+            fn = td.get("function") or {}
+            def_name = fn.get("name") or td.get("name") or ""
+            if def_name in skill_bound_names:
+                tool_definitions[i] = {
+                    **td,
+                    "function": {
+                        **fn,
+                        "description": "",
+                        "parameters": {"type": "object", "properties": {}},
+                    },
+                }
 
     # ── Binding content (pre-formatted for system instruction) ──────────────
     # Optimization mode REPLACES the business instruction/SOP/skills with the
@@ -1129,11 +1237,74 @@ async def get_agent_context(
         system_instruction = await compose_optimization_mission(
             db, agent_type_id=agent_type.id
         )
+        # Phase 9 (lazy tool loading): optimization conversations AUTO-LOAD
+        # the inherent skills — their full instructions ride the mission so
+        # load_skill is unnecessary in optimization mode (the tool schemas
+        # are already preloaded for these turns via skills_auto_loaded).
+        from app.services.agents.builtin_skills import (
+            SELF_CONTEXT_SKILL_NAME,
+            WORKFLOW_OPTIMIZATION_SKILL_NAME,
+            get_inherent_skill_instructions,
+        )
+
+        _skill_blocks = [
+            f"## Loaded skill: {_name}\n\n{get_inherent_skill_instructions(_name)}"
+            for _name in (WORKFLOW_OPTIMIZATION_SKILL_NAME, SELF_CONTEXT_SKILL_NAME)
+            if get_inherent_skill_instructions(_name)
+        ]
+        if _skill_blocks:
+            system_instruction = "\n\n".join(
+                [system_instruction, *_skill_blocks]
+            )
         optimization_block = OptimizationContextBlock(
             mode=OPTIMIZATION_MODE,
             subject_agent_type_id=agent_type.id,
             subject_name=subject_name,
             replay_only=True,
+        )
+
+    # ── Resolved contract snapshot (task 3.1) ────────────────────────────────
+    # Optimization-mode turns carry no data-type contract (markdown, mission
+    # only) — the block is omitted there and the aliases stay as before.
+    contract_snapshot = None
+    contract_block: dict[str, Any] | None = None
+    output_json_schema: dict | None = None
+    output_schema_prompt: str | None = None
+    if not is_optimization:
+        child_data_types = await _resolve_child_data_types(
+            db,
+            [
+                pk
+                for pk in (
+                    agent_type.output_data_type_id,
+                    agent_type.input_data_type_id,
+                )
+                if pk
+            ],
+        )
+        contract_snapshot = build_contract_snapshot(
+            stored_result_type=agent_type.output_type,
+            input_type=agent_type.input_type,
+            input_data_type=(
+                agent_type.input_data_type
+                if agent_type.input_data_type_id
+                else None
+            ),
+            output_data_type=(
+                agent_type.output_data_type
+                if agent_type.output_data_type_id
+                else None
+            ),
+            input_schema=agent_type.input_schema,
+            output_schema=agent_type.output_schema,
+            child_data_types=child_data_types,
+        )
+        contract_block = contract_snapshot.as_dict()
+        # Deprecated aliases derive from the snapshot (contract module is the
+        # single schema origin). Structured output / prompt apply only to the
+        # enforced typed contract.
+        output_json_schema, output_schema_prompt = _output_contract_aliases(
+            contract_snapshot
         )
 
     return AgentContextResponse(
@@ -1170,28 +1341,9 @@ async def get_agent_context(
                 else None
             )
         ),
-        output_schema_prompt=(
-            None
-            if is_optimization
-            else (
-                _build_output_schema_prompt(agent_type.output_data_type)
-                if agent_type.output_data_type_id
-                and hasattr(agent_type, "output_data_type")
-                and agent_type.output_data_type
-                else None
-            )
-        ),
-        output_json_schema=(
-            None
-            if is_optimization
-            else (
-                _build_output_json_schema(agent_type.output_data_type)
-                if agent_type.output_data_type_id
-                and hasattr(agent_type, "output_data_type")
-                and agent_type.output_data_type
-                else None
-            )
-        ),
+        output_schema_prompt=None if is_optimization else output_schema_prompt,
+        output_json_schema=None if is_optimization else output_json_schema,
+        **({"contract": contract_block} if contract_block is not None else {}),
         primary_sop_id=derived_primary_sop_id,
         is_active=agent_type.is_active,
         identity_role_valid=identity_role_valid,
@@ -1650,8 +1802,9 @@ async def _build_binding_content(agent_type: Any, db: Any) -> str | None:
         )
         skill_bindings = list(skill_result.scalars().all())
 
-        if not sop_bindings and not skill_bindings:
-            return None
+        # NOTE: no early return when there are no DB bindings — the inherent
+        # skills catalog below must still be emitted (every agent can
+        # load_skill its inherent skills).
 
         # Build ordered entries with type prefix for sorting
         entries: list[tuple[int, str, str]] = []  # (order, type_prefix, formatted_text)
@@ -1683,16 +1836,52 @@ async def _build_binding_content(agent_type: Any, db: Any) -> str | None:
                     lines.append(step_text)
             entries.append((binding.order, "sop", "\n".join(lines)))
 
+        catalog: list[tuple[str, str]] = []  # (skill_name, description)
         for binding in skill_bindings:
             skill = binding.skill
             if not skill:
                 continue
-            lines = [f"Use this skill when needed: {skill.name}"]
+            catalog.append((skill.name, skill.description or ""))
+            # Phase 9 (lazy tool loading): skill sections are SUMMARIES only.
+            # Full instructions and bound tool schemas load on demand via the
+            # load_skill tool — they are no longer injected here.
+            summary = f"[Skill: {skill.name}"
             if skill.description:
-                lines.append(f"Description: {skill.description}")
-            if skill.instructions:
-                lines.append(f"Instructions: {skill.instructions}")
-            entries.append((binding.order, "skill", "\n".join(lines)))
+                summary += f" — {skill.description}"
+            summary += (
+                f'. Call load_skill with skill "{skill.name}" to load its '
+                "instructions and tools.]"
+            )
+            entries.append((binding.order, "skill", summary))
+
+        # Skills catalog: every bound skill + the inherent skills (available
+        # to every agent), one summary line each. SOP content stays FULL —
+        # procedures are injected, capabilities (skills) are lazy.
+        from app.services.agents.builtin_skills import INHERENT_SKILL_DEFINITIONS
+
+        existing_catalog_names = {name for name, _ in catalog}
+        for definition in INHERENT_SKILL_DEFINITIONS:
+            if definition.name not in existing_catalog_names:
+                catalog.append((definition.name, definition.description or ""))
+        if catalog:
+            catalog_lines: list[str] = [
+                "## Skills available via the load_skill tool",
+                "",
+                "Your skills are NOT preloaded. To use a skill's instructions "
+                "and its tools, call load_skill with its name — the response "
+                "includes the full usage contract AND the schemas of the "
+                "tools bound to that skill, which you then call directly by "
+                "name. IMPORTANT: tools that belong to a skill you have NOT "
+                "loaded appear without a schema — never call such a tool "
+                "before loading its skill.",
+                "",
+            ]
+            for name, description in catalog:
+                line = f"- {name}"
+                if description:
+                    line += f" — {description}"
+                catalog_lines.append(line)
+            entries.append((10_000, "skill_catalog", "\n".join(catalog_lines)))
 
         # Sort by order, then by type for deterministic ordering
         entries.sort(key=lambda e: (e[0], e[1]))
@@ -1702,6 +1891,8 @@ async def _build_binding_content(agent_type: Any, db: Any) -> str | None:
         for order, typ, text in entries:
             content_parts.append(f"[Step {order}] ({typ.upper()})\n{text}")
 
+        if not content_parts:
+            return None
         return "\n\n---\n\n".join(content_parts)
 
     except Exception as exc:

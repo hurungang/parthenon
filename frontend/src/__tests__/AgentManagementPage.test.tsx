@@ -56,7 +56,13 @@ vi.mock('../pages/agents/AgentTypeForm', async () => {
   )
   return {
     ...actual,
-    defaultAgentTypeFormValues: { ...actual.defaultAgentTypeFormValues, input_type: 'typed', sop_bindings: [{ sop_id: 'sop-preset', order: 0 }] },
+    defaultAgentTypeFormValues: {
+      ...actual.defaultAgentTypeFormValues,
+      input_type: 'typed',
+      // New contract invariant: typed input requires an input data type.
+      input_data_type_id: 'dt-preset',
+      sop_bindings: [{ sop_id: 'sop-preset', order: 0 }],
+    },
   }
 })
 

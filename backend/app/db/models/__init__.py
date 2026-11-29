@@ -9,8 +9,10 @@ from app.db.models.agents import (  # noqa: F401
     AgentIdentity,
     AgentInstance,
     AgentJob,
+    AgentOutputType,
     AgentPlan,
     AgentPlanStatus,
+    AgentResultValidationStatus,
     AgentRole,
     AgentRoleSkill,
     AgentRoleSOP,
@@ -82,7 +84,10 @@ from app.db.models.agent_client import (  # noqa: F401
     AgentClientStatus,
     AgentClientUsageLog,
 )
-from app.db.models.agent_data_type import AgentDataType  # noqa: F401
+from app.db.models.agent_data_type import (  # noqa: F401
+    AgentDataType,
+    AgentDataTypeChildReference,
+)
 from app.db.models.agent_output import (  # noqa: F401
     AgentOutput,
     AgentOutputValidationStatus,

@@ -107,7 +107,25 @@ def _decode_json(content: bytes) -> Any:
 
 
 class ControlCenterDataError(Exception):
-    """Raised when a Control Center data API call fails."""
+    """Raised when a Control Center data API call fails.
+
+    ``status_code`` / ``detail`` carry the upstream HTTP status and the parsed
+    JSON ``detail`` body when Control Center rejected the call with a
+    structured 4xx (e.g. ``422 invalid_delegation_input`` with field-level
+    errors). The Communication Hub relays them unchanged — transport only, no
+    interpretation.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        detail: Any = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.detail = detail
 
 
 class ControlCenterDataClient:
@@ -206,7 +224,9 @@ class ControlCenterDataClient:
             except httpx.HTTPStatusError as exc:
                 raise ControlCenterDataError(
                     f"CC POST {url} returned {exc.response.status_code}: "
-                    f"{exc.response.text[:200]}"
+                    f"{exc.response.text[:200]}",
+                    status_code=exc.response.status_code,
+                    detail=_decode_json(exc.response.content),
                 ) from exc
             except Exception as exc:
                 raise ControlCenterDataError(f"CC POST {url} failed: {exc}") from exc

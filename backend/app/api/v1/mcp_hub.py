@@ -185,7 +185,7 @@ async def _decision_tool_reads(db: AsyncSession, tenant_id: uuid.UUID | None) ->
                 name=build_tool_name("decision", tool.name),
                 original_name=tool.name,
                 description=tool.description or "",
-                input_schema=build_input_schema(tool)
+                input_schema=await build_input_schema(db, tool)
                 or {"type": "object", "properties": {}},
                 is_active=True,
                 created_at=now,

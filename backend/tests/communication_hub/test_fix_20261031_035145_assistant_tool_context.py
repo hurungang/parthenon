@@ -203,18 +203,9 @@ async def test_t1_assistant_context_includes_management_tool_definitions(
         return f"{prefix}____{meta}".replace("____", "__")
 
     expected_defs = {canonical_def(m) for m in meta_names}
-    # FIX-20261101-120618: the built-in inherent skills are injected into
-    # EVERY agent context.  Optimization gating: the default (conversational
-    # / non-opt-in) run gets the GATED set — self-context tools +
-    # execute_script, without the workflow-optimization authoring tools.
-    from app.services.agents.builtin_skills import (
-        get_inherent_tool_names_for,
-    )
-
-    expected_defs |= {
-        f"system____{bare}".replace("____", "__")
-        for bare in get_inherent_tool_names_for(optimization_enabled=False)
-    }
+    # Phase 9 (skill-scoped lazy tool loading): inherent tools are NOT
+    # preloaded — the two always-available dispatcher tools are.
+    expected_defs |= {"system__load_skill", "system__use_skill_tool"}
     assert set(def_names) == expected_defs, (
         f"tool_definitions must contain exactly the meta tools {sorted(expected_defs)}; "
         f"got {sorted(def_names)}"

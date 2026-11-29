@@ -31,6 +31,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     expect(screen.getByLabelText(/app\.name/)).toBeDefined()
   })
 
@@ -40,6 +41,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
       expect(screen.getByText('agents.types.systemInstruction', { selector: 'label' })).toBeDefined()
     })
@@ -51,6 +53,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
       expect(screen.getByText('agents.types.identity', { selector: 'label' })).toBeDefined()
     })
@@ -62,31 +65,202 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
       expect(screen.getByText('agents.types.role', { selector: 'label' })).toBeDefined()
     })
   })
 
-  it('renders input_type dropdown with all three options', async () => {
+  it('renders input_type radio group with all four options', async () => {
     const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
     render(
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
-      expect(screen.getByText('agents.types.inputType', { selector: 'label' })).toBeDefined()
+      expect(screen.getByText('agents.types.inputType')).toBeDefined()
+    })
+    expect(screen.getByLabelText('agents.types.inputNone')).toBeDefined()
+    expect(screen.getByLabelText('agents.types.inputConversation')).toBeDefined()
+    expect(screen.getByLabelText('agents.types.inputTyped')).toBeDefined()
+    expect(screen.getByLabelText('agents.types.inputText')).toBeDefined()
+  })
+
+  it('renders the declared result-type radios for non-conversation agents', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    render(
+      <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
+      { wrapper },
+    )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    await waitFor(() => {
+      expect(screen.getByText('agents.types.contract.resultType')).toBeDefined()
     })
   })
 
-  it('renders output_type dropdown for non-conversation agents', async () => {
+  it('offers exactly typed / text and never auto, json or markdown (task 5.9, Phase 8)', async () => {
     const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
     render(
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
-      expect(screen.getByText('agents.types.outputType', { selector: 'label' })).toBeDefined()
+      expect(screen.getByLabelText('agents.types.contract.resultTyped')).toBeDefined()
     })
+    expect(screen.getByLabelText('agents.types.contract.resultText')).toBeDefined()
+    expect(screen.queryByLabelText('agents.types.contract.resultJson')).toBeNull()
+    expect(screen.queryByLabelText('agents.types.contract.resultMarkdown')).toBeNull()
+    expect(screen.queryByLabelText(/auto/i)).toBeNull()
+  })
+
+  it('selecting a result type fires onChange with the explicit value (task 5.9)', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    const onChange = vi.fn()
+    render(<AgentTypeForm values={defaultAgentTypeFormValues} onChange={onChange} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    fireEvent.click(screen.getByLabelText('agents.types.contract.resultTyped'))
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({ output_type: 'typed' }),
+      )
+    })
+  })
+
+  it('clears the output data type when switching away from typed (task 5.9)', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    const onChange = vi.fn()
+    render(
+      <AgentTypeForm
+        values={{ ...defaultAgentTypeFormValues, output_type: 'typed', output_data_type_id: 'dt-1' }}
+        onChange={onChange}
+      />,
+      { wrapper },
+    )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    fireEvent.click(screen.getByLabelText('agents.types.contract.resultText'))
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({ output_type: 'text', output_data_type_id: '' }),
+      )
+    })
+  })
+
+  it('disables the data-type selector for non-typed results with an explanation', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    render(
+      <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
+      { wrapper },
+    )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    await waitFor(() => {
+      expect(screen.getByText('agents.types.contract.dataTypeNeedsTyped')).toBeDefined()
+    })
+    // The disabled selector holds no chosen data type.
+    const labels = screen.getAllByText('agents.types.outputDataType', { selector: 'label' })
+    expect(labels.length).toBeGreaterThan(0)
+  })
+
+  it('opens the data type contract preview from the icon (icon + dialog UX)', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    const apiClient = (await import('../api/apiClient')).default
+    const MOCK_DT = {
+      id: 'dt-1', name: 'Passenger', slug: 'passenger', description: '',
+      is_guided_representable: true,
+      fields: [
+        { name: 'name', description: 'Full name', type: 'string', enum_values: null, required: true, is_list: false, child_data_type_id: null },
+        { name: 'tier', description: 'Cabin class', type: 'enum', enum_values: ['gold', 'silver'], required: false, is_list: false, child_data_type_id: null },
+      ],
+    }
+    vi.mocked(apiClient.get).mockImplementation(((url: string) => {
+      if (typeof url === 'string' && url.includes('data-types')) {
+        return Promise.resolve({ data: { items: [MOCK_DT], total: 1, page: 1, page_size: 50 } })
+      }
+      return Promise.resolve({ data: [] })
+    }) as typeof apiClient.get)
+    const values = {
+      ...defaultAgentTypeFormValues,
+      input_type: 'typed' as const,
+      input_data_type_id: 'dt-1',
+      output_type: 'typed' as const,
+      output_data_type_id: 'dt-1',
+    }
+    render(<AgentTypeForm values={values} onChange={vi.fn()} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+
+    // Wait for the registry to load, so the preview icon is enabled.
+    await waitFor(() => {
+      expect(screen.getByTestId('preview-input-dt')).not.toBeDisabled()
+    })
+
+    // The preview starts closed — no inline preview rows occupy the form.
+    expect(screen.queryByTestId('contract-preview-input')).toBeNull()
+
+    // Click the input preview icon: the dialog opens with the data type rows.
+    fireEvent.click(screen.getByTestId('preview-input-dt'))
+    await waitFor(() => {
+      expect(screen.getByTestId('contract-preview-input')).toBeDefined()
+    })
+    expect(screen.getByText('Full name')).toBeDefined()
+
+    fireEvent.click(screen.getByTestId('preview-output-dt'))
+    await waitFor(() => {
+      expect(screen.getByTestId('contract-preview-output')).toBeDefined()
+    })
+  })
+
+  it('shows the input data type picker for typed input (task 5.9)', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    render(
+      <AgentTypeForm values={{ ...defaultAgentTypeFormValues, input_type: 'typed' }} onChange={vi.fn()} />,
+      { wrapper },
+    )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    await waitFor(() => {
+      expect(screen.getByText('agents.types.contract.inputDataType', { selector: 'label' })).toBeDefined()
+    })
+  })
+
+  it('switching to conversational forces markdown with no selector (task 5.9)', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    const values = { ...defaultAgentTypeFormValues, input_type: 'conversation' as const }
+    render(<AgentTypeForm values={values} onChange={vi.fn()} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    // Fixed markdown note, no radios, no data-type selectors.
+    expect(screen.getByTestId('conversational-result-note')).toBeDefined()
+    expect(screen.queryByText('agents.types.contract.resultType')).toBeNull()
+    expect(screen.queryByLabelText('agents.types.contract.resultTyped')).toBeNull()
+    expect(screen.queryByText('agents.types.outputDataType', { selector: 'label' })).toBeNull()
+  })
+
+  it('legacy auto task agent opens with text selected and a legacy note (task 5.14)', async () => {    const { AgentTypeForm, agentTypeToFormValues } = await import('../pages/agents/AgentTypeForm')
+    const legacy = {
+      ...defaultAgentTypeFormValues,
+      ...agentTypeToFormValues(
+        {
+          id: 'a1', name: 'legacy-agent', description: null, identity_id: null, role_id: null,
+          model_id: null, system_instruction: null, input_type: 'none' as const,
+          input_schema: null, output_type: 'auto' as const, output_schema: null,
+          output_data_type_id: null, output_data_type_name: null, is_active: true,
+          created_at: '', updated_at: '',
+        },
+        {
+          guardrail_max_iterations: 10, guardrail_max_delegation_depth: 3,
+          guardrail_max_delegated_steps: 20, guardrail_execution_timeout_seconds: 300,
+          guardrail_token_budget: '1000', guardrail_token_enforcement_mode: 'observe' as const,
+          guardrail_token_fallback_mode: 'observe_and_log' as const,
+          guardrail_conversational_token_visibility_mode: 'enabled' as const,
+          guardrail_conversational_continuation_policy: 'allow' as const,
+        },
+      ),
+    }
+    expect(legacy.output_type).toBe('text')
+    expect(legacy.legacy_auto).toBe(true)
+    render(<AgentTypeForm values={legacy} onChange={vi.fn()} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    expect(screen.getByTestId('legacy-auto-note')).toBeDefined()
+    expect(screen.getByLabelText('agents.types.contract.resultText')).toBeChecked()
   })
 
   it('does NOT render old mode field', async () => {
@@ -95,6 +269,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     expect(screen.queryByText('agents.mode')).toBeNull()
     expect(screen.queryByText('agents.operatingMode')).toBeNull()
   })
@@ -105,6 +280,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     expect(screen.queryByText('agents.maxInstances')).toBeNull()
     expect(screen.queryByText('max_instances')).toBeNull()
   })
@@ -115,19 +291,21 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     expect(screen.queryByText('agents.sop')).toBeNull()
     expect(screen.queryByText('sop_id')).toBeNull()
   })
 
-  it('shows input schema field when input_type is typed', async () => {
+  it('shows the input contract picker when input_type is typed', async () => {
     const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
     const values = { ...defaultAgentTypeFormValues, input_type: 'typed' as const }
     render(
       <AgentTypeForm values={values} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
-      expect(screen.getByText('agents.types.inputSchema')).toBeDefined()
+      expect(screen.getByText('agents.types.contract.inputDataType', { selector: 'label' })).toBeDefined()
     })
   })
 
@@ -138,6 +316,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={values} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     expect(screen.queryByText('agents.types.inputSchema')).toBeNull()
   })
 
@@ -148,6 +327,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={values} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     expect(screen.queryByText('agents.types.outputType', { selector: 'label' })).toBeNull()
   })
 
@@ -157,6 +337,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     const accordionButton = screen.getByRole('button', { name: /agents\.types\.guardrails\.title/ })
     expect(accordionButton).toHaveAttribute('aria-expanded', 'false')
@@ -172,6 +353,7 @@ describe('AgentTypeForm', () => {
     const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
     const values = { ...defaultAgentTypeFormValues, input_type: 'conversation' as const }
     render(<AgentTypeForm values={values} onChange={vi.fn()} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     fireEvent.click(screen.getByRole('button', { name: /agents\.types\.guardrails\.title/ }))
     expect(screen.getByText('agents.types.guardrails.conversationalSectionTitle')).toBeDefined()
@@ -186,6 +368,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     fireEvent.click(screen.getByRole('button', { name: /agents\.types\.guardrails\.title/ }))
     expect(screen.getByText('agents.types.guardrails.nonConversationalSectionTitle')).toBeDefined()
@@ -199,6 +382,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
       expect(screen.getByText('agents.types.modelId', { selector: 'label' })).toBeDefined()
     })
@@ -218,6 +402,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     await waitFor(() => {
       expect((mockApiClient.get as ReturnType<typeof vi.fn>).mock.calls.some(
@@ -241,6 +426,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     // Model dropdown renders (even if empty)
     await waitFor(() => {
@@ -254,6 +440,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     expect(screen.queryByText('model_config_id')).toBeNull()
     expect(screen.queryByText('agents.types.modelConfig')).toBeNull()
   })
@@ -264,6 +451,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     expect(screen.queryByText('model_name')).toBeNull()
     expect(screen.queryByText('agents.types.modelName')).toBeNull()
   })
@@ -287,6 +475,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     // The model-configs API should be called (verifies the aggregation query fires)
     await waitFor(() => {
@@ -304,6 +493,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     await waitFor(() => {
       const identityLabel = screen.queryByText('agents.types.identity', { selector: 'label' })
@@ -341,6 +531,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={values} onChange={onChange} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     // When identity changes, the form should clear the incompatible role
     // We verify onChange is wired (actual filtering is a runtime/component concern)
@@ -368,6 +559,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     await waitFor(() => {
       const roleCalls = (mockApiClient.get as ReturnType<typeof vi.fn>).mock.calls.filter(
@@ -386,6 +578,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
       expect(screen.getByText('agents.types.bindings.title')).toBeDefined()
     })
@@ -397,6 +590,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
       expect(screen.getByText('agents.types.bindings.validationRequired')).toBeDefined()
     })
@@ -417,6 +611,7 @@ describe('AgentTypeForm', () => {
       sop_bindings: [{ sop_id: 'sop-1', order: 0 }],
     }
     render(<AgentTypeForm values={values} onChange={vi.fn()} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     await waitFor(() => {
       expect(screen.getAllByText('Test SOP').length).toBeGreaterThanOrEqual(1)
@@ -439,6 +634,7 @@ describe('AgentTypeForm', () => {
       skill_bindings: [{ skill_id: 'skill-1', order: 0 }],
     }
     render(<AgentTypeForm values={values} onChange={vi.fn()} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     await waitFor(() => {
       expect(screen.getAllByText('Test Skill').length).toBeGreaterThanOrEqual(1)
@@ -453,6 +649,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     let addButton = screen.getByRole('button', { name: /agents\.types\.bindings\.addBinding/ })
     expect(addButton).toBeDisabled()
 
@@ -465,6 +662,7 @@ describe('AgentTypeForm', () => {
       />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     addButton = screen.getByRole('button', { name: /agents\.types\.bindings\.addBinding/ })
     expect(addButton).not.toBeDisabled()
   })
@@ -485,6 +683,7 @@ describe('AgentTypeForm', () => {
       sop_bindings: [{ sop_id: 'sop-1', order: 0 }],
     }
     render(<AgentTypeForm values={values} onChange={onChange} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     await waitFor(() => {
       expect(screen.getAllByText('SOP One').length).toBeGreaterThanOrEqual(1)
@@ -521,6 +720,7 @@ describe('AgentTypeForm', () => {
       ],
     }
     render(<AgentTypeForm values={values} onChange={onChange} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     await waitFor(() => {
       expect(screen.getByText('SOP One')).toBeDefined()
@@ -548,6 +748,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     expect(screen.queryByText('agents.types.primarySopId')).toBeNull()
   })
 
@@ -559,6 +760,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={{ ...defaultAgentTypeFormValues, output_type: 'typed' }} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
       expect(screen.getByText('agents.types.outputDataType', { selector: 'label' })).toBeDefined()
     })
@@ -566,10 +768,21 @@ describe('AgentTypeForm', () => {
 
   it('renders data type hint text', async () => {
     const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
-    render(
-      <AgentTypeForm values={{ ...defaultAgentTypeFormValues, output_type: 'typed' }} onChange={vi.fn()} />,
+    // Typed WITHOUT a data type shows the inline coupling error…
+    const { unmount } = render(
+      <AgentTypeForm values={{ ...defaultAgentTypeFormValues, output_type: 'typed', output_data_type_id: '' }} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => {
+      expect(screen.getByText('agents.types.contract.typedRequiresDataType')).toBeDefined()
+    })
+    unmount()
+    // …while typed WITH a data type shows the regular hint.
+    render(
+      <AgentTypeForm values={{ ...defaultAgentTypeFormValues, output_type: 'typed', output_data_type_id: 'dt-1' }} onChange={vi.fn()} />,
+      { wrapper },
+    )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
       expect(screen.getByText('agents.types.outputDataTypeHint')).toBeDefined()
     })
@@ -597,6 +810,7 @@ describe('AgentTypeForm', () => {
       <AgentTypeForm values={{ ...defaultAgentTypeFormValues, output_type: 'typed' }} onChange={onChange} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
     // Wait for form to render
     await waitFor(() => {
@@ -632,28 +846,31 @@ describe('AgentTypeForm', () => {
 
   // ── Output Type Behaviour ─────────────────────────────────────────────────
 
-  it('default output_type is auto and data type dropdown is hidden', async () => {
+  it('default output_type is text (never auto) and data type dropdown is hidden', async () => {
+    expect(defaultAgentTypeFormValues.output_type).toBe('text')
     const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
     render(
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
-      expect(screen.queryByText('agents.types.outputDataType', { selector: 'label' })).toBeNull()
+      expect(screen.getByText('agents.types.contract.dataTypeNeedsTyped')).toBeDefined()
     })
   })
 
-  it('hides data type dropdown when output_type is auto', async () => {
+  it('hides the editable data type dropdown when output_type is text', async () => {
     const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
     render(
       <AgentTypeForm
-        values={{ ...defaultAgentTypeFormValues, output_type: 'auto' }}
+        values={{ ...defaultAgentTypeFormValues, output_type: 'text' }}
         onChange={vi.fn()}
       />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
-      expect(screen.queryByText('agents.types.outputDataType', { selector: 'label' })).toBeNull()
+      expect(screen.getByText('agents.types.contract.dataTypeNeedsTyped')).toBeDefined()
     })
   })
 
@@ -666,8 +883,9 @@ describe('AgentTypeForm', () => {
       />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
-      expect(screen.queryByText('agents.types.outputDataType', { selector: 'label' })).toBeNull()
+      expect(screen.getByText('agents.types.contract.dataTypeNeedsTyped')).toBeDefined()
     })
   })
 
@@ -680,13 +898,14 @@ describe('AgentTypeForm', () => {
       />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
       expect(screen.queryByText('agents.types.outputType', { selector: 'label' })).toBeNull()
       expect(screen.queryByText('agents.types.outputDataType', { selector: 'label' })).toBeNull()
     })
   })
 
-  it('clears output_data_type_id when switching from typed to auto', async () => {
+  it('clears output_data_type_id when switching from typed to text', async () => {
     const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
     const onChange = vi.fn()
     render(
@@ -696,77 +915,123 @@ describe('AgentTypeForm', () => {
       />,
       { wrapper },
     )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
 
-    // Open output type dropdown
-    const outputTypeLabel = screen.getByText('agents.types.outputType', { selector: 'label' })
-    const outputTypeControl = outputTypeLabel.closest('.MuiFormControl-root') as HTMLElement
-    const outputTypeTrigger = outputTypeControl.querySelector('[role="combobox"]') as HTMLElement
-    fireEvent.mouseDown(outputTypeTrigger)
-
-    // Select auto
-    await waitFor(() => {
-      expect(screen.getByRole('option', { name: /auto/i })).toBeDefined()
-    })
-    fireEvent.click(screen.getByRole('option', { name: /auto/i }))
+    fireEvent.click(screen.getByLabelText('agents.types.contract.resultText'))
 
     // onChange should be called with cleared output_data_type_id
     await waitFor(() => {
       expect(onChange).toHaveBeenCalledWith(
-        expect.objectContaining({ output_type: 'auto', output_data_type_id: '' })
+        expect.objectContaining({ output_type: 'text', output_data_type_id: '' })
       )
     })
   })
 
-  it('switching from auto to typed shows data type dropdown', async () => {
+  it('switching from text to typed shows the data type dropdown', async () => {
     const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
     const onChange = vi.fn()
-    render(
+    const { rerender } = render(
       <AgentTypeForm
-        values={{ ...defaultAgentTypeFormValues, output_type: 'auto', output_data_type_id: '' }}
+        values={{ ...defaultAgentTypeFormValues, output_type: 'text', output_data_type_id: '' }}
         onChange={onChange}
       />,
       { wrapper },
     )
 
-    // Data type dropdown should be hidden initially
+    // Data type slot is present but disabled with an explanation
     await waitFor(() => {
-      expect(screen.queryByText('agents.types.outputDataType', { selector: 'label' })).toBeNull()
+      expect(screen.getByText('agents.types.contract.dataTypeNeedsTyped')).toBeDefined()
     })
 
-    // Switch to typed
-    const outputTypeLabel = screen.getByText('agents.types.outputType', { selector: 'label' })
-    const outputTypeControl = outputTypeLabel.closest('.MuiFormControl-root') as HTMLElement
-    const outputTypeTrigger = outputTypeControl.querySelector('[role="combobox"]') as HTMLElement
-    fireEvent.mouseDown(outputTypeTrigger)
+    fireEvent.click(screen.getByLabelText('agents.types.contract.resultTyped'))
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ output_type: 'typed', output_data_type_id: '' })
+    )
 
+    rerender(
+      <AgentTypeForm
+        values={{ ...defaultAgentTypeFormValues, output_type: 'typed', output_data_type_id: '' }}
+        onChange={onChange}
+      />,
+    )
     await waitFor(() => {
-      expect(screen.getByRole('option', { name: 'agents.types.outputTyped' })).toBeDefined()
-    })
-    fireEvent.click(screen.getByRole('option', { name: 'agents.types.outputTyped' }))
-
-    await waitFor(() => {
-      expect(onChange).toHaveBeenCalledWith(
-        expect.objectContaining({ output_type: 'typed', output_data_type_id: '' })
-      )
+      expect(screen.getByText('agents.types.outputDataType', { selector: 'label' })).not.toBeNull()
     })
   })
 
-  it('output type selector only shows typed and auto options', async () => {
+  it('conversational agents keep no result-type or data-type selector (fixed text)', async () => {
     const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
-    render(
-      <AgentTypeForm values={{ ...defaultAgentTypeFormValues, output_type: 'typed' }} onChange={vi.fn()} />,
-      { wrapper },
-    )
-
-    const outputTypeLabel = screen.getByText('agents.types.outputType', { selector: 'label' })
-    const outputTypeControl = outputTypeLabel.closest('.MuiFormControl-root') as HTMLElement
-    const outputTypeTrigger = outputTypeControl.querySelector('[role="combobox"]') as HTMLElement
-    fireEvent.mouseDown(outputTypeTrigger)
-
+    const values = { ...defaultAgentTypeFormValues, input_type: 'conversation' as const }
+    render(<AgentTypeForm values={values} onChange={vi.fn()} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
     await waitFor(() => {
-      expect(screen.getByRole('option', { name: 'agents.types.outputTyped' })).toBeDefined()
-      expect(screen.getByRole('option', { name: /auto/i })).toBeDefined()
-      expect(screen.queryByRole('option', { name: 'agents.types.outputMarkdown' })).toBeNull()
+      expect(screen.getByTestId('conversational-result-note')).toBeDefined()
     })
+    expect(screen.queryByLabelText('agents.types.contract.resultTyped')).toBeNull()
+    expect(screen.queryByText('agents.types.outputDataType', { selector: 'label' })).toBeNull()
+  })
+
+  // ── Phase 8: contract vocabulary simplification ─────────────────────────────
+
+  it('text input shows a REQUIRED input description textarea', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    const values = { ...defaultAgentTypeFormValues, input_type: 'text' as const }
+    render(<AgentTypeForm values={values} onChange={vi.fn()} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    expect(screen.getByText('agents.types.contract.inputDescription')).toBeDefined()
+    // Missing description surfaces the field error.
+    expect(screen.getByText('agents.types.contract.inputDescriptionRequired')).toBeDefined()
+  })
+
+  it('validateAgentTypeContract enforces the text-input description invariant', async () => {
+    const { validateAgentTypeContract } = await import('../pages/agents/AgentTypeForm')
+    const base = { input_data_type_id: '', output_type: 'text' as const, output_data_type_id: '' }
+    expect(
+      validateAgentTypeContract({ ...base, input_type: 'text', input_description: '  ' })
+        .input_description,
+    ).toBe('agents.types.contract.inputDescriptionRequired')
+    expect(
+      validateAgentTypeContract({ ...base, input_type: 'text', input_description: 'What to provide' })
+        .input_description,
+    ).toBeUndefined()
+    expect(
+      validateAgentTypeContract({ ...base, input_type: 'none', input_description: '' })
+        .input_description,
+    ).toBeUndefined()
+  })
+
+  it('legacy stored markdown/json open as text (Phase 8 legacy mapping)', async () => {
+    const { agentTypeToFormValues } = await import('../pages/agents/AgentTypeForm')
+    const guardrails = {
+      guardrail_max_iterations: 10, guardrail_max_delegation_depth: 3,
+      guardrail_max_delegated_steps: 20, guardrail_execution_timeout_seconds: 300,
+      guardrail_token_budget: '1000', guardrail_token_enforcement_mode: 'observe' as const,
+      guardrail_token_fallback_mode: 'observe_and_log' as const,
+      guardrail_conversational_token_visibility_mode: 'enabled' as const,
+      guardrail_conversational_continuation_policy: 'allow' as const,
+    }
+    for (const output_type of ['markdown', 'json', 'auto'] as const) {
+      const values = agentTypeToFormValues(
+        {
+          id: 'a1', name: 'legacy-agent', description: null, identity_id: null, role_id: null,
+          model_id: null, system_instruction: null, input_type: 'none' as const,
+          input_schema: null, output_type, output_schema: null,
+          output_data_type_id: null, output_data_type_name: null, is_active: true,
+          created_at: '', updated_at: '',
+        },
+        guardrails,
+      )
+      expect(values.output_type).toBe('text')
+    }
+    expect(agentTypeToFormValues(
+      {
+        id: 'a1', name: 'legacy-agent', description: null, identity_id: null, role_id: null,
+        model_id: null, system_instruction: null, input_type: 'none' as const,
+        input_schema: null, output_type: 'auto' as const, output_schema: null,
+        output_data_type_id: null, output_data_type_name: null, is_active: true,
+        created_at: '', updated_at: '',
+      },
+      guardrails,
+    ).legacy_auto).toBe(true)
   })
 })

@@ -37,7 +37,24 @@ if TYPE_CHECKING:
     from app.agent_runtime.data_client import ControlCenterDataClient
 
 from app.db.models.agents import AgentJob, AgentJobStatus, AgentInputType
+from app.schemas.result_envelope import (
+    EnvelopeError,
+    EnvelopeErrorCategory,
+    EnvelopeFieldError,
+    EnvelopeProducer,
+    EnvelopeProducerPath,
+    EnvelopeStatus,
+    EnvelopeValidationStatus,
+    ResultEnvelope,
+)
 from app.services.agents.agent_loop import TaskAgentLoop, ConversationalAgentLoop
+from app.services.agents.io_contract import (
+    DeclaredResultType,
+    build_output_json_schema,
+    build_result_envelope,
+    normalize_result_envelope,
+    snapshot_from_context,
+)
 from app.services.agents.permission_manager import AgentPermissionManager, PermissionDeniedError
 from app.services.agents.guardrails import (
     GuardrailInfoReason,
@@ -55,7 +72,10 @@ from app.services.agents.guardrails import (
 from app.services.agents.runtime_loader import AgentRuntimeLoader
 from app.services.agents.session_service import AgentSessionService
 from app.services.agents.tool_naming import build_tool_name, parse_tool_name, is_system_tool, _LEGACY_SYSTEM_TOOL_NAMES
-from app.services.agents.system_tool_registry import SystemToolRegistry
+from app.services.agents.system_tool_registry import (
+    SKILL_DISPATCHER_TOOL_NAMES,
+    SystemToolRegistry,
+)
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
@@ -197,6 +217,34 @@ def _command_tool_schemas(command: str | None) -> list[dict[str, Any]]:
     return schemas
 
 
+def _command_skill_instructions(command: str | None) -> str:
+    """Full inherent-skill instructions for a command run (system-driven).
+
+    Phase 9 (skill-scoped lazy tool loading): skill instructions are no
+    longer preloaded into the agent context. Command runs AUTO-LOAD their
+    skills at init instead — the optimize-and-verify command injects the
+    workflow-optimization + self-context skill instructions and their tool
+    schemas (the schemas come via ``_command_tool_schemas``) into the
+    mission context. Non-command runs inject nothing.
+    """
+    if not command:
+        return ""
+    from app.services.agents.builtin_skills import (
+        SELF_CONTEXT_SKILL_NAME,
+        WORKFLOW_OPTIMIZATION_SKILL_NAME,
+        get_inherent_skill_instructions,
+    )
+    from app.services.agents.command_prompts import OPTIMIZE_AND_VERIFY_SLUG
+
+    parts: list[str] = []
+    if command == OPTIMIZE_AND_VERIFY_SLUG:
+        for skill_name in (WORKFLOW_OPTIMIZATION_SKILL_NAME, SELF_CONTEXT_SKILL_NAME):
+            instructions = get_inherent_skill_instructions(skill_name)
+            if instructions:
+                parts.append(f"## Loaded skill: {skill_name}\n\n{instructions}")
+    return "\n\n".join(parts)
+
+
 def _raw_output_for_failed_validation(payload: Any) -> str:
     """Return the raw-output fallback for a typed result that failed validation.
 
@@ -211,6 +259,257 @@ def _raw_output_for_failed_validation(payload: Any) -> str:
     ):
         return payload["value"]
     return str(payload)
+
+
+# ── Result envelope helpers (unified-agent-io-contract tasks 3.2–3.4) ────────
+
+
+def _contract_snapshot_from_context(context: Any) -> Any:
+    """Rebuild the resolved contract snapshot from the CC agent context.
+
+    The snapshot rides the context payload (``contract`` block, task 3.1).
+    Returns ``None`` when the payload carries none (legacy context fixtures,
+    optimization-mode contexts) — envelope construction then falls back to
+    the declared type inferred from the outcome itself.
+    """
+    try:
+        return snapshot_from_context(context)
+    except Exception as exc:  # defensive: the snapshot must never break a run
+        logger.warning("Failed to parse contract snapshot from context: %s", exc)
+        return None
+
+
+def _loop_producer(
+    *,
+    path: EnvelopeProducerPath,
+    agent_type_id: Any,
+    session_id: Any,
+    duration_ms: int | None = None,
+    telemetry: dict[str, Any] | None = None,
+) -> EnvelopeProducer:
+    """Build the envelope producer block (path + identity + telemetry).
+
+    Runtime bookkeeping (guardrail usage, iteration/token counters, model id,
+    duration) lives HERE — never merged into the business result (task 3.2).
+    """
+    producer_kwargs: dict[str, Any] = {"path": path}
+    try:
+        producer_kwargs["agent_type_id"] = uuid.UUID(str(agent_type_id))
+    except (TypeError, ValueError):
+        producer_kwargs["agent_type_id"] = uuid.uuid4()
+    if session_id is not None:
+        try:
+            producer_kwargs["session_id"] = uuid.UUID(str(session_id))
+        except (TypeError, ValueError):
+            pass
+    if duration_ms is not None:
+        producer_kwargs["duration_ms"] = max(0, int(duration_ms))
+    if telemetry:
+        producer_kwargs["telemetry"] = telemetry
+    return EnvelopeProducer(**producer_kwargs)
+
+
+def _guardrail_telemetry(
+    guardrail_state: Any,
+    model_id: str | None,
+) -> dict[str, Any]:
+    """Runtime bookkeeping that previously leaked into the result payload."""
+    return {
+        "model_id": model_id,
+        "guardrail_usage": {
+            "policy_snapshot_id": guardrail_state.policy_snapshot_id,
+            "cumulative_iterations": guardrail_state.cumulative_iterations,
+            "delegated_steps": guardrail_state.delegated_steps,
+            "delegation_depth": guardrail_state.delegation_depth,
+            "elapsed_seconds": guardrail_state.elapsed_seconds(),
+            "token_usage_current_session": guardrail_state.token_usage_current_session,
+        },
+    }
+
+
+def _loop_envelope(
+    *,
+    snapshot: Any,
+    status: EnvelopeStatus,
+    result: Any = None,
+    producer: EnvelopeProducer,
+    error: EnvelopeError | None = None,
+) -> ResultEnvelope:
+    """Normalise a loop outcome into the canonical envelope (task 3.2).
+
+    One shape for text/markdown/json/typed — only the content differs. The
+    declared result type and contract identity come from the resolved
+    snapshot; when no snapshot is available the outcome itself decides.
+    """
+    result_type: Any = snapshot.declared_result_type if snapshot else None
+    if result_type is None:
+        # Legacy fallback: infer from the payload's internal marker, else text.
+        if isinstance(result, dict) and result.get("__output_type"):
+            result_type = result.get("__output_type")
+        else:
+            # Simplified vocabulary: only typed/text exist; without a snapshot
+            # a payload is text (dicts are serialised by the envelope builder).
+            result_type = DeclaredResultType.text
+        # Strip the internal marker — it is bookkeeping, not business data.
+        if isinstance(result, dict) and "__output_type" in result:
+            result = {k: v for k, v in result.items() if k != "__output_type"}
+    return build_result_envelope(
+        status=status,
+        result_type=result_type,
+        result=result,
+        error=error,
+        producer=producer,
+        snapshot=snapshot,
+    )
+
+
+def _loop_failed_envelope(
+    *,
+    snapshot: Any,
+    producer: EnvelopeProducer,
+    message: str,
+    category: EnvelopeErrorCategory = EnvelopeErrorCategory.internal_error,
+) -> ResultEnvelope:
+    """Build the failed envelope for an incomplete loop: no result, readable error."""
+    return _loop_envelope(
+        snapshot=snapshot,
+        status=EnvelopeStatus.failed,
+        producer=producer,
+        error=EnvelopeError(message=message, category=category),
+    )
+
+
+def _session_failure_envelope(
+    *,
+    snapshot: Any,
+    agent_type_id: Any,
+    session_id: Any,
+    message: str,
+    category: EnvelopeErrorCategory,
+    stop_reason: str | None = None,
+    stop_details: dict[str, Any] | None = None,
+) -> ResultEnvelope | None:
+    """Build the failed envelope for a failed/terminated run (task 3.10).
+
+    Failure status, the snapshot's declared result type, NO result, the error
+    message and category, and the retained contract identity. The existing
+    ``stop_category`` / ``stop_reason`` / ``stop_details`` attribution is
+    carried on the envelope error block unchanged (and still sent as the
+    session's stop fields by the caller). Returns ``None`` when the envelope
+    cannot be built — a failure path must never synthesise a payload, and a
+    missing envelope simply keeps the pre-change failure behaviour.
+    """
+    try:
+        return _loop_failed_envelope(
+            snapshot=snapshot,
+            producer=_loop_producer(
+                path=EnvelopeProducerPath.llm,
+                agent_type_id=agent_type_id,
+                session_id=session_id,
+            ),
+            message=message,
+            category=category,
+        )
+    except Exception as exc:  # defensive: envelope failure never masks the run failure
+        logger.warning(
+            "Failed to build failure envelope for session %s: %s", session_id, exc
+        )
+        return None
+
+
+def _failure_envelope_with_stop(
+    envelope: ResultEnvelope | None,
+    *,
+    stop_reason: str | None,
+    stop_details: dict[str, Any] | None,
+) -> ResultEnvelope | None:
+    """Carry the existing stop attribution on the envelope error block unchanged."""
+    if envelope is None or envelope.error is None:
+        return envelope
+    if stop_reason is not None:
+        envelope.error.stop_reason = str(stop_reason)
+    if stop_details is not None:
+        envelope.error.stop_details = stop_details
+    return envelope
+
+
+# ── Conversational turn envelope (task 3.11) ─────────────────────────────────
+
+
+def _conversation_turn_envelope(
+    *,
+    agent_type_id: Any,
+    conv_session_id: Any,
+    status: EnvelopeStatus,
+    result: Any = None,
+    message: str | None = None,
+    category: EnvelopeErrorCategory = EnvelopeErrorCategory.internal_error,
+    duration_ms: int | None = None,
+    telemetry: dict[str, Any] | None = None,
+) -> ResultEnvelope | None:
+    """Build the internal-only envelope for one conversational turn (3.11).
+
+    A conversational agent has no data-type contract and no result-type
+    selector: the declared result type is fixed to ``markdown`` with
+    ``contract.source = none`` and ``producer.path = conversational``. A
+    failed turn carries no result and a readable error (timeout / guardrail
+    / internal failure families) — it never synthesises a reply payload.
+
+    The envelope is recorded in **logs and diagnostics only**: the chat
+    surface, retry behaviour, turn durability and persisted activity states
+    are unchanged.
+    """
+    try:
+        producer = _loop_producer(
+            path=EnvelopeProducerPath.conversational,
+            agent_type_id=agent_type_id,
+            session_id=conv_session_id,
+            duration_ms=duration_ms,
+            telemetry=telemetry,
+        )
+        error = (
+            EnvelopeError(message=message or "Conversation turn failed", category=category)
+            if status in (EnvelopeStatus.failed, EnvelopeStatus.terminated)
+            else None
+        )
+        return build_result_envelope(
+            status=status,
+            result_type=DeclaredResultType.text,
+            result=result,
+            error=error,
+            producer=producer,
+            snapshot=None,
+        )
+    except Exception as exc:  # defensive: diagnostics never break a turn
+        logger.debug("Conversational envelope build failed for %s: %s", conv_session_id, exc)
+        return None
+
+
+def _log_conversation_turn_envelope(
+    envelope: ResultEnvelope | None,
+    conv_session_id: Any,
+    outcome: str,
+) -> None:
+    """Record the turn envelope in logs/diagnostics only (no chat change)."""
+    if envelope is None:
+        return
+    try:
+        logger.info(
+            "Conversation turn envelope (internal): session=%s outcome=%s "
+            "status=%s result_type=%s validation_status=%s producer_path=%s "
+            "error_category=%s envelope=%s",
+            conv_session_id,
+            outcome,
+            envelope.status.value,
+            envelope.result_type.value,
+            envelope.validation_status.value,
+            envelope.producer.path.value,
+            envelope.error.category.value if envelope.error else None,
+            json.dumps(envelope.model_dump(mode="json"), default=str)[:2000],
+        )
+    except Exception:  # pragma: no cover — diagnostics never break a turn
+        pass
+
 
 
 def _canonicalize_tool_name_for_log(
@@ -1620,7 +1919,7 @@ class AgentRuntimeExecutor:
                         "function": {
                             "name": sanitized_name,
                             "description": description,
-                            "parameters": build_input_schema(decision_tool)
+                            "parameters": await build_input_schema(db, decision_tool)
                             or {"type": "object", "properties": {}},
                         },
                     }
@@ -1725,6 +2024,9 @@ class AgentRuntimeExecutor:
                 context = await data_client.get_agent_context(
                     job_data["agent_type_id"], session_id=session_id
                 )
+                # Task 3.10: the resolved snapshot drives the failed-run
+                # envelope's declared result type and contract identity.
+                _snapshot = _contract_snapshot_from_context(context)
                 guardrail_state = self._build_guardrail_state(context, job_data)
                 await self._precheck_delegation_graph(
                     session_id=session_id,
@@ -1738,111 +2040,60 @@ class AgentRuntimeExecutor:
                     context=context,
                     data_client=data_client,
                 )
-                output_data = await self._run_task_loop_ar(
+                raw_outcome = await self._run_task_loop_ar(
                     job_data, context, data_client, response_value=response_value,
                 )
 
-                # Phase 4: Typed output persistence — if the agent type has an
-                # assigned output_data_type_id, validate and persist the output
-                # via Control Center internal endpoints before marking the session
-                # as completed.
-                output_data_type_id = context.get("output_data_type_id") if isinstance(context, dict) else None
-                typed_output_id: str | None = None
-                if output_data_type_id and isinstance(output_data, dict):
-                    try:
-                        data_type_id = uuid.UUID(output_data_type_id)
-                        # Extract payload from output_data.
-                        # Priority: explicit field_values dict > structured output dict (excluding
-                        # runtime-only keys) > JSON-parse the plain-text result string.
-                        raw_result = output_data.get("result")
-                        if output_data.get("field_values") and isinstance(output_data["field_values"], dict):
-                            payload: Any = output_data["field_values"]
-                        elif raw_result is None and len(output_data) > 1:
-                            # output_data itself is the structured output (from _extract_structured_output)
-                            # Strip runtime-injected keys before validation
-                            payload = {k: v for k, v in output_data.items() if k not in ("model_id", "output_id")}
-                        elif isinstance(raw_result, str):
-                            # Agent returned plain text — try to parse as JSON first
-                            import json as _json
-                            try:
-                                parsed = _json.loads(raw_result)
-                                payload = parsed if isinstance(parsed, dict) else {"value": raw_result}
-                            except (_json.JSONDecodeError, ValueError):
-                                payload = {"value": raw_result}
-                        elif isinstance(raw_result, dict):
-                            payload = raw_result
-                        else:
-                            payload = output_data
-
-                        # Step 1: Validate the output against the data type schema
-                        validation_result = await data_client.validate_typed_output(
-                            data_type_id=data_type_id,
-                            payload=payload if isinstance(payload, dict) else {"value": payload},
-                        )
-
-                        is_valid = validation_result.get("valid", False)
-                        validation_errors = validation_result.get("errors", [])
-
-                        # Step 2: Persist the typed output (even if validation failed)
-                        # A plain-text result is wrapped as {"value": text} for
-                        # validation. Preserve the text itself as the raw
-                        # fallback so the Result tab can render the real message
-                        # (e.g. an optimization summary), not a dict repr.
-                        raw_output: str | None = None
-                        if not is_valid:
-                            raw_output = _raw_output_for_failed_validation(payload)
-                        typed_response = await data_client.persist_typed_output(
-                            data_type_id=data_type_id,
-                            agent_type_id=uuid.UUID(job_data["agent_type_id"]),
+                # Task 3.2: the loop returns the canonical result envelope.
+                # Defensive normalisation keeps legacy/mocked dict outcomes valid.
+                if isinstance(raw_outcome, ResultEnvelope):
+                    envelope = raw_outcome
+                else:
+                    envelope = normalize_result_envelope(
+                        raw_outcome,
+                        snapshot=_snapshot,
+                        producer=_loop_producer(
+                            path=EnvelopeProducerPath.llm,
+                            agent_type_id=job_data["agent_type_id"],
                             session_id=session_id,
-                            field_values=payload if is_valid and isinstance(payload, dict) else None,
-                            validation_status="valid" if is_valid else "validation_error",
-                            raw_output=raw_output,
-                        )
-                        typed_output_id = typed_response.get("id")
+                        ),
+                    )
 
-                        if typed_output_id:
-                            # Include output_id in output_data so it flows to
-                            # mark_session_completed and persists to AgentJob
-                            output_data["output_id"] = typed_output_id
+                # A failed/incomplete loop yields a failed envelope with no
+                # result and a readable error — complete via the failure path,
+                # persisting the envelope itself (task 3.8/3.10).
+                if envelope.status in (EnvelopeStatus.failed, EnvelopeStatus.terminated):
+                    _error_message = (
+                        envelope.error.message if envelope.error else "Execution failed"
+                    )
+                    await data_client.mark_session_failed(
+                        session_id,
+                        _error_message,
+                        stop_category="functional_failure",
+                        envelope=envelope,
+                    )
+                    span.set_attribute("status", "failed")
+                    return
 
-                        # Enrich output_data with typed metadata so the frontend
-                        # can detect and render typed outputs properly.
-                        data_type_name = context.get("output_data_type_name") if isinstance(context, dict) else None
-                        output_data["__output_type"] = "typed"
-                        output_data["__data_type_id"] = str(data_type_id)
-                        if data_type_name:
-                            output_data["__data_type_name"] = data_type_name
-                        output_data["validation_status"] = "valid" if is_valid else "validation_error"
-                        if not is_valid and raw_output:
-                            output_data["raw_output"] = raw_output
-                        # Merge actual field values into output_data at top level
-                        if isinstance(payload, dict) and is_valid:
-                            for key, val in payload.items():
-                                if not key.startswith("__") and key not in output_data:
-                                    output_data[key] = val
+                # Task 3.3: typed persistence is driven by the envelope — the
+                # typed field dict is validated and persisted, the verdict and
+                # the typed-output link are recorded ON the envelope, and no
+                # business field is flattened to the payload's top level.
+                await self._persist_typed_output_from_envelope(
+                    envelope=envelope,
+                    context=context,
+                    job_data=job_data,
+                    session_id=session_id,
+                    data_client=data_client,
+                )
 
-                        logger.info(
-                            "Typed output for session %s: valid=%s output_id=%s",
-                            session_id, is_valid, typed_output_id,
-                        )
-                    except Exception as exc:
-                        logger.warning(
-                            "Typed output persistence failed for session %s: %s — "
-                            "continuing with untyped completion",
-                            session_id, exc,
-                        )
-
-                await data_client.mark_session_completed(session_id, output_data)
+                await data_client.mark_session_completed(session_id, envelope)
                 span.set_attribute("status", "completed")
 
-                _out_type_name = (
-                    output_data.get("__data_type_name")
-                    or (context.get("output_data_type_name") if isinstance(context, dict) else None)
-                ) if output_data else None
+                _out_type_name = envelope.contract.data_type_name or None
                 _result_text = (
-                    output_data.get("result") or output_data.get("content") or output_data.get("output")
-                ) if output_data else None
+                    envelope.result if isinstance(envelope.result, str) else None
+                )
                 _result_preview = (
                     str(_result_text)[:200].strip() + ("\u2026" if len(str(_result_text)) > 200 else "")
                 ) if isinstance(_result_text, str) and _result_text.strip() else None
@@ -1854,7 +2105,9 @@ class AgentRuntimeExecutor:
                     event_type="session_completed",
                     message=_completion_msg,
                     data={
-                        "output_keys": list(output_data.keys()) if output_data else [],
+                        "output_keys": sorted(envelope.model_dump().keys()),
+                        "result_type": envelope.result_type.value,
+                        "validation_status": envelope.validation_status.value,
                         **({
                             "output_type": _out_type_name,
                             **({
@@ -1879,12 +2132,27 @@ class AgentRuntimeExecutor:
                         **(exc.details or {}),
                     },
                 )
+                # Task 3.10: persist a failed envelope (declared type, error
+                # category, contract identity, stop attribution carried
+                # unchanged). Stop semantics are untouched.
+                _failure_envelope = _failure_envelope_with_stop(
+                    _session_failure_envelope(
+                        snapshot=_snapshot,
+                        agent_type_id=job_data["agent_type_id"],
+                        session_id=session_id,
+                        message=exc.message,
+                        category=EnvelopeErrorCategory.guardrail_stop,
+                    ),
+                    stop_reason=exc.reason,
+                    stop_details=exc.details,
+                )
                 await data_client.mark_session_failed(
                     session_id,
                     exc.message,
                     stop_category="guardrail_stop",
                     stop_reason=exc.reason,
                     stop_details=exc.details,
+                    envelope=_failure_envelope,
                 )
                 span.set_attribute("status", "guardrail_stop")
             except ModelAvailabilityBlockedError as exc:
@@ -1927,6 +2195,29 @@ class AgentRuntimeExecutor:
                         **(exc.details or {}),
                     },
                 )
+                # Task 3.10: failed envelope with the error category mapped
+                # from the availability verdict (provider vs guardrail family).
+                _failure_category = (
+                    EnvelopeErrorCategory.guardrail_stop
+                    if exc.blocked_by == "guardrail_breached"
+                    else EnvelopeErrorCategory.provider_error
+                )
+                _failure_envelope = _failure_envelope_with_stop(
+                    _session_failure_envelope(
+                        snapshot=_snapshot,
+                        agent_type_id=job_data["agent_type_id"],
+                        session_id=session_id,
+                        message=exc.message,
+                        category=_failure_category,
+                    ),
+                    stop_reason=stop_reason,
+                    stop_details={
+                        "termination_category": termination_category,
+                        "blocked_by": exc.blocked_by,
+                        "disabled_reason": exc.disabled_reason,
+                        **(exc.details or {}),
+                    },
+                )
                 await data_client.mark_session_failed(
                     session_id,
                     exc.message,
@@ -1938,6 +2229,7 @@ class AgentRuntimeExecutor:
                         "disabled_reason": exc.disabled_reason,
                         **(exc.details or {}),
                     },
+                    envelope=_failure_envelope,
                 )
                 span.set_attribute("status", "availability_blocked")
                 span.set_attribute("blocked_by", exc.blocked_by)
@@ -1955,6 +2247,13 @@ class AgentRuntimeExecutor:
                     session_id,
                     error_msg,
                     stop_category="functional_failure",
+                    envelope=_session_failure_envelope(
+                        snapshot=_snapshot,
+                        agent_type_id=job_data["agent_type_id"],
+                        session_id=session_id,
+                        message=error_msg,
+                        category=EnvelopeErrorCategory.internal_error,
+                    ),
                 )
                 span.set_attribute("status", "permission_denied")
             except Exception as exc:
@@ -1973,9 +2272,107 @@ class AgentRuntimeExecutor:
                     session_id,
                     error_msg,
                     stop_category="functional_failure",
+                    envelope=_session_failure_envelope(
+                        snapshot=_snapshot,
+                        agent_type_id=job_data["agent_type_id"],
+                        session_id=session_id,
+                        message=error_msg,
+                        category=EnvelopeErrorCategory.internal_error,
+                    ),
                 )
                 span.set_attribute("status", "failed")
                 span.set_attribute("error", error_msg)
+
+    async def _persist_typed_output_from_envelope(
+        self,
+        *,
+        envelope: ResultEnvelope,
+        context: dict[str, Any],
+        job_data: dict[str, Any],
+        session_id: uuid.UUID,
+        data_client: "ControlCenterDataClient",
+    ) -> None:
+        """Validate and persist the typed output record from the envelope (task 3.3).
+
+        The typed field dict lives in ``envelope.result``; the verdict and the
+        typed-output link are written back onto the envelope
+        (``validation_status``, ``contract.errors``, ``contract.raw_payload``,
+        ``contract.typed_output_id``). Business fields are never copied to the
+        payload's top level — the completion payload IS the envelope.
+        """
+        output_data_type_id = (
+            context.get("output_data_type_id") if isinstance(context, dict) else None
+        )
+        if not output_data_type_id:
+            return
+        if envelope.result_type is not DeclaredResultType.typed:
+            return
+        if not isinstance(envelope.result, dict):
+            logger.warning(
+                "Typed contract for session %s but the envelope result is not a "
+                "JSON object — skipping typed persistence",
+                session_id,
+            )
+            return
+        try:
+            data_type_id = uuid.UUID(output_data_type_id)
+
+            # Step 1: validate the typed field dict against the output data type.
+            validation_result = await data_client.validate_typed_output(
+                data_type_id=data_type_id,
+                payload=envelope.result,
+            )
+            is_valid = bool(validation_result.get("valid", False))
+            validation_errors = validation_result.get("errors") or []
+
+            # Step 2: record the verdict on the envelope; keep the raw fallback
+            # on validation failure so the result stays renderable.
+            raw_output: str | None = None
+            if is_valid:
+                envelope.validation_status = EnvelopeValidationStatus.valid
+            else:
+                envelope.validation_status = EnvelopeValidationStatus.validation_error
+                raw_output = _raw_output_for_failed_validation(envelope.result)
+                envelope.contract.raw_payload = raw_output
+                envelope.contract.errors = [
+                    EnvelopeFieldError(
+                        field=str(err.get("field", "unknown")),
+                        message=str(err.get("message", "does not match the contract")),
+                    )
+                    for err in validation_errors
+                    if isinstance(err, dict)
+                ]
+
+            # Step 3: persist the typed output record (even on validation
+            # failure — the raw fallback is stored on the record).
+            typed_response = await data_client.persist_typed_output(
+                data_type_id=data_type_id,
+                agent_type_id=uuid.UUID(job_data["agent_type_id"]),
+                session_id=session_id,
+                field_values=envelope.result if is_valid else None,
+                validation_status="valid" if is_valid else "validation_error",
+                raw_output=raw_output,
+            )
+            typed_output_id = typed_response.get("id") if isinstance(typed_response, dict) else None
+            if typed_output_id:
+                try:
+                    envelope.contract.typed_output_id = uuid.UUID(str(typed_output_id))
+                except (TypeError, ValueError):
+                    logger.warning(
+                        "Invalid typed output id for session %s: %s",
+                        session_id, typed_output_id,
+                    )
+
+            logger.info(
+                "Typed output for session %s: valid=%s output_id=%s",
+                session_id, is_valid, typed_output_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Typed output persistence failed for session %s: %s — "
+                "continuing with envelope completion",
+                session_id, exc,
+            )
 
     async def _run_task_loop_ar(
         self,
@@ -1983,18 +2380,23 @@ class AgentRuntimeExecutor:
         context: dict[str, Any],
         data_client: "ControlCenterDataClient",
         response_value: dict | None = None,
-    ) -> dict[str, Any]:
+    ) -> ResultEnvelope:
         """Execute a task agent using pre-fetched context from Control Center.
 
         When ``response_value`` is set (resume after human intervention), the
         human's response is injected as a follow-up message so the LLM can
         continue without re-requesting input.
 
+        Returns the canonical result envelope (task 3.2): business content
+        under ``result`` only, guardrail/token/model bookkeeping in
+        ``producer.telemetry``, contract identity from the resolved snapshot.
+
         No database access — all data comes from ``context`` (the CC agent context API
         response) and all logging flows through ``data_client``.
         """
         from app.services.agents.agent_loop import TaskAgentLoop, ConversationalAgentLoop
 
+        loop_started = time.monotonic()
         session_id = uuid.UUID(job_data["id"])
         agent_type_id = job_data["agent_type_id"]
         input_data = job_data.get("input_data") or {}
@@ -2071,6 +2473,14 @@ class AgentRuntimeExecutor:
             None if command else context.get("system_instruction")
         )
         binding_content: str | None = None if command else context.get("sop_content")
+        if command:
+            # Phase 9: command runs AUTO-LOAD their inherent skills — the
+            # full skill instructions are injected into the mission context
+            # (system-driven, not model-driven) alongside the command tool
+            # schemas appended below.
+            _command_skills = _command_skill_instructions(command)
+            if _command_skills:
+                system_instruction = _command_skills
         if binding_content:
             base = system_instruction or ""
             system_instruction = f"{base}\n\n{binding_content}".strip()
@@ -2081,6 +2491,7 @@ class AgentRuntimeExecutor:
                 data={
                     "agent_type_id": context.get("agent_type_id"),
                     "binding_content_preview": binding_content[:300],
+                    "binding_content": binding_content,
                     "total_instruction_length": len(system_instruction),
                 },
                 )
@@ -2120,7 +2531,20 @@ class AgentRuntimeExecutor:
                 )
 
         # ── Build tool definitions from context ───────────────────────────────
-        tool_definitions: list[dict[str, Any]] = context.get("tool_definitions") or list(SystemToolRegistry.get_all_schemas())
+        # Phase 9 (lazy tool loading): the context preloads ONLY the always-
+        # available dispatcher tools, orphan tools and — on optimization runs
+        # — the auto-loaded inherent skill tools. Skill-bound tool schemas
+        # arrive via load_skill at run time. A missing/legacy context falls
+        # back to the dispatcher tools alone (never the full system registry,
+        # which would defeat the lazy contract).
+        tool_definitions: list[dict[str, Any]] = context.get("tool_definitions") or [
+            schema
+            for schema in (
+                SystemToolRegistry.get_schema(bare)
+                for bare in sorted(SKILL_DISPATCHER_TOOL_NAMES)
+            )
+            if schema is not None
+        ]
         tool_name_map: dict[str, str] = context.get("tool_name_map") or {}
         role_mcp_sessions: dict[str, dict[str, str]] = context.get("role_mcp_sessions") or {}
         allowed_agent_types: set[str] = set(context.get("allowed_agent_types") or [])
@@ -2144,6 +2568,43 @@ class AgentRuntimeExecutor:
 
         # ── Initialize Communication Hub tool client ──────────────────────────
         from app.agent_runtime.comm_hub_client import CommHubToolClient
+
+        # ── Log the FULL tool definitions the LLM will see (debugging aid) ────
+        # Name + description + input schema per tool, so an operator can verify
+        # exactly what contract the agent was given (e.g. "did the model get
+        # the right passenger schema for bookTicket?").
+        try:
+            await data_client.log_execution_event(
+                session_id=session_id,
+                event_type="tool_definitions_loaded",
+                message=f"Loaded {len(tool_definitions)} tool definition(s) for the LLM",
+                data={
+                    "tools": [
+                        {
+                            "name": (
+                                (td.get("function") or {}).get("name")
+                                or td.get("name")
+                                or ""
+                            ),
+                            "description": (
+                                ((td.get("function") or {}).get("description"))
+                                or td.get("description")
+                                or ""
+                            )[:4000],
+                            "parameters": (
+                                (td.get("function") or {}).get("parameters")
+                                or td.get("parameters")
+                                or {}
+                            ),
+                        }
+                        for td in tool_definitions
+                    ],
+                },
+            )
+        except Exception as exc:  # never break the run
+            logger.warning(
+                "Failed to log tool definitions for session %s: %s", session_id, exc
+            )
 
         comm_hub_client = CommHubToolClient()
         
@@ -2343,9 +2804,12 @@ class AgentRuntimeExecutor:
                 session_id=str(session_id),
                 data_client=data_client,
                 execution_mode=execution_mode,
-                # Command (optimization) runs get a repeated-identical-call guard:
-                # a terminal plan read must never dead-loop until the timeout.
-                repeat_guard_enabled=bool(command),
+                # Repeated-identical-call guard: enabled for ALL task runs —
+                # a degenerate loop (same tool + same args, identical result)
+                # must stop with a clear guardrail reason instead of burning
+                # the iteration budget (normal runs previously looped on
+                # repeated identical searches until the cap).
+                repeat_guard_enabled=True,
             ),
             ExecutionLoggingCallback(
                 session_id=str(session_id),
@@ -2357,12 +2821,35 @@ class AgentRuntimeExecutor:
             ),
         ]
 
-        # ── Build structured output schema (task 9.8) ─────────────────────────
+        # ── Structured output + schema prompt from the resolved contract (3.4) ──
+        # The provider structured-output schema and the prompt block derive
+        # from the contract snapshot's expanded output schema (one-level
+        # children + list markers). Only the enforced typed contract sends a
+        # provider schema — text/markdown/json agents send none. The legacy
+        # context keys stay as a fallback for payloads without a snapshot.
+        contract_snapshot = _contract_snapshot_from_context(context)
         output_json_schema: dict[str, Any] | None = None
-        if isinstance(context, dict):
+        contract_schema_prompt: str | None = None
+        _output_contract = contract_snapshot.output_contract if contract_snapshot else None
+        if (
+            contract_snapshot is not None
+            and contract_snapshot.declared_result_type is DeclaredResultType.typed
+            and _output_contract is not None
+            and _output_contract.enforced
+            and _output_contract.schema
+        ):
+            output_json_schema = build_output_json_schema(
+                _output_contract.schema,
+                _output_contract.data_type_name,
+            )
+            contract_schema_prompt = contract_snapshot.schema_prompt
+        elif isinstance(context, dict):
+            # Legacy context fallback (no contract block present).
             schema = context.get("output_json_schema")
             if isinstance(schema, dict):
                 output_json_schema = schema
+                prompt = context.get("output_schema_prompt")
+                contract_schema_prompt = prompt if isinstance(prompt, str) else None
 
         # ── Stub mode (LangChain unavailable) ─────────────────────────────────
         if not _LANGCHAIN_AVAILABLE or not model_config_dict:
@@ -2373,15 +2860,18 @@ class AgentRuntimeExecutor:
                 log_level="WARN",
                 data={"stub": True, "langchain_available": _LANGCHAIN_AVAILABLE},
             )
-            return {
-                "result": "Task completed (stub executor — LangChain unavailable)",
-                "session_id": str(session_id),
-                "guardrail_usage": {
-                    "policy_snapshot_id": guardrail_state.policy_snapshot_id,
-                    "cumulative_iterations": 0,
-                    "token_usage_current_session": 0,
-                },
-            }
+            return _loop_envelope(
+                snapshot=contract_snapshot,
+                status=EnvelopeStatus.completed,
+                result="Task completed (stub executor — LangChain unavailable)",
+                producer=_loop_producer(
+                    path=EnvelopeProducerPath.llm,
+                    agent_type_id=agent_type_id,
+                    session_id=session_id,
+                    duration_ms=int((time.monotonic() - loop_started) * 1000),
+                    telemetry=_guardrail_telemetry(guardrail_state, model_id),
+                ),
+            )
 
         # ── Build LangChain model ─────────────────────────────────────────────
         from app.services.agents.langchain_model_factory import LangChainModelFactory
@@ -2391,16 +2881,25 @@ class AgentRuntimeExecutor:
             _llm = _factory.get_model_from_config_dict(
                 model_id=model_id,
                 model_config_dict=model_config_dict,
+                disable_thinking=_typed_contract_enforced,
             )
         except Exception as _model_exc:
             logger.error(
                 "Failed to create LangChain model for AR session %s: %s", session_id, _model_exc
             )
-            return {
-                "result": f"Failed to initialise model: {_model_exc}",
-                "session_id": str(session_id),
-                "error": str(_model_exc),
-            }
+            # Incomplete loop → failed envelope with a readable error (no result).
+            return _loop_failed_envelope(
+                snapshot=contract_snapshot,
+                producer=_loop_producer(
+                    path=EnvelopeProducerPath.llm,
+                    agent_type_id=agent_type_id,
+                    session_id=session_id,
+                    duration_ms=int((time.monotonic() - loop_started) * 1000),
+                    telemetry=_guardrail_telemetry(guardrail_state, model_id),
+                ),
+                message=f"Failed to initialise model: {_model_exc}",
+                category=EnvelopeErrorCategory.provider_error,
+            )
 
         # ── Build response_format for structured output ────────────────────────
         # ToolStrategy uses tool calling — works on any model that supports tools.
@@ -2413,7 +2912,12 @@ class AgentRuntimeExecutor:
         # tool_choice on a hidden response tool, so we must skip it for these
         # models and fall back to prompt-based output instead.
         _prov_type = model_config_dict.get("provider_type", "")
-        _is_thinking_model = _is_thinking_mode_model(_prov_type, model_id)
+        # A typed contract NEEDS provider-native structured output. DeepSeek
+        # (and other OpenAI-compat thinking models) enable thinking by
+        # default, which rejects forced tool_choice — so we DISABLE thinking
+        # for supported providers whenever the typed contract is enforced.
+        _typed_contract_enforced = bool(output_json_schema)
+        _is_thinking_model = _is_thinking_mode_model(_prov_type, model_id) and not _typed_contract_enforced
         if output_json_schema and not _is_thinking_model:
             from langchain.agents.structured_output import ToolStrategy
 
@@ -2421,7 +2925,7 @@ class AgentRuntimeExecutor:
         else:
             response_format: Any = None
             if output_json_schema and _is_thinking_model:
-                schema_prompt: str | None = context.get("output_schema_prompt") if isinstance(context, dict) else None
+                schema_prompt: str | None = contract_schema_prompt
                 if schema_prompt:
                     base = system_instruction or ""
                     system_instruction = f"{base}\n\n{schema_prompt}".strip()
@@ -2531,10 +3035,7 @@ class AgentRuntimeExecutor:
                     "Session %s: model rejected forced tool_choice — retrying without structured output: %s",
                     session_id, _exc_str,
                 )
-                _retry_schema_prompt = (
-                    context.get("output_schema_prompt")
-                    if isinstance(context, dict) else None
-                )
+                _retry_schema_prompt = contract_schema_prompt
                 _retry_instruction = system_instruction
                 if output_json_schema and _retry_schema_prompt:
                     _retry_instruction = (
@@ -2632,18 +3133,18 @@ class AgentRuntimeExecutor:
             )
             raise HumanInterveneRequired()
 
-        # ── Extract output_data ───────────────────────────────────────────────
+        # ── Extract the business result and build the envelope (task 3.2) ────
         _structured_response = _result.get("structured_response")
         _final_messages: list[Any] = _result.get("messages", [])
 
         if _structured_response is not None:
             # Typed structured output from response_format (task 9.8)
             if hasattr(_structured_response, "model_dump"):
-                output_data = _structured_response.model_dump()
+                result_content: Any = _structured_response.model_dump()
             elif isinstance(_structured_response, dict):
-                output_data = _structured_response
+                result_content = _structured_response
             else:
-                output_data = {"result": str(_structured_response)}
+                result_content = str(_structured_response)
         else:
             # Extract text from final message
             _last_msg = _final_messages[-1] if _final_messages else None
@@ -2660,20 +3161,15 @@ class AgentRuntimeExecutor:
                     if isinstance(block, dict) and block.get("type") == "text"
                 ]
                 _content = "\n\n".join(part for part in _text_parts if part)
-            output_data = {"result": _content}
+            result_content = _content
 
-        # Attach guardrail usage (current counters + configured limits)
-        output_data.setdefault("guardrail_usage", {
-            "policy_snapshot_id": guardrail_state.policy_snapshot_id,
-            "cumulative_iterations": guardrail_state.cumulative_iterations,
-            "delegated_steps": guardrail_state.delegated_steps,
-            "delegation_depth": guardrail_state.delegation_depth,
-            "elapsed_seconds": guardrail_state.elapsed_seconds(),
-            "token_usage_current_session": guardrail_state.token_usage_current_session,
-        })
+        # Runtime bookkeeping (guardrail usage, iteration/token counters, model
+        # id, duration) moves to producer.telemetry — it is never merged into
+        # the business result nor the envelope top level (task 3.2).
+        _telemetry = _guardrail_telemetry(guardrail_state, model_id)
 
         _guardrail_log = {
-            **output_data.get("guardrail_usage", {}),
+            **_telemetry.get("guardrail_usage", {}),
             "current_value": {
                 "cumulative_iterations": guardrail_state.cumulative_iterations,
                 "delegated_steps": guardrail_state.delegated_steps,
@@ -2695,11 +3191,30 @@ class AgentRuntimeExecutor:
             event_type="task_loop_completed",
             message="Task loop completed via create_agent",
             data={
-                "output_keys": list(output_data.keys()),
+                "output_keys": [
+                    "envelope_version", "status", "result_type", "result",
+                    "validation_status", "contract", "error", "producer",
+                ],
+                "result_type": (
+                    contract_snapshot.declared_result_type.value
+                    if contract_snapshot is not None
+                    else None
+                ),
                 "guardrail": _guardrail_log,
             },
         )
-        return output_data
+        return _loop_envelope(
+            snapshot=contract_snapshot,
+            status=EnvelopeStatus.completed,
+            result=result_content,
+            producer=_loop_producer(
+                path=EnvelopeProducerPath.llm,
+                agent_type_id=agent_type_id,
+                session_id=session_id,
+                duration_ms=int((time.monotonic() - loop_started) * 1000),
+                telemetry=_telemetry,
+            ),
+        )
 
 
     def _build_tool_call_recorder(
@@ -2889,6 +3404,43 @@ class AgentRuntimeExecutor:
                 error=error_text,
             )
 
+    async def _log_conversation_tool_definitions(
+        self, conv_session_id: str, tool_definitions: list[dict[str, Any]]
+    ) -> None:
+        """Log the full tool contracts a conversation turn sees (debugging).
+
+        Diagnostics-only, mirroring the conversation turn envelope logging —
+        the turn's toolset is written to the app log, never the chat surface.
+        """
+        try:
+            tools = [
+                {
+                    "name": (
+                        (td.get("function") or {}).get("name") or td.get("name") or ""
+                    ),
+                    "description": (
+                        ((td.get("function") or {}).get("description"))
+                        or td.get("description")
+                        or ""
+                    )[:2000],
+                    "parameters": (
+                        (td.get("function") or {}).get("parameters")
+                        or td.get("parameters")
+                        or {}
+                    ),
+                }
+                for td in tool_definitions
+            ]
+            logger.info(
+                "Conversation turn tool definitions (internal): session=%s "
+                "count=%d tools=%s",
+                conv_session_id,
+                len(tools),
+                json.dumps(tools, default=str)[:8000],
+            )
+        except Exception:  # diagnostics never break a turn
+            pass
+
     async def execute_conversation_turn(
         self,
         agent_type: Any,
@@ -2935,6 +3487,10 @@ class AgentRuntimeExecutor:
             db,
             include_all_system_tools=False,
         )
+        # Optimization-mode conversations keep the authoring tools; ordinary
+        # conversation turns never see them — the lazy context from CC already
+        # encodes visibility structurally (Phase 9), no name-based filtering.
+        await self._log_conversation_tool_definitions(conv_session_id, tool_definitions)
 
         # Load MCP session map for tool dispatch
         role_mcp_sessions: dict[str, dict[str, str]] = {}
@@ -3019,6 +3575,33 @@ class AgentRuntimeExecutor:
         # Work on a local copy so we don't mutate the caller's list
         local_messages = list(messages)
 
+        # Task 3.11: the legacy simple-loop turn also normalises into an
+        # internal-only envelope (markdown declared type, conversational
+        # producer path) recorded in logs only — return values unchanged.
+        _turn_started = time.monotonic()
+
+        def _record_simple_turn_envelope(
+            *,
+            status: EnvelopeStatus,
+            result: Any = None,
+            message: str | None = None,
+            category: EnvelopeErrorCategory = EnvelopeErrorCategory.internal_error,
+            outcome: str = "turn",
+        ) -> None:
+            _log_conversation_turn_envelope(
+                _conversation_turn_envelope(
+                    agent_type_id=getattr(agent_type, "id", agent_type),
+                    conv_session_id=conv_session_id,
+                    status=status,
+                    result=result,
+                    message=message,
+                    category=category,
+                    duration_ms=int((time.monotonic() - _turn_started) * 1000),
+                ),
+                conv_session_id,
+                outcome,
+            )
+
         max_iterations = 10
         for iteration in range(max_iterations):
             logger.debug(
@@ -3044,7 +3627,13 @@ class AgentRuntimeExecutor:
                     len(response_text or ""),
                     extra={"data": {"response_text": response_text or ""}},
                 )
-                return response_text or "I processed your message but received an empty response."
+                _reply = response_text or "I processed your message but received an empty response."
+                _record_simple_turn_envelope(
+                    status=EnvelopeStatus.completed,
+                    result=_reply,
+                    outcome="completed",
+                )
+                return _reply
 
             # Append assistant message with tool_calls before tool result messages (OpenAI requirement)
             local_messages.append({
@@ -3124,6 +3713,14 @@ class AgentRuntimeExecutor:
             "Conversation turn exceeded max iterations (%d) for session %s",
             max_iterations,
             conv_session_id,
+        )
+        _record_simple_turn_envelope(
+            status=EnvelopeStatus.failed,
+            message=(
+                "Conversation turn exceeded the allowed number of steps"
+            ),
+            category=EnvelopeErrorCategory.guardrail_stop,
+            outcome="max_iterations",
         )
         return "I was unable to complete the task within the allowed number of steps."
 
@@ -3245,6 +3842,7 @@ class AgentRuntimeExecutor:
         # logging wrapper; restored in finally so task runs are unaffected.
         _prev_suppress = getattr(self, "_suppress_execution_log_shipping", False)
         self._suppress_execution_log_shipping = True
+        _turn_started = time.monotonic()
         try:
             return await self._execute_conversation_turn_from_context_inner(
                 agent_type_id=agent_type_id,
@@ -3259,6 +3857,43 @@ class AgentRuntimeExecutor:
                 resume_payload=resume_payload,
                 resume_value=resume_value,
             )
+        except GuardrailStop as exc:
+            # Task 3.11: failed turns are recorded internally as failed
+            # envelopes (logs/diagnostics only) — the chat error surface is
+            # unchanged. The existing stop attribution rides the envelope's
+            # error block unchanged.
+            _failed_envelope = _conversation_turn_envelope(
+                agent_type_id=agent_type_id,
+                conv_session_id=conv_session_id,
+                status=EnvelopeStatus.failed,
+                message=exc.message,
+                category=EnvelopeErrorCategory.guardrail_stop,
+                duration_ms=int((time.monotonic() - _turn_started) * 1000),
+            )
+            if _failed_envelope is not None and _failed_envelope.error is not None:
+                _failed_envelope.error.stop_reason = str(exc.reason)
+                if exc.details is not None:
+                    _failed_envelope.error.stop_details = exc.details
+            _log_conversation_turn_envelope(
+                _failed_envelope,
+                conv_session_id,
+                "guardrail_stop",
+            )
+            raise
+        except Exception as exc:
+            _log_conversation_turn_envelope(
+                _conversation_turn_envelope(
+                    agent_type_id=agent_type_id,
+                    conv_session_id=conv_session_id,
+                    status=EnvelopeStatus.failed,
+                    message=f"{type(exc).__name__}: {exc}",
+                    category=EnvelopeErrorCategory.internal_error,
+                    duration_ms=int((time.monotonic() - _turn_started) * 1000),
+                ),
+                conv_session_id,
+                "error",
+            )
+            raise
         finally:
             self._suppress_execution_log_shipping = _prev_suppress
 
@@ -3332,6 +3967,36 @@ class AgentRuntimeExecutor:
                 "delegation_depth": guardrail_state.delegation_depth,
                 "max_delegation_depth": guardrail_state.max_delegation_depth,
             }
+
+        # Task 3.11: every conversational turn is normalised into an
+        # internal-only envelope (markdown declared type, conversational
+        # producer path, no data-type contract) and recorded in LOGS ONLY —
+        # the returned tuple, chat surface, retry behaviour, turn durability
+        # and persisted activity states are untouched.
+        _turn_started = time.monotonic()
+
+        def _record_turn_envelope(
+            *,
+            status: EnvelopeStatus,
+            result: Any = None,
+            message: str | None = None,
+            category: EnvelopeErrorCategory = EnvelopeErrorCategory.internal_error,
+            outcome: str = "turn",
+        ) -> None:
+            _log_conversation_turn_envelope(
+                _conversation_turn_envelope(
+                    agent_type_id=agent_type_id,
+                    conv_session_id=conv_session_id,
+                    status=status,
+                    result=result,
+                    message=message,
+                    category=category,
+                    duration_ms=int((time.monotonic() - _turn_started) * 1000),
+                    telemetry={"guardrail_usage": build_conversation_guardrail_usage()},
+                ),
+                conv_session_id,
+                outcome,
+            )
 
         # 6. Build LangChain model
         model_id = agent_context.get("model_id")
@@ -3505,6 +4170,17 @@ class AgentRuntimeExecutor:
                 getattr(_get_settings(), "conversation_llm_timeout_seconds", 120),
             )
             await _saver.aclose()
+            # Task 3.11: the failed turn is recorded internally (timeout
+            # category); the user-facing timeout message is unchanged.
+            _record_turn_envelope(
+                status=EnvelopeStatus.failed,
+                message=(
+                    "Conversation turn timed out — the assistant took too "
+                    "long to respond"
+                ),
+                category=EnvelopeErrorCategory.timeout,
+                outcome="timeout",
+            )
             return (
                 "Your request timed out because the assistant took too long to "
                 "respond. Please try again.",
@@ -3523,6 +4199,14 @@ class AgentRuntimeExecutor:
                 conv_session_id, exc.reason,
             )
             await _saver.aclose()
+            # Task 3.11: the failed turn is recorded internally (guardrail
+            # category); the returned message is unchanged.
+            _record_turn_envelope(
+                status=EnvelopeStatus.failed,
+                message=exc.message,
+                category=EnvelopeErrorCategory.guardrail_stop,
+                outcome="guardrail_stop",
+            )
             return exc.message, build_conversation_guardrail_usage(), status_events
 
         # 13. Detect a pause on ``human_intervene`` and make it durable.
@@ -3546,11 +4230,23 @@ class AgentRuntimeExecutor:
             )
             if _pause_outcome == "paused":
                 await _saver.aclose()
+                # Task 3.11: a paused turn is recorded as waiting_for_human
+                # (no result); the transport still emits a ``paused`` chunk.
+                _record_turn_envelope(
+                    status=EnvelopeStatus.waiting_for_human,
+                    outcome="paused",
+                )
                 # Empty response text — the transport layer emits a ``paused``
                 # chunk instead of a ``final`` reply for this turn.
                 return "", build_conversation_guardrail_usage(), status_events
             if _pause_outcome == "persistence_failed":
                 await _saver.aclose()
+                _record_turn_envelope(
+                    status=EnvelopeStatus.failed,
+                    message="Confirmation checkpoint could not be persisted",
+                    category=EnvelopeErrorCategory.internal_error,
+                    outcome="pause_persistence_failed",
+                )
                 return (
                     "I could not save the confirmation request, so I did NOT "
                     "execute the operation. Please ask again.",
@@ -3559,6 +4255,16 @@ class AgentRuntimeExecutor:
                 )
             if _pause_outcome in ("legacy_timeout", "legacy_error"):
                 await _saver.aclose()
+                _record_turn_envelope(
+                    status=EnvelopeStatus.failed,
+                    message="Confirmation request did not complete in time",
+                    category=(
+                        EnvelopeErrorCategory.timeout
+                        if _pause_outcome == "legacy_timeout"
+                        else EnvelopeErrorCategory.internal_error
+                    ),
+                    outcome=_pause_outcome,
+                )
                 return (
                     "The confirmation request could not be completed, so I did "
                     "NOT execute the operation. Please ask again to restart it.",
@@ -3567,6 +4273,12 @@ class AgentRuntimeExecutor:
                 )
             if _pause_outcome == "legacy_guardrail":
                 await _saver.aclose()
+                _record_turn_envelope(
+                    status=EnvelopeStatus.failed,
+                    message=str(_pause_detail),
+                    category=EnvelopeErrorCategory.guardrail_stop,
+                    outcome="legacy_guardrail",
+                )
                 return str(_pause_detail), build_conversation_guardrail_usage(), status_events
             # legacy_resumed: the in-process fallback completed the turn.
             _result = _pause_detail
@@ -3590,9 +4302,19 @@ class AgentRuntimeExecutor:
                 )
                 if _pause_outcome == "paused":
                     await _saver.aclose()
+                    _record_turn_envelope(
+                        status=EnvelopeStatus.waiting_for_human,
+                        outcome="paused",
+                    )
                     return "", build_conversation_guardrail_usage(), status_events
                 if _pause_outcome != "legacy_resumed":
                     await _saver.aclose()
+                    _record_turn_envelope(
+                        status=EnvelopeStatus.failed,
+                        message="Confirmation request did not complete in time",
+                        category=EnvelopeErrorCategory.internal_error,
+                        outcome=_pause_outcome,
+                    )
                     return (
                         "The confirmation request could not be completed, so I "
                         "did NOT execute the operation. Please ask again.",
@@ -3623,6 +4345,13 @@ class AgentRuntimeExecutor:
         if not response_text:
             response_text = "I processed your message but received an empty response."
 
+        # Task 3.11: the completed turn's envelope (markdown declared type,
+        # conversational producer path) is recorded in logs only.
+        _record_turn_envelope(
+            status=EnvelopeStatus.completed,
+            result=response_text,
+            outcome="completed",
+        )
         return response_text, build_conversation_guardrail_usage(), status_events
 
     # ── Conversational pause (durable checkpoint + resume index) ─────────────
@@ -4024,6 +4753,7 @@ class AgentRuntimeExecutor:
                     data={
                             "agent_type_id": str(agent_type.id),
                             "binding_content_preview": binding_content[:300],
+                    "binding_content": binding_content,
                             "total_instruction_length": len(ctx.system_instruction),
                         },
                     )
@@ -5235,13 +5965,34 @@ class AgentRuntimeExecutor:
             # Conversational: use the initial message
             if "message" in input_data:
                 user_prompt = str(input_data["message"])
+            elif agent_type.input_type == AgentInputType.text:
+                # Free-text input: the payload is {"text": "<string>"}; the
+                # user prompt IS that text.
+                user_prompt = str(input_data.get("text") or "")
             else:
                 # Typed: serialise as compact JSON for the prompt
                 user_prompt = json.dumps(input_data, ensure_ascii=False)
         else:
             user_prompt = str(input_data)
 
-        # Phase 1.4: Append output type formatting instruction for non-conversational agents
+        # Free-text input description → system-level expectation. Appended to
+        # the prompt head so the agent knows what the caller was asked to
+        # provide (the launch form shows the description as helper text).
+        input_description = getattr(agent_type, "input_description", None)
+        if (
+            agent_type.input_type == AgentInputType.text
+            and isinstance(input_description, str)
+            and input_description.strip()
+            and user_prompt
+        ):
+            user_prompt = (
+                f"Expected input: {input_description.strip()}\n\n{user_prompt}"
+            )
+
+        # Output type formatting instruction for non-conversational agents.
+        # Simplified vocabulary: only typed renders an instruction — text is
+        # free-form (markdown rendering is a presentation concern, not an
+        # instruction).
         output_instruction: str | None = None
         if agent_type.input_type != AgentInputType.conversation:
             output_type = getattr(agent_type, "output_type", None)
@@ -5249,11 +6000,7 @@ class AgentRuntimeExecutor:
                 output_type_value = (
                     output_type.value if hasattr(output_type, "value") else str(output_type)
                 )
-                if output_type_value == "markdown":
-                    output_instruction = (
-                        "You must produce your final output in markdown format."
-                    )
-                elif output_type_value == "typed":
+                if output_type_value == "typed":
                     output_schema = getattr(agent_type, "output_schema", None)
                     if output_schema:
                         output_instruction = (

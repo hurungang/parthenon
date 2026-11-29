@@ -60,6 +60,30 @@ class ComparisonTolerance(BaseModel):
     ignore_order_in_lists: bool = False
 
 
+class StepContract(BaseModel):
+    """Declared I/O contract of one script step (Phase 3.5).
+
+    Derived at dispatch time from the session's resolved contract snapshot
+    (and, when present, the plan step's declared contracts — task 4.6 will
+    populate those; the session contract is the fallback). The declared type
+    drives the runtime result check: ``typed``/``json`` are scriptable
+    (object/array shapes), ``text``/``markdown`` are semantic bridges (string
+    shape). A checked mismatch is an enumerated fallback trigger to the LLM
+    path — never a run failure.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    result_type: Literal["text", "markdown", "json", "typed"]
+    # Identity of the data type backing a ``typed`` contract (read-only
+    # provenance — the schema itself stays in the session snapshot).
+    data_type_id: str | None = None
+    data_type_slug: str | None = None
+    # Required top-level output keys for a ``typed`` contract (from the
+    # resolved schema's ``required`` list).
+    required_keys: list[str] = Field(default_factory=list)
+
+
 class BaseStep(BaseModel):
     """Common step node fields."""
 
@@ -69,6 +93,11 @@ class BaseStep(BaseModel):
     model_backed: bool = False
     # Output key under which this step's result is stored for downstream steps.
     output_key: str | None = None
+    # Declared step contracts (Phase 3.5) — attached at dispatch time from the
+    # session's resolved contract (plan step contracts take precedence when
+    # present). Optional so stored graphs from earlier versions validate.
+    input_contract: StepContract | None = None
+    output_contract: StepContract | None = None
 
 
 class ToolCallStep(BaseStep):

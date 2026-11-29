@@ -24,17 +24,23 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
 from app.services.agents.system_tool_registry import SystemToolRegistry
 
 
 @dataclass(frozen=True)
 class InherentSkillDefinition:
-    """A built-in skill granted to every agent by default."""
+    """A built-in skill granted to every agent by default.
+
+    ``instructions`` is the FULL skill body returned by ``load_skill``
+    (skill-scoped lazy tool loading, Phase 9 of unified-agent-io-contract).
+    """
 
     name: str
     description: str
     tool_names: tuple[str, ...]
+    instructions: str | None = None
 
 
 #: Deterministic skill ids (uuid5, stable across processes and tenants).
@@ -50,6 +56,21 @@ INHERENT_SKILL_DEFINITIONS: tuple[InherentSkillDefinition, ...] = (
             "get_optimized_implementation_plan), your authored script "
             "definitions (get_scripts) and your recent execution history "
             "(get_execution_log) to understand and reflect on your work."
+        ),
+        instructions=(
+            "Use this skill to inspect your own execution state before acting "
+            "or when you need ground truth about your work:\n"
+            "- get_implementation_plan: read the base (high-level) plan steps "
+            "for your agent type (requires agent_type_id).\n"
+            "- get_optimized_implementation_plan: read the current optimized "
+            "plan (authored steps, scripts, verification log, status).\n"
+            "- get_scripts: list your authored script definitions with their "
+            "current version source and lifecycle.\n"
+            "- get_execution_log: read your recent executions, the latest "
+            "successful execution's text log, its actual input, recorded tool "
+            "calls and reference result. Use the returned input keys EXACTLY "
+            "as script context. All tools require agent_type_id — use your "
+            "own agent type id."
         ),
         tool_names=(
             "get_implementation_plan",
@@ -68,6 +89,29 @@ INHERENT_SKILL_DEFINITIONS: tuple[InherentSkillDefinition, ...] = (
             "execution (execute_script), and inspect existing scripts "
             "(list_scripts / get_script) for reuse or repair.  Use the "
             "self-context tools to review the current state first."
+        ),
+        instructions=(
+            "Use this skill to run the Optimize & Verify loop on your own "
+            "workflow. Loop:\n"
+            "1. REVIEW first — load and use the self-context skill tools "
+            "(get_execution_log, get_implementation_plan) to ground the "
+            "current state.\n"
+            "- generate_optimized_plan: upsert the optimized implementation "
+            "plan and associate/promote script versions. Steps carry "
+            "python_source or delegate to an existing SOP/skill/tool; the "
+            "final step's output contract must match your declared output "
+            "contract. fully_scripted is accepted ONLY when every boundary "
+            "is typed/json.\n"
+            "- generate_script: sandbox-compile-validate then save a draft "
+            "script version; fix the returned reason and retry on rejection. "
+            "Scripts must return {'result': <value matching the declared "
+            "output contract>}.\n"
+            "- execute_script (REPLAY-ONLY verification): validates a script "
+            "by replaying the reference execution's recorded tool responses "
+            "in the real sandbox; never calls live MCP tools.\n"
+            "- list_scripts / get_script: inspect existing script definitions "
+            "for reuse or repair before authoring anew.\n"
+            "All tools require agent_type_id — use your own agent type id."
         ),
         tool_names=(
             "generate_optimized_plan",
@@ -166,17 +210,17 @@ def get_inherent_tool_names_for(optimization_enabled: bool) -> frozenset[str]:
 def get_inherent_skill_summaries_for(
     optimization_enabled: bool,
 ) -> list[tuple[uuid.UUID, str]]:
-    """Inherent ``(skill_id, skill_name)`` summaries, gated on optimization.
+    """Inherent ``(skill_id, skill_name)`` summaries for the skills catalog.
 
-    Mirrors :func:`get_inherent_skill_summaries` but omits the
-    ``workflow-optimization`` skill when the run is not a user-confirmed
-    optimization run.
+    Phase 9 (lazy tool loading): BOTH inherent skills are always in the
+    catalog — the catalog is model-driven now, so the model may load the
+    workflow-optimization skill via ``load_skill`` at any time. The
+    ``optimization_enabled`` parameter is retained for compatibility and no
+    longer gates the catalog; the AUTHORING TOOL visibility gate lives in
+    the lazy context build (schemas only on auto-loaded runs).
     """
-    return [
-        (skill_id, name)
-        for skill_id, name in get_inherent_skill_summaries()
-        if optimization_enabled or name != WORKFLOW_OPTIMIZATION_SKILL_NAME
-    ]
+    del optimization_enabled  # no longer gates the catalog (lazy loading)
+    return get_inherent_skill_summaries()
 
 
 def get_inherent_skill_summaries() -> list[tuple[uuid.UUID, str]]:
@@ -224,3 +268,46 @@ def get_inherent_canonical_tool_names_for(
         assert tool is not None and tool.server_slug == "system", bare
         canonical.add(f"system____{bare}")
     return frozenset(canonical)
+
+
+# ── Skill-scoped lazy tool loading (Phase 9, unified-agent-io-contract) ─────
+
+
+def get_inherent_skill_definition(name: str) -> InherentSkillDefinition | None:
+    """Return the inherent skill definition by name (case-sensitive)."""
+    for definition in INHERENT_SKILL_DEFINITIONS:
+        if definition.name == name:
+            return definition
+    return None
+
+
+def get_inherent_skill_tool_schemas(
+    name: str,
+) -> list[dict[str, Any]]:
+    """Full tool descriptors for an inherent skill's declared tools.
+
+    Each entry is ``{name, description, input_schema}`` — the appendix the
+    ``load_skill`` dispatcher returns with the skill instructions.
+    """
+    definition = get_inherent_skill_definition(name)
+    if definition is None:
+        return []
+    tools: list[dict[str, Any]] = []
+    for bare in definition.tool_names:
+        tool = SystemToolRegistry.get(bare)
+        if tool is None:
+            continue
+        tools.append(
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "input_schema": tool.parameters,
+            }
+        )
+    return tools
+
+
+def get_inherent_skill_instructions(name: str) -> str | None:
+    """Full instruction text of an inherent skill (``None`` if unknown)."""
+    definition = get_inherent_skill_definition(name)
+    return definition.instructions if definition else None

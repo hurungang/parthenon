@@ -147,7 +147,7 @@
   "mcp": {
     "title": "MCP Hub",
     "servers": {
-      "sessions": "Sessions"
+      "openServerDetails": "Open server details"
     },
     "tools": "Tools",
     "registerServer": "Register Server",
@@ -199,9 +199,6 @@
       "warnings": "Sync completed with warnings"
     },
     "manageSessions": "Manage Sessions",
-    "servers": {
-      "openServerDetails": "Open server details"
-    },
     "sessions": {
       "title": "Sessions",
       "create": "Add Session",
@@ -363,7 +360,8 @@
       "generateWorkflow": "Generate Workflow with AI",
       "previewWorkflow": "Preview Workflow",
       "workflowPreviewTitle": "Workflow Preview (Model: {{model}})",
-      "stepsOrderHint": "These skill and agent associations are not sequential steps. Their order is only used as a reference when generating the workflow with AI. The actual execution flow is defined entirely by the workflow instructions above."
+      "stepsOrderHint": "These skill and agent associations are not sequential steps. Their order is only used as a reference when generating the workflow with AI. The actual execution flow is defined entirely by the workflow instructions above.",
+      "dragStep": "Drag to reorder"
     }
   },
   "agents": {
@@ -393,7 +391,7 @@
       "topologyZoomIn": "Zoom in",
       "topologyZoomOut": "Zoom out",
       "topologyZoomFit": "Fit to screen",
-      "topologyOutputLocked": "Output locked — conversational",
+      "topologyOutputLocked": "Text — automatic",
       "topologyLoading": "Loading…",
       "savedChip": "saved",
       "unsavedChip": "unsaved changes",
@@ -554,18 +552,59 @@
       "modelIdHint": "Select a model from the enabled models of a provider configuration",
       "systemInstruction": "System Instruction",
       "inputType": "Input Type",
-      "inputNone": "None (no input required)",
-      "inputTyped": "Typed Arguments",
+      "inputNone": "None (no input)",
+      "inputTyped": "Typed (data type)",
       "inputConversation": "Conversational",
+      "inputText": "Text",
       "inputSchema": "Input Schema (JSON)",
       "outputType": "Output Type",
       "outputAuto": "Auto",
-      "outputTyped": "Typed Object",
+      "outputTyped": "Typed (data type)",
       "outputMarkdown": "Markdown Text",
       "outputSchema": "Output Schema (JSON)",
       "outputDataType": "Data Type",
       "noOutputDataType": "No data type assigned",
       "outputDataTypeHint": "Select the structured output contract for this agent type.",
+      "contract": {
+        "resultType": "Result Type",
+        "resultTyped": "Typed (data type)",
+        "resultText": "Text",
+        "resultTypeHint": "Declares what every run of this agent returns. Typed is scriptable; Text is semantic (rendered as Markdown).",
+        "typedRequiresDataType": "The Typed result type requires an output data type.",
+        "dataTypeRequiresTyped": "A data type can only be attached to the Typed result type.",
+        "dataTypeNeedsTyped": "A data type can only be attached to the Typed result type.",
+        "dataTypeClearedOnSwitch": "The attached data type will be cleared when you save.",
+        "typedRequiresInputDataType": "The typed input requires an input data type.",
+        "inputDataTypeRequiresTyped": "An input data type requires the typed input.",
+        "inputDataType": "Input Data Type",
+        "noInputDataType": "No input data type assigned",
+        "inputDataTypeHint": "Runs receive a structured record matching this data type.",
+        "inputTypedShort": "Typed contract",
+        "inputDescription": "Input description",
+        "inputDescriptionHint": "Shown to operators on the launch form — describe what to provide.",
+        "inputDescriptionRequired": "The Text input requires an input description.",
+        "conversationalFixedText": "Text — automatic. Conversational turns always answer in Markdown; no result type is configurable.",
+        "conversationalFixedMarkdown": "Text — automatic. Conversational turns always answer in Markdown; no result type is configurable.",
+        "conversationalFixedMarkdownShort": "Text — automatic",
+        "legacyAutoNote": "This agent still stores the legacy result type \"auto\". It now reads as the explicit type selected below — save to confirm it. \"Auto\" is no longer selectable.",
+        "legacyBadge": "Legacy auto",
+        "legacySchemaTitle": "Legacy free-text schema (read-only)",
+        "legacySchemaNote": "This agent stores a legacy free-text schema. It stays readable and untouched — recreate it as a data type in the registry to use structured contracts.",
+        "saveBlocked": "Resolve the declared result type and input contract before saving.",
+        "saveBlockedInput": "Resolve the input contract before saving.",
+        "inputBoundary": "Input",
+        "outputBoundary": "Result",
+        "previewTitle": "{{name}} — {{kind}} contract preview",
+        "previewHint": "Read-only preview. Edit this definition in the Data Type Registry.",
+        "previewNoFields": "This data type defines no fields.",
+        "fieldName": "Field",
+        "fieldType": "Type",
+        "fieldValues": "Values / child fields",
+        "requiredMarker": "*",
+        "listOfType": "list of {{type}}",
+        "registryHint": "Defined in the Agent Data Type Registry — read-only here.",
+        "previewIconButton": "Preview data type schema"
+      },
       "launch": "Launch Session",
       "detailsTab": "Details",
       "planPreviewTab": "Plan Preview",
@@ -595,7 +634,8 @@
       "noSkillsBound": "No Skills bound to this agent type.",
       "bindings": {
         "title": "SOP / Skill Bindings",
-        "sectionHint": "Curate which SOPs and skills this agent type uses. Order controls the context priority for AI-generated instructions.",
+        "sectionHint": "Curate which SOPs and skills this agent type uses. Order controls the context priority for AI-generated instructions. Skills lazy-load their tools at run time — only summaries are preloaded; the agent loads a skill's instructions and tool schemas on demand.",
+        "skillsLazyHint": "Skills lazy-load their tools at run time: the agent sees a summary and loads full instructions and tool schemas via load_skill when needed.",
         "noBindings": "No bindings configured. Use the button below to add SOP or skill bindings.",
         "validationRequired": "At least one SOP or Skill binding is required. Add a binding before saving.",
         "addBinding": "Add Binding",
@@ -662,7 +702,27 @@
         "inputSchemaHelper": "Define the structure of input data expected by this agent",
         "outputSchemaHelper": "Define the structure of output data produced by this agent"
       },
-      "scriptsTab": "Scripts"
+      "scriptsTab": "Scripts",
+      "formLoading": "Loading registries…"
+    },
+    "launch": {
+      "structuredInputHint": "Structured input — {{name}} contract. Required fields are marked *.",
+      "requiredField": "This field is required.",
+      "enumNotAllowed": "Value must be one of the allowed options.",
+      "notANumber": "Enter a number.",
+      "notABoolean": "Enter a boolean.",
+      "notAnObject": "Enter a structured record.",
+      "listField": "list",
+      "addRow": "Add row",
+      "removeRow": "Remove row",
+      "childTypeUnavailable": "Child definition unavailable — provide values via raw JSON instead.",
+      "noInputFields": "This input contract defines no fields.",
+      "contractUnavailable": "The input contract could not be loaded — try again.",
+      "invalidStructuredInput": "Fix the highlighted fields before launching.",
+      "textInputLabel": "Input",
+      "textInputRequired": "This input is required.",
+      "contractLoading": "Loading the input contract…",
+      "configChangedGate": "This agent was changed after its latest successful execution. Run it once with the current configuration, then optimize."
     },
     "sessions": {
       "launchTitle": "Launch Session — {{name}}",
@@ -973,7 +1033,10 @@
           "copied": "Copied!"
         }
       },
-      "viewAgent": "View agent"
+      "viewAgent": "View agent",
+      "optimizedPlanPresentButStale": "An optimized plan exists but is retired — the configuration changed after it was generated. This run uses the model path. Re-optimize after a fresh run to restore scripted execution.",
+      "stalePlanNotUsed": "The plan will NOT be used for this run. Regenerate it (and re-optimize after a fresh run) to restore scripted execution.",
+      "plansStaleAlert": "The implementation plan and/or optimization plan are outdated (the agent changed after they were generated). Both are excluded from this run — it uses the model path. Regenerate the plan and re-optimize after a fresh run to restore scripted execution."
     },
     "executions": {
       "delegationTimeline": {
@@ -1015,7 +1078,12 @@
         "showSchema": "Show Output Schema",
         "hideSchema": "Hide Output Schema",
         "validated": "Validated ✓",
-        "dataTypeBadge": "{{name}}"
+        "validationValid": "Validated ✓",
+        "dataTypeBadge": "{{name}}",
+        "typeText": "Text",
+        "typeTextLegacy": "Text (legacy)",
+        "scriptableBoundary": "Scriptable boundary",
+        "semanticStep": "Semantic step — not scriptable"
       },
       "result": {
         "dataTypeBadge": "{{name}}",
@@ -1316,7 +1384,8 @@
         "optimization_permission_denied": "You don't have permission to run optimization work on this agent type. Nothing was started."
       },
       "blockedDecision": "An answer is pending above. Respond to it before sending another message — nothing runs until you decide.",
-      "decisionExpired": "The request expired and was closed. Nothing ran live and the session stays replay-only."
+      "decisionExpired": "The request expired and was closed. Nothing ran live and the session stays replay-only.",
+      "conversationReasonConfigChanged": "This agent changed after its latest execution — run it once with the current configuration, then optimize."
     },
     "optimize": {
       "action": "Optimize",
@@ -2225,7 +2294,59 @@
       "referencedBy": "Referenced by the following agent types:",
       "confirmDelete": "Delete Data Type",
       "confirmDeleteMessage": "Are you sure you want to delete \"{{name}}\"? This action cannot be undone.",
-      "atLeastOneField": "At least one field is required."
+      "atLeastOneField": "At least one field is required.",
+      "childrenCount": "Children",
+      "referencedByColumn": "Referenced by",
+      "agentTypesCount": "{{count}} agent types",
+      "decisionToolsCount": "{{count}} decision tools",
+      "legacyMarker": "Legacy free-text schema · readable",
+      "parentDataTypes": "Referenced as a child by the following parent data types:",
+      "outputAgentTypes": "Used as the output contract by the following agent types:",
+      "inputAgentTypes": "Used as the input contract by the following agent types:",
+      "decisionTools": "Referenced by the following decision tools:",
+      "listOfField": "list of {{field}}",
+      "tabFields": "Fields",
+      "tabSource": "Schema source",
+      "schemaSource": "Canonical definition (JSON Schema)",
+      "sourceHelper": "Paste or edit the canonical JSON Schema definition. Validate before applying — the guided fields are regenerated from the validated definition.",
+      "validate": "Validate",
+      "apply": "Apply",
+      "copy": "Copy",
+      "copied": "Copied",
+      "sourceLines": "{{count}} lines",
+      "sourceValid": "Definition is valid.",
+      "sourceValidNotRepresentable": "Definition is valid but cannot be fully displayed by the guided fields editor. It will be saved from the source view.",
+      "sourceInvalid": "The definition has problems:",
+      "sourceNotJson": "The source is not valid JSON.",
+      "resolvedSchema": "Resolved schema",
+      "resolvedSchemaSourceOnly": "Source-only definition — {{properties}} properties, {{lists}} list(s). The guided preview is unavailable.",
+      "listOfType": "list of {{type}}",
+      "isList": "List",
+      "type_string": "String",
+      "type_text": "Text (multi-line)",
+      "type_number": "Number",
+      "type_boolean": "Boolean",
+      "type_date": "Date",
+      "type_enum": "Enum",
+      "type_child": "Child data type",
+      "typeTextMultiline": "multi-line text",
+      "childSelect": "Child data type",
+      "childSelectHelper": "One level only — the child must not itself reference a child.",
+      "childSelectRequired": "Select a child data type.",
+      "childFieldsOf": "{{name}} fields",
+      "childSelfDisabled": "cannot reference itself",
+      "childHasChildDisabled": "already has a child (one level only)",
+      "childIsChildDisabled": "is itself used as a child (one level only)",
+      "guidedUnavailableWarning": "The guided fields editor cannot fully display this definition. Edit it in the Schema source tab; the definition will be saved from the source so nothing is lost.",
+      "loadLastValidGuided": "Load last valid guided definition",
+      "consumerWarning": "This data type has consumers — all of them are affected by any change to this definition.",
+      "usedAsChild": "Used as a child by:",
+      "usedAsOutput": "Output contract of: {{names}}",
+      "usedAsInput": "Input contract of: {{names}}",
+      "usedByDecisionTools": "Referenced by decision tools: {{names}}",
+      "dragField": "Drag to reorder",
+      "moveFieldUp": "Move field up",
+      "moveFieldDown": "Move field down"
     },
     "agentData": {
       "title": "Agent Data",
@@ -2254,6 +2375,7 @@
       "columnStatus": "Status",
       "statusValid": "Valid",
       "statusError": "Validation Error",
+      "columnResultType": "Result Type",
       "detailTitle": "Output Detail",
       "noResults": "No agent outputs found matching the current filters.",
       "loading": "Loading agent outputs...",

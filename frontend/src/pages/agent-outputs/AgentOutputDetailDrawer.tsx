@@ -109,6 +109,19 @@ export function AgentOutputDetailDrawer({
 
           <Box display="flex" alignItems="center" gap={1}>
             <Typography variant="body2" fontWeight={600} sx={{ minWidth: 100 }}>
+              {t('admin.agentOutputs.columnResultType', { defaultValue: 'Result Type' })}
+            </Typography>
+            <Chip
+              data-testid="detail-result-type"
+              label={output.result_type ?? t('executions.resultTab.typeText', { defaultValue: 'Text' })}
+              size="small"
+              variant="outlined"
+              color="primary"
+            />
+          </Box>
+
+          <Box display="flex" alignItems="center" gap={1}>
+            <Typography variant="body2" fontWeight={600} sx={{ minWidth: 100 }}>
               {t('admin.agentOutputs.columnStatus')}
             </Typography>
             <Chip

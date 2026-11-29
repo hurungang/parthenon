@@ -475,7 +475,7 @@ const BASE={datatypes:[
   {id:'at-disruption',name:'Disruption Summariser',slug:'disruption-summariser',mode:'standard',model:'claude-sonnet-4',inputType:'none',inputDataType:null,outputType:'markdown',outputDataType:null},
   {id:'at-json',name:'Disruption Assessment',slug:'disruption-assessment',mode:'standard',model:'gpt-4.1',inputType:'none',inputDataType:null,outputType:'json',outputDataType:null},
   {id:'at-legacy',name:'Weekly Ops Narrative',slug:'weekly-ops-narrative',mode:'standard',model:'gpt-4.1-mini',inputType:'none',inputDataType:null,outputType:'text',outputDataType:null,legacy:true},
-  {id:'at-chat',name:'Booking Assistant',slug:'booking-assistant',mode:'conversational',model:'claude-sonnet-4',inputType:'conversation',inputDataType:null,outputType:'text',outputDataType:null}
+  {id:'at-chat',name:'Booking Assistant',slug:'booking-assistant',mode:'conversational',model:'claude-sonnet-4',inputType:'conversation',inputDataType:null,outputType:'markdown',outputDataType:null}
 ]};
 const BASE_RESULTS=[
   {exec:'EXE-9F21',agent:'Flight Request Intake',when:'Today 09:41',status:'succeeded',resultType:'typed',dataType:'dt-booking',validation:'valid',boundary:'scriptable',meta:'LLM run · 4.2s · input validated',
@@ -887,7 +887,7 @@ function confirmDelete(){
 
 /* ═══════════ AGENT TYPES ═══════════ */
 function resultTypeChip(a){
-  if(a.mode==='conversational')return '<span class="chip chip-gray">Text (chat)</span>';
+  if(a.mode==='conversational')return '<span class="chip chip-purple">Markdown · automatic</span>';
   return '<span class="chip '+({typed:'chip-green',json:'chip-blue',markdown:'chip-purple',text:'chip-gray'}[a.outputType]||'chip-gray')+'">'+({typed:'Typed',json:'JSON',markdown:'Markdown',text:'Text'}[a.outputType]||a.outputType)+'</span>';
 }
 function renderAgents(){
@@ -943,23 +943,29 @@ function renderAgentDialog(){
   h+='</div>';
 
   /* OUTPUT */
-  h+='<div class="contract-box'+(conv?' disabled':'')+'"><h4>Result / output<span class="chip chip-gray">declared type</span></h4>';
-  const outOpts=[['typed','Typed'],['json','JSON'],['markdown','Markdown'],['text','Text']];
-  h+='<div class="radio-row">'+outOpts.map(([v,l])=>{
-    const dis=conv&&v==='typed';
-    return '<label class="radio-card'+(d.outputType===v?' active':'')+(dis?' disabled':'')+'"'+(dis?' title="Data types are not supported on conversational agents"':'')+'><input type="radio" name="outType"'+(d.outputType===v?' checked':'')+(dis?' disabled':'')+' onchange="agOutputType(\''+v+'\')">'+l+'</label>';
-  }).join('')+'</div>';
-  h+='<div class="form-group" style="margin-top:10px"><label for="agOutDT">Output data type</label>'
-    +'<select class="form-control" id="agOutDT" onchange="agDataType(\'output\',this.value)"'+(d.outputType!=='typed'?' disabled aria-describedby="agOutDTHint"':'')+'>'
-    +'<option value="">'+(d.outputType==='typed'?'Select a data type…':'No data type attached')+'</option>'
-    +DB.datatypes.map(x=>'<option value="'+x.id+'"'+(d.outputDataType===x.id?' selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select>'
-    +'<div class="form-hint" id="agOutDTHint">'+(d.outputType==='typed'?'Typed results are validated against this data type. A validation failure still completes the run and shows the raw payload.':'A data type can only be attached when the result type is <b>Typed</b>. The platform prevents silent conversion, so this selector stays disabled.')+'</div></div>';
-  if(d.outputType==='typed'&&!d.outputDataType)h+='<div class="inline-err">Result type “Typed” requires an output data type.</div>';
-  if(d.outputType==='typed')h+=previewBlock('output',d.outputDataType);
-  h+='<div class="contract-meta"><span class="chip '+({typed:'chip-green',json:'chip-blue',markdown:'chip-purple',text:'chip-gray'}[d.outputType])+'">Declared result type: '+({typed:'Typed',json:'JSON',markdown:'Markdown',text:'Text'}[d.outputType])+'</span>'
-    +'<span class="chip '+(['typed','json'].includes(d.outputType)?'chip-green':'chip-yellow')+'">'+(['typed','json'].includes(d.outputType)?'Scriptable boundary':'Semantic step · not fully scriptable')+'</span></div>';
-  if(d.outputType==='markdown')h+='<div class="cb-note">Delegation records this type with the hand-off, so a parent step and the optimizer can tell this result is free text. A workflow containing this boundary is never reported as fully scriptable.</div>';
-  h+='</div>';
+  if(conv){
+    h+='<div class="contract-box"><h4>Result / output<span class="chip chip-gray">declared type</span></h4>'
+      +'<div class="cb-note"><strong>Markdown — automatic.</strong> A conversational turn is always declared as <b>markdown</b>. There is no result-type setting and no data-type contract, so a chat agent cannot be configured with an incompatible output contract. Turns are semantic steps and are never scriptable.</div>'
+      +'<div class="contract-meta"><span class="chip chip-purple">Declared result type: Markdown (automatic)</span><span class="chip chip-yellow">Semantic step · not fully scriptable</span></div>'
+      +'</div>';
+  } else {
+    h+='<div class="contract-box"><h4>Result / output<span class="chip chip-gray">declared type</span></h4>';
+    const outOpts=[['typed','Typed'],['json','JSON'],['markdown','Markdown'],['text','Text']];
+    h+='<div class="radio-row">'+outOpts.map(([v,l])=>{
+      return '<label class="radio-card'+(d.outputType===v?' active':'')+'"><input type="radio" name="outType"'+(d.outputType===v?' checked':'')+' onchange="agOutputType(\''+v+'\')">'+l+'</label>';
+    }).join('')+'</div>';
+    h+='<div class="form-group" style="margin-top:10px"><label for="agOutDT">Output data type</label>'
+      +'<select class="form-control" id="agOutDT" onchange="agDataType(\'output\',this.value)"'+(d.outputType!=='typed'?' disabled aria-describedby="agOutDTHint"':'')+'>'
+      +'<option value="">'+(d.outputType==='typed'?'Select a data type…':'No data type attached')+'</option>'
+      +DB.datatypes.map(x=>'<option value="'+x.id+'"'+(d.outputDataType===x.id?' selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select>'
+      +'<div class="form-hint" id="agOutDTHint">'+(d.outputType==='typed'?'Typed results are validated against this data type. A validation failure still completes the run and shows the raw payload.':'A data type can only be attached when the result type is <b>Typed</b>. The platform prevents silent conversion, so this selector stays disabled.')+'</div></div>';
+    if(d.outputType==='typed'&&!d.outputDataType)h+='<div class="inline-err">Result type “Typed” requires an output data type.</div>';
+    if(d.outputType==='typed')h+=previewBlock('output',d.outputDataType);
+    h+='<div class="contract-meta"><span class="chip '+({typed:'chip-green',json:'chip-blue',markdown:'chip-purple',text:'chip-gray'}[d.outputType])+'">Declared result type: '+({typed:'Typed',json:'JSON',markdown:'Markdown',text:'Text'}[d.outputType])+'</span>'
+      +'<span class="chip '+(['typed','json'].includes(d.outputType)?'chip-green':'chip-yellow')+'">'+(['typed','json'].includes(d.outputType)?'Scriptable boundary':'Semantic step · not fully scriptable')+'</span></div>';
+    if(d.outputType==='markdown')h+='<div class="cb-note">Delegation records this type with the hand-off, so a parent step and the optimizer can tell this result is free text. A workflow containing this boundary is never reported as fully scriptable.</div>';
+    h+='</div>';
+  }
   $('agentBodyDlg').innerHTML=h;
   $('agentFooter').innerHTML='<span class="mf-left">Preview is read-only — edit the data type in the registry.</span><button class="btn btn-secondary" onclick="closeDialog(\'agentDialog\')">Cancel</button><button class="btn btn-primary" onclick="saveAgent()">Save Agent Type</button>';
 }
@@ -991,7 +997,7 @@ function schemaTableHTML(d){
 function agMeta(k,v){S.agentDlg.draft[k]=v;}
 function agMode(m){
   const d=S.agentDlg.draft;d.mode=m;
-  if(m==='conversational'){d.inputType='conversation';d.inputDataType=null;d.outputType='text';d.outputDataType=null;}
+  if(m==='conversational'){d.inputType='conversation';d.inputDataType=null;d.outputType='markdown';d.outputDataType=null;}
   else if(d.inputType==='conversation')d.inputType='none';
   S.agentDlg.errors=[];renderAgentDialog();
 }
@@ -1010,6 +1016,7 @@ function agDataType(side,id){
 function agTogglePreview(side){S.agentDlg.preview[side]=!S.agentDlg.preview[side];renderAgentDialog();}
 function saveAgent(){
   const st=S.agentDlg,d=st.draft,errs=[];
+  if(d.mode==='conversational'){d.inputType='conversation';d.inputDataType=null;d.outputType='markdown';d.outputDataType=null;}
   if(!d.name.trim())errs.push('An agent type name is required.');
   if(d.mode!=='conversational'&&d.inputType==='conversation')errs.push('Conversation turns are only available on conversational agents.');
   if(d.inputType==='typed'&&!d.inputDataType)errs.push('Typed input requires an input data type.');
@@ -1078,7 +1085,7 @@ function freePromptForm(){
 }
 function conversationForm(){
   return '<div class="card form-card"><div class="card-header"><h3>Booking Assistant</h3><span class="chip chip-purple">Conversational</span></div><div class="card-body">'
-    +'<div class="alert alert-info"><span style="font-size:15px">💬</span><div><strong>Conversation UX is unchanged.</strong> A failed turn carries the envelope internally and in logs; the chat error surface the user sees does not change. Typed input and typed output do not apply to conversational turns in this epic.</div></div>'
+    +'<div class="alert alert-info"><span style="font-size:15px">💬</span><div><strong>Conversation UX is unchanged.</strong> A failed turn carries the envelope internally and in logs; the chat error surface the user sees does not change. Conversational turns are always declared markdown — there is no result-type setting and no data-type contract.</div></div>'
     +'<div class="pax-box" style="background:#fff"><div class="md"><p><b>You:</b> Can you check whether booking QE7X2M can be moved to the 16:40?</p><p><b>Booking Assistant:</b> QF418 at 16:40 has 3 seats in the same fare class. Moving all three passengers keeps the infant bassinet. Shall I rebook?</p></div></div>'
     +'<button class="btn btn-secondary" style="margin-top:12px" onclick="toast(\'Conversation surface is unchanged in this prototype.\',\'info\')">Open chat session</button></div></div>';
 }

@@ -45,7 +45,10 @@ class TestExecuteScriptDescription:
         description = self._tool().description
         assert "tools" in description
         assert "run(context, tools)" in description
-        assert "dict" in description
+        # Phase 4 (unified-agent-io-contract): the returned result is now
+        # declared in terms of the agent's output contract, not a bare dict.
+        assert "declared" in description
+        assert "output contract" in description
 
     def test_describes_when_not_to_use(self):
         description = self._tool().description.lower()
@@ -64,10 +67,16 @@ class TestExecuteScriptDescription:
         assert "tools." in param_description
 
     def test_schema_stays_bounded(self):
-        """Schema size stays bounded (spec change guard)."""
+        """Schema size stays bounded (spec change guard).
+
+        Bound raised from 2000 to 2500: task 4.4/4.7 of
+        ``unified-agent-io-contract`` added the replay contract check and
+        declared-output-contract guidance to the description — the guard's
+        intent (no unbounded prompt growth) is unchanged.
+        """
         tool = self._tool()
         blob = repr(tool.description) + repr(tool.parameters)
-        assert len(blob) < 2000
+        assert len(blob) < 2500
 
 
 # ── B. conversational execution-log shipping skip ────────────────────────────

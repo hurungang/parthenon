@@ -23,7 +23,7 @@
 ## New Capabilities
 
 - **Universal result envelope.** Every execution path returns execution status, declared result type, result payload, and contract metadata; business fields live only inside the payload, and failures return the envelope.
-- **Explicit result type.** Text, markdown, JSON, or typed is a deliberate setting; "typed" requires a data type and a data type requires "typed".
+- **Explicit result type.** Text or typed is a deliberate setting (vocabulary simplified per the operator amendment, Phase 8: `json` and `markdown` are retired from the selectable vocabulary and legacy values read as `text`); "typed" requires a data type and a data type requires "typed".
 - **Input contracts.** A registry data type assignable to a non-conversational agent type as its input contract, validated before the run starts.
 - **One level of child data types.** A field may reference another data type as a single value or a list; deeper nesting is rejected and a referenced child cannot be deleted.
 - **List fields.** Any field — primitive or child reference — can be a list.
@@ -37,7 +37,7 @@
 | Capability | Before | After |
 |---|---|---|
 | Result shape per execution path | LLM, fully-scripted, delegated, conversational, and failed runs each returned a different shape; consumers guessed the structure | One envelope for every path, with status, declared result type, payload, and contract metadata; failures return the same shape |
-| Result type determination | Inferred from a combination of the output-type setting, the presence of a data type, a legacy free-text schema, and the path that ran; "typed" without a data type was prompt-only and "auto" with a data type produced typed output silently | Declared explicitly as text, markdown, JSON, or typed; typed requires a data type and a data type requires typed — impossible states cannot be saved |
+| Result type determination | Inferred from a combination of the output-type setting, the presence of a data type, a legacy free-text schema, and the path that ran; "typed" without a data type was prompt-only and "auto" with a data type produced typed output silently | Declared explicitly as text or typed for task agents (Phase 8 simplification — legacy `auto`/`markdown`/`json` read as `text`); typed requires a data type and a data type requires typed — impossible states cannot be saved. Conversational agents expose no selector and are fixed to text (rendered as markdown). |
 | Data type role | Output-only schemas referenced by non-conversational agent types | Single contract unit used for input and output on non-conversational agent types |
 | Data type field model | Flat fields only: string, number, boolean, date, enum with allowed values; nested/composite types out of scope | Same primitives plus one level of child data type reference (same tenant only) and list fields on any field |
 | Data type editing | Guided field form only; schemas could not be pasted or copied | Guided field editor and schema source view over one definition, with explicit handling of non-representable content |
@@ -53,6 +53,7 @@
 ## Removed Capabilities
 
 - **Implicit result-type inference.** The output type is no longer derived from the presence or absence of a data type, nor from a legacy free-text schema.
+- **Configurable conversational result type.** A conversational agent no longer offers a result-type (or data-type) setting; every turn is declared markdown automatically.
 - **Legacy free-text output schema as an enforcement mechanism.** It remains readable for compatibility, but it no longer defines or enforces the result contract; operators are directed to a data type.
 - **Free-text-only typed input.** Hand-authored free-form input schemas are no longer the primary way to define an input contract; structured data types take their place (legacy definitions remain readable).
 - **Unqualified "fully scriptable" verdicts.** A workflow may no longer be declared fully scriptable while any boundary returns markdown or free text.
@@ -61,6 +62,7 @@
 
 - **Legacy `auto` is readable, not offered.** Existing agents keep `auto`; it is normalised on read to text (free text; a markdown-looking body is not reclassified). New agent configurations choose an explicit result type and do not rely on implicit `auto`.
 - **Failed conversational turns add no new chat UX.** The envelope is carried internally and in logs; the existing conversational error surfaces are unchanged.
+- **Conversational turns are fixed to markdown.** No result-type selector is offered and no data-type contract can be attached. A legacy `auto` value on a conversational agent reads as markdown (not text), preserving existing chat rendering.
 - **Legacy free-text schemas stay readable.** No review queue, approval step, or triage backlog is introduced; operators get a documented migration path and a read-only migration note where conversion is not faithful.
 - **Child data types are same-tenant only.** A child reference may only target a data type in the same tenant; cross-tenant references are rejected.
 
@@ -69,7 +71,7 @@
 - Update **Agent Data Type Registry**: reframe data types as the single input-and-output contract unit; add one-level child references (single and list, same-tenant only), list fields on any field, the schema source view with its consistency and rejection rules, the child-reference deletion safeguard, and the child-edit warning. Remove "support for nested or composite field types" from its Out of Scope and restate it as "one level only, no deeper nesting".
 - Update **Agent Outputs**: describe typed results as the typed payload inside the universal envelope; state that validation status and content type are reported identically across execution logs, the result repository, delegation, and third-party delivery.
 - Update **Agent Execution**: add a section stating the universal result envelope applies to LLM, fully-scripted, delegated, conversational, and failed runs; tie typed-output validation to the declared result type; state that a failed conversational turn carries the envelope internally and in logs while its user-facing error surface is unchanged.
-- Update **Agent Types**: replace the `output_type` (auto / markdown / typed) enforcement wording with the explicit result types (text, markdown, JSON, typed) and the rule that typed requires a data type; state that `auto` remains accepted as a legacy value and is normalised on read to text (free text; not reclassified as markdown), that new configurations do not rely on implicit auto, and that a result type other than typed cannot carry a data type; document the optional assignable input data type.
+- Update **Agent Types**: replace the `output_type` (auto / markdown / typed) enforcement wording with the explicit result types (text, markdown, JSON, typed) and the rule that typed requires a data type; state that `auto` remains accepted as a legacy value and is normalised on read to text for task agents (free text; not reclassified as markdown) and to markdown for conversational agents, that new configurations do not rely on implicit auto, and that a result type other than typed cannot carry a data type; state that conversational agents expose no result-type or data-type setting and are always declared markdown; document the optional assignable input data type.
 - Update **Agent Management**: document in-dialog schema preview for input and output data types, the input slot showing a data type instead of a free-text schema, and structured input entry at launch (groups, repeatable rows, enum choices, field-level validation) for non-conversational agents with an input data type.
 - Update **Agent Session Logs**: state that the Result tab renders from the envelope and the declared result type, shows the result type, and uses one content type per result.
 - Update **Software 3.0 Agent Framework**: document the result-type-aware scriptability verdict, markdown/free-text boundaries as semantic steps, and that the optimizer receives the reference execution's result and contract.
@@ -81,3 +83,50 @@
 - Update **Data Model — Agents**: `AgentDataType` gains input/output usage, same-tenant child reference and list flags, and the expanded reference rules; `AgentType` gains an optional input data type assignment and an explicit result type replacing the inferred output type; `AgentOutput` records the result type with envelope context; update the ER relationships for child references and input assignment.
 - Update **UX docs** (`README`, `agent-session-log-ui`): reflect the data type editor with guided and source views, the in-dialog schema preview, structured input entry, and result-type-labelled rendering.
 - Explicitly do NOT modify: agent identity and permission semantics, tenant isolation rules, data type review/approval workflows (none introduced), sandboxing and script lifecycle, guardrails or execution-preference/fallback rules, optimization trigger and approval rules, MCP tool naming, or conversation turn durability and chat UX — all unchanged by this epic.
+
+## Operator Amendment — Phase 8 Vocabulary Simplification
+
+Small spec delta on top of the capabilities above (approved by operators after the
+backend phases landed; details in `implementation-plan.md` Phase 8):
+
+- **Vocabulary simplification.** The declared result-type vocabulary is exactly
+  `typed` / `text`. `json` and `markdown` are removed from the selectable
+  vocabulary; legacy stored `auto`/`markdown`/`json` read as `text` everywhere
+  (text results render as markdown). No stored value is rewritten.
+- **Text input type.** New `input_type = 'text'`: free-text input described by a
+  required `input_description` column (revision `b8d3f1a2c4e6`). The launch form
+  renders a required textarea labelled by the description and submits
+  `input_data = { text: … }`; empty submits are blocked.
+- **Conversational output fixed to text.** The conversational contract no longer
+  declares markdown; the output section collapses to the "Text — automatic" note.
+- **Text field type.** New `text` data-type field type — canonical
+  `{"type":"string","x-parthenon-multiline":true}` — rendered as a multiline
+  textarea in input forms; the resolved-schema preview shows "multi-line text".
+- **Field descriptions visible.** Structured input forms and typed output
+  rendering show every field's name AND description.
+- **No pattern support.** Unknown schema keywords are stripped server-side; the
+  guided editor's pattern-unrepresentable path is effectively unreachable (the
+  mechanism remains only for nested objects / non-string enums).
+
+## Operator Amendment — Phase 9 Skill-Scoped Lazy Tool Loading
+
+Second spec delta (operator-approved; details in `implementation-plan.md` Phase 9):
+
+- **Lazy skills.** The agent context preloads only skill summaries (name +
+  description); full skill instructions load on demand via the new
+  `load_skill` tool. Applies to inherent skills (`self-context`,
+  `workflow-optimization`) and user-defined skills alike. SOP content is NOT
+  lazy — bound-SOP instructions stay fully injected at init.
+- **Lazy tool schemas.** Skill-bound tool schemas are no longer preloaded.
+  `load_skill` returns the skill's bound tools' full schemas as an appendix;
+  the model calls them through the `use_skill_tool` dispatcher.
+- **Structural permission.** Tool visibility is inherited from skills —
+  Control Center re-validates the skill binding, tool membership, and
+  argument schema per `use_skill_tool` invocation. The name-based
+  optimization-tool filter is deleted.
+- **Optimization surface unchanged.** `request_live_test` keeps its
+  optimization-conversation-only gating; optimize-and-verify command runs and
+  optimization-mode conversations auto-load the inherent skills at init
+  (system-driven injection, not model-driven).
+- **Always-available dispatcher.** `load_skill` / `use_skill_tool` are stable,
+  always-bound tools on every run, including optimization runs.

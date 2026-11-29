@@ -36,6 +36,7 @@ class OutputService:
         validation_status: str,
         raw_output: str | None = None,
         tenant_id: uuid.UUID | None = None,
+        result_type: str = "typed",
     ) -> AgentOutput:
         """Persist a typed AgentOutput record and link to the session.
 
@@ -52,6 +53,8 @@ class OutputService:
             raw_output: Unstructured fallback text.
             tenant_id: Owning tenant — stamped explicitly (never relies on
                 session flush stamping).
+            result_type: Declared result type recorded at execution time
+                (task 3.3); a typed record is always ``typed``.
 
         Returns:
             The created AgentOutput record.
@@ -61,6 +64,10 @@ class OutputService:
             if validation_status == "valid"
             else AgentOutputValidationStatus.validation_error
         )
+        try:
+            result_type_enum = AgentOutputType(result_type)
+        except ValueError:
+            result_type_enum = AgentOutputType.typed
 
         output = AgentOutput(
             tenant_id=tenant_id,
@@ -70,6 +77,7 @@ class OutputService:
             field_values=field_values,
             validation_status=status_enum,
             raw_output=raw_output,
+            result_type=result_type_enum,
         )
         db.add(output)
         await db.flush()
@@ -240,7 +248,17 @@ class OutputService:
         items = list(result.scalars().all())
 
         # Determine columns
-        base_columns = ["id", "data_type", "agent_type", "validation_status", "created_at"]
+        base_columns = [
+            "id",
+            "data_type",
+            "agent_type",
+            # Task 3.12: the declared result type and validation verdict ride
+            # the export so filtered views match the UI without payload
+            # parsing (historical rows were backfilled as typed).
+            "result_type",
+            "validation_status",
+            "created_at",
+        ]
         field_columns: list[str] = []
 
         # Derive field columns from the data type schema
@@ -265,6 +283,12 @@ class OutputService:
                     row.append(item.data_type.name if item.data_type else "")
                 elif col == "agent_type":
                     row.append(item.agent_type.name if item.agent_type else "")
+                elif col == "result_type":
+                    row.append(
+                        item.result_type.value
+                        if getattr(item, "result_type", None)
+                        else ""
+                    )
                 elif col == "validation_status":
                     row.append(item.validation_status.value)
                 elif col == "created_at":
@@ -304,7 +328,7 @@ class OutputService:
         query = (
             select(AgentJob)
             .join(AgentType, AgentJob.agent_type_id == AgentType.id)
-            .where(AgentType.output_type.in_([AgentOutputType.auto, AgentOutputType.markdown]))
+            .where(AgentType.output_type.in_([AgentOutputType.auto, AgentOutputType.text]))
             .where(AgentJob.status == AgentJobStatus.completed)
             .where(AgentJob.output_data.isnot(None))
             .options(selectinload(AgentJob.agent_type))

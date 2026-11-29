@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import uuid as _uuid_module
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
@@ -35,11 +36,23 @@ from app.agent_runtime.scripts.cc_client import (
 from app.agent_runtime.scripts.fallback import FallbackController
 from app.agent_runtime.scripts.repair import RepairContext, RepairLoop
 from app.agent_runtime.scripts.runner import (
+    ContractMismatch,
     ScriptExecutionError,
     ScriptRunner,
 )
 from app.agent_runtime.scripts.sandbox import SandboxError
-from app.agent_runtime.scripts.schemas import StepGraph
+from app.agent_runtime.scripts.schemas import StepContract, StepGraph
+from app.schemas.result_envelope import (
+    EnvelopeProducer,
+    EnvelopeProducerPath,
+    EnvelopeStatus,
+)
+from app.services.agents.io_contract import (
+    ContractSnapshot,
+    build_result_envelope,
+    result_contract_mismatches,
+    snapshot_from_context,
+)
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
@@ -161,6 +174,200 @@ async def _get_optimized_plan(
         )
         payload = None
     return payload
+
+
+# ── Step contracts + result-contract checking (task 3.5) ─────────────────────
+
+
+async def _session_contract_snapshot(
+    data_client: Any,
+    agent_type_id: str,
+) -> ContractSnapshot | None:
+    """Fetch the session's resolved contract snapshot from Control Center.
+
+    The snapshot rides the agent-context payload (task 3.1); the dispatcher
+    uses it for step contracts and the final result check. Any failure is
+    fail-open like every other dispatch lookup: ``None`` means no contract
+    checking and an inferred envelope contract, never a run failure.
+    """
+    if not agent_type_id:
+        return None
+    try:
+        context = await data_client.get_agent_context(agent_type_id)
+    except Exception as exc:
+        logger.warning(
+            "Contract snapshot lookup failed for agent_type %s; continuing "
+            "without contract checking: %s",
+            agent_type_id, exc,
+        )
+        return None
+    try:
+        return snapshot_from_context(context)
+    except Exception as exc:  # defensive: never break dispatch on a bad block
+        logger.warning(
+            "Contract snapshot parse failed for agent_type %s: %s",
+            agent_type_id, exc,
+        )
+        return None
+
+
+def _step_contract_from_snapshot(
+    snapshot: ContractSnapshot | None,
+    *,
+    output: bool,
+) -> StepContract | None:
+    """Derive a step contract from the session's resolved contract snapshot.
+
+    The input side derives from the session's input contract (typed when an
+    input data type is enforced); the output side from the declared result
+    type and resolved output schema (required keys included).
+    """
+    if snapshot is None or snapshot.conversational:
+        return None
+    if output:
+        contract = snapshot.output_contract
+        declared = snapshot.declared_result_type
+    else:
+        contract = snapshot.input_contract
+        declared = (
+            "typed" if (contract.enforced and contract.source.value == "data_type") else None
+        )
+    if declared is None:
+        return None
+    required_keys: list[str] = []
+    schema = contract.schema
+    if isinstance(schema, dict) and isinstance(schema.get("required"), list):
+        required_keys = [str(key) for key in schema["required"]]
+    return StepContract(
+        result_type=str(getattr(declared, "value", declared)),
+        data_type_id=contract.data_type_id,
+        data_type_slug=contract.data_type_slug,
+        required_keys=required_keys,
+    )
+
+
+def _plan_step_contract(plan_steps: list[dict[str, Any]] | None, step_name: str, *, output: bool) -> StepContract | None:
+    """Read a plan step's declared contract when the plan payload carries one.
+
+    Plan step contracts are populated from task 4.6 onward; today's plan
+    payloads carry none, so the session contract is the effective source.
+    """
+    if not plan_steps:
+        return None
+    for step in plan_steps:
+        if not isinstance(step, dict) or step.get("name") != step_name:
+            continue
+        raw = step.get("output_contract" if output else "input_contract")
+        if isinstance(raw, dict) and raw.get("result_type"):
+            try:
+                return StepContract.model_validate(raw)
+            except Exception:  # malformed plan contract → session fallback
+                return None
+    return None
+
+
+def _attach_step_contracts(
+    graph: StepGraph,
+    snapshot: ContractSnapshot | None,
+    plan_steps: list[dict[str, Any]] | None = None,
+) -> StepContract | None:
+    """Attach the declared input/output contracts to every step (in memory).
+
+    A plan step's declared contract wins when present; otherwise the step
+    inherits the session's resolved contract. Returns the final output
+    contract used for the script's returned result check.
+    """
+    session_output = _step_contract_from_snapshot(snapshot, output=True)
+    session_input = _step_contract_from_snapshot(snapshot, output=False)
+    for step in graph.steps:
+        step.input_contract = (
+            _plan_step_contract(plan_steps, step.name, output=False) or session_input
+        )
+        step.output_contract = (
+            _plan_step_contract(plan_steps, step.name, output=True) or session_output
+        )
+    return session_output
+
+
+def _check_result_contract(
+    result: Any,
+    output_contract: StepContract | None,
+) -> None:
+    """Raise :class:`ContractMismatch` when a script result breaks its contract.
+
+    The mismatch is an enumerated fallback trigger — the dispatcher routes to
+    the LLM path with the recorded reason; it is never a run failure.
+    """
+    if output_contract is None:
+        return
+    problems = result_contract_mismatches(
+        result,
+        output_contract.result_type,
+        required_keys=output_contract.required_keys,
+    )
+    if problems:
+        raise ContractMismatch(
+            f"result contract mismatch ({output_contract.result_type}): "
+            + "; ".join(problems)
+        )
+
+
+def _script_result_envelope(
+    *,
+    snapshot: ContractSnapshot | None,
+    result: Any,
+    agent_type_id: str,
+    session_id: str,
+    script_version_id: str | None,
+    plan_id: str | None,
+    telemetry: dict[str, Any],
+) -> Any:
+    """Build the session envelope from the final script result (task 3.5).
+
+    ``producer.path`` is ``fully_scripted`` — zero-LLM run — and the script
+    evidence (version, plan, duration, tools invoked) rides producer metadata.
+    """
+    producer_kwargs: dict[str, Any] = {}
+    if plan_id:
+        try:
+            producer_kwargs["plan_id"] = _uuid_module.UUID(plan_id)
+        except (TypeError, ValueError):
+            pass
+    if script_version_id:
+        try:
+            producer_kwargs["script_version_id"] = _uuid_module.UUID(script_version_id)
+        except (TypeError, ValueError):
+            pass
+    producer = EnvelopeProducer(
+        path=EnvelopeProducerPath.fully_scripted,
+        agent_type_id=_uuid_or_random(agent_type_id),
+        session_id=_uuid_or_random(session_id),
+        duration_ms=telemetry.get("duration_ms"),
+        telemetry={
+            "tools_invoked": telemetry.get("tools_invoked", []),
+            "model_backed_steps_used": telemetry.get("model_backed_steps_used", []),
+        },
+        **producer_kwargs,
+    )
+    # Without a snapshot the payload itself decides (dict/list → json,
+    # string → text); with a snapshot the declared type is authoritative.
+    result_type: Any = snapshot.declared_result_type if snapshot else (
+        "json" if isinstance(result, (dict, list)) else "text"
+    )
+    return build_result_envelope(
+        status=EnvelopeStatus.completed,
+        result_type=result_type,
+        result=result,
+        snapshot=snapshot,
+        producer=producer,
+    )
+
+
+def _uuid_or_random(raw: Any) -> Any:
+    try:
+        return _uuid_module.UUID(str(raw))
+    except (TypeError, ValueError):
+        return _uuid_module.uuid4()
 
 
 async def run_session_script_first(
@@ -305,6 +512,16 @@ async def run_session_script_first(
             serving=serving,
             run_llm=run_llm,
             input_data=input_data,
+            plan_id=(
+                str(optimized.get("optimized_plan_id"))
+                if optimized and optimized.get("optimized_plan_id")
+                else None
+            ),
+            plan_steps=(
+                optimized.get("steps")
+                if isinstance(optimized, dict) and isinstance(optimized.get("steps"), list)
+                else None
+            ),
         )
 
 
@@ -353,8 +570,14 @@ async def _execute_script(
     version_label: str | None,
     log_shipper: Callable[..., Any] | None = None,
     input_data: dict[str, Any] | None = None,
+    output_contract: StepContract | None = None,
 ) -> tuple[Any, dict[str, Any]]:
-    """Run one script execution, returning (result, telemetry)."""
+    """Run one script execution, returning (result, telemetry).
+
+    When an output contract is declared (task 3.5) the script's returned
+    result is checked against it; a mismatch raises the enumerated
+    ``ContractMismatch`` fallback trigger — never a run failure.
+    """
     runner = ScriptRunner(tool_client, log_shipper=log_shipper)
     result = await runner.execute(
         graph,
@@ -366,7 +589,25 @@ async def _execute_script(
     telemetry: dict[str, Any] = {}
     if isinstance(result, dict):
         telemetry = result.pop("__execution_telemetry__", {}) or {}
+    _check_result_contract(result, output_contract)
     return result, telemetry
+
+
+def _normalize_tools_invoked(tools_invoked: Any) -> list[dict[str, Any]] | None:
+    """Normalize AR telemetry tool names into the CC record shape.
+
+    The sandboxed python_source telemetry reports bare tool-name strings; the
+    declarative step path reports ``{step, tool_name}`` dicts already.
+    """
+    if tools_invoked is None:
+        return None
+    normalized: list[dict[str, Any]] = []
+    for entry in tools_invoked:
+        if isinstance(entry, dict):
+            normalized.append(entry)
+        else:
+            normalized.append({"tool": str(entry)})
+    return normalized
 
 
 async def _report_success_execution(
@@ -388,7 +629,7 @@ async def _report_success_execution(
         "script_version_id": script_version_id,
         "outcome": "success",
         "duration_ms": telemetry.get("duration_ms"),
-        "tools_invoked": tools_invoked,
+        "tools_invoked": _normalize_tools_invoked(tools_invoked),
         "model_backed_steps_used": telemetry.get("model_backed_steps_used"),
         "session_id": session_id,
         # Identity parity: tool calls used the session's own mTLS/CH path.
@@ -478,8 +719,10 @@ async def _attempt_script(
     controller: FallbackController,
     log_shipper: Any = None,
     input_data: dict[str, Any] | None = None,
+    output_contract: StepContract | None = None,
 ) -> _ScriptOutcome:
-    """Attempt a script run; typed failures are captured (never raised)."""
+    """Attempt a script run; typed failures (incl. contract mismatch) are
+    captured (never raised)."""
     try:
         result, telemetry = await controller.run_with_fallback(
             lambda: _execute_script(
@@ -490,6 +733,7 @@ async def _attempt_script(
                 version_label=script_version_label,
                 log_shipper=log_shipper,
                 input_data=input_data,
+                output_contract=output_contract,
             ),
             script_version_id=script_version_id,
             script_version_label=script_version_label,
@@ -544,13 +788,29 @@ async def _run_script_path(
     serving: _ServingScript,
     run_llm: Callable[[], Awaitable[None]],
     input_data: dict[str, Any] | None = None,
+    plan_id: str | None = None,
+    plan_steps: list[dict[str, Any]] | None = None,
 ) -> None:
     """Run the serving script; on any failure fall back unconditionally (E2).
 
     ``input_data`` is the session's typed input payload. It is bound as the
     sandbox ``context`` so scripts can read the task fields (e.g.
     ``context['origin']``) exactly as they were recorded during verification.
+
+    Task 3.5: every step carries its declared input/output contract (from the
+    session's resolved contract snapshot; plan step contracts take precedence
+    when present) and the script's returned result is checked against the
+    output contract — a mismatch is the enumerated ``contract_mismatch``
+    fallback trigger to the LLM path, never a run failure. On success the
+    session envelope is built from the script result
+    (``producer.path = fully_scripted``) and persisted through the same
+    completion path as the LLM run.
     """
+    # Session contract snapshot: fail-open — no snapshot means no contract
+    # checking and an inferred envelope contract.
+    snapshot = await _session_contract_snapshot(data_client, agent_type_id)
+    output_contract = _step_contract_from_snapshot(snapshot, output=True)
+
     # Composition validation before execution (Phase 2.5): a sandboxed
     # python_source version must sandbox-compile; a declarative graph must
     # StepGraph-validate. Any failure → unconditional LLM fallback; the run
@@ -576,6 +836,8 @@ async def _run_script_path(
             serving=serving,
             run_llm=run_llm,
             input_data=input_data,
+            snapshot=snapshot,
+            plan_id=plan_id,
         )
         return
 
@@ -590,6 +852,10 @@ async def _run_script_path(
         )
         await run_llm()
         return
+
+    # Attach the declared step contracts (in memory — the stored graph is
+    # never rewritten; a serving version compiled before 3.5 validates as-is).
+    _attach_step_contracts(graph, snapshot, plan_steps)
 
     tool_client = _session_bound_tool_client(cert_manager)
     controller = FallbackController(registry_client)
@@ -612,6 +878,7 @@ async def _run_script_path(
         controller=controller,
         log_shipper=log_shipper,
         input_data=input_data,
+        output_contract=output_contract,
     )
 
     outcome: _ScriptOutcome = first
@@ -619,7 +886,8 @@ async def _run_script_path(
 
     if not first.ok:
         # Unconditional LLM fallback first — the run completes regardless of
-        # what the repair loop does afterwards (E2/F3).
+        # what the repair loop does afterwards (E2/F3). A contract mismatch
+        # lands here too: enumerated trigger, recorded reason, LLM envelope.
         await _ship_fallback_log(
             log_shipper,
             serving,
@@ -646,6 +914,7 @@ async def _run_script_path(
         )
         if repaired is not None:
             repaired_graph, repaired_version_id = repaired
+            _attach_step_contracts(repaired_graph, snapshot, plan_steps)
             retry = await _attempt_script(
                 repaired_graph,
                 tool_client=tool_client,
@@ -656,6 +925,7 @@ async def _run_script_path(
                 controller=controller,
                 log_shipper=log_shipper,
                 input_data=input_data,
+                output_contract=output_contract,
             )
             if retry.ok:
                 logger.info(
@@ -684,9 +954,18 @@ async def _run_script_path(
         telemetry=outcome.telemetry,
         session_id=session_id,
     )
-    # The script's result is stored as-is: a string render output stays a
-    # raw string end-to-end; dict results (deterministic outputs) are kept.
-    await data_client.mark_session_completed(session_id, outcome.result)
+    # Task 3.5: the session envelope is built from the final script result
+    # and persisted via the same completion path as the LLM run.
+    envelope = _script_result_envelope(
+        snapshot=snapshot,
+        result=outcome.result,
+        agent_type_id=agent_type_id,
+        session_id=session_id,
+        script_version_id=serving_version_id,
+        plan_id=plan_id,
+        telemetry=outcome.telemetry,
+    )
+    await data_client.mark_session_completed(session_id, envelope)
     logger.info(
         "Session %s completed via script %s, tokens_saved≈%d",
         session_id, serving_version_id,
@@ -703,6 +982,8 @@ async def _run_sandboxed_script_path(
     serving: _ServingScript,
     run_llm: Callable[[], Awaitable[None]],
     input_data: dict[str, Any] | None = None,
+    snapshot: ContractSnapshot | None = None,
+    plan_id: str | None = None,
 ) -> None:
     """Run a model-authored ``python_source`` version in the AR sandbox (N3).
 
@@ -710,9 +991,15 @@ async def _run_sandboxed_script_path(
     injected by the runner (identity parity, SEC1/E8). Any sandbox violation
     or cap termination triggers the unconditional LLM fallback with the
     trigger reason recorded (Flow C) — the run never fails for the script.
+
+    Task 3.5: the script's returned result is checked against the session's
+    declared output contract (a mismatch is the enumerated
+    ``contract_mismatch`` fallback trigger), and the session envelope is
+    built from the script result with ``producer.path = fully_scripted``.
     """
     from app.agent_runtime.scripts.sandbox import SandboxCaps
 
+    output_contract = _step_contract_from_snapshot(snapshot, output=True)
     cert_manager = getattr(data_client, "_cert_manager", None)
     tool_client = _session_bound_tool_client(cert_manager)
     log_shipper = _script_log_shipper(data_client, session_id)
@@ -744,6 +1031,7 @@ async def _run_sandboxed_script_path(
         telemetry: dict[str, Any] = {}
         if isinstance(result, dict):
             telemetry = result.pop("__execution_telemetry__", {}) or {}
+        _check_result_contract(result, output_contract)
         return result, telemetry
 
     try:
@@ -757,7 +1045,8 @@ async def _run_sandboxed_script_path(
         )
     except (ScriptExecutionError, SandboxError) as exc:
         # Unconditional LLM fallback (E2) — reason already recorded by the
-        # controller (sandbox_violation / resource_limit_exceeded / ...).
+        # controller (sandbox_violation / resource_limit_exceeded /
+        # contract_mismatch). The run never fails for the script.
         logger.warning(
             "Sandboxed script %s failed for session %s — LLM fallback: %s",
             serving.script_version_id, session_id, exc,
@@ -784,10 +1073,18 @@ async def _run_sandboxed_script_path(
         session_id=session_id,
         reference_tokens=serving.reference_tokens,
     )
-    # Store the script result as-is: a string render output stays a raw
-    # string end-to-end so the UI shows the rendered text, not a JSON
-    # object; dict results (deterministic outputs) are kept as-is.
-    await data_client.mark_session_completed(session_id, output_payload)
+    # Task 3.5: build the session envelope from the final script result and
+    # persist it via the same completion path as the LLM run.
+    envelope = _script_result_envelope(
+        snapshot=snapshot,
+        result=output_payload,
+        agent_type_id=agent_type_id,
+        session_id=session_id,
+        script_version_id=serving.script_version_id,
+        plan_id=plan_id,
+        telemetry=telemetry,
+    )
+    await data_client.mark_session_completed(session_id, envelope)
     logger.info(
         "Session %s completed via sandboxed script %s",
         session_id, serving.script_version_id,

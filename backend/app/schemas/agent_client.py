@@ -111,6 +111,10 @@ class ClientValidateResponse(BaseModel):
     agent_type_name: str | None = None
     agent_type_input_type: str | None = None
     agent_type_input_schema: dict[str, Any] | None = None
+    #: Task 6.1 — resolved input contract (data type identity, slug, resolved
+    #: schema with one-level children expanded, enforcement flag). ``None``
+    #: means the agent type has no input contract (free prompt input).
+    input_contract: dict[str, Any] | None = None
     key_type: str
     white_label_theme: dict[str, Any] | None = None
     allowed_origins: list[str] | None = None

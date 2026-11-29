@@ -200,5 +200,5 @@ async def test_guardrail_callback_raises_iteration_limit() -> None:
     callback = GuardrailCallback(guardrail_state=state, session_id="s")
     with pytest.raises(GuardrailStop) as excinfo:
         await callback.on_llm_start({}, ["prompt"])
-    assert excinfo.value.reason == "iteration_limit"
+    assert excinfo.value.reason == "iteration_limit_exceeded"
     assert excinfo.value.details["max_iterations"] == 10
