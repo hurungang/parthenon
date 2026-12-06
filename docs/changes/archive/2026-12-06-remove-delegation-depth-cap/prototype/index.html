@@ -459,12 +459,13 @@ input,select{font-family:inherit;font-size:14px}
                     <button class="preset" data-depth="1" onclick="setDepth(1)">1</button>
                     <button class="preset active" data-depth="3" onclick="setDepth(3)">3</button>
                     <button class="preset" data-depth="8" onclick="setDepth(8)">8</button>
+                    <button class="preset" data-depth="40" onclick="setDepth(40)">40</button>
                   </div>
                 </div>
 
                 <div class="depth-hint">
                   <span class="hi">🔒</span>
-                  <span><strong>Configured depth is authoritative.</strong> There is no hidden platform ceiling and no fixed maximum on the value: set 0 to forbid delegation, 8 to allow an eight-hop chain. Every permitted and blocked outcome is measured against this number.</span>
+                  <span><strong>Configured depth is authoritative.</strong> There is no hidden platform ceiling and no fixed maximum on the value: set 0 to forbid delegation, 8 for an eight-hop chain, or 40 for a forty-hop chain. Every permitted and blocked outcome is measured against this number, and the log reports it.</span>
                 </div>
               </div>
 
@@ -584,18 +585,29 @@ input,select{font-family:inherit;font-size:14px}
             </div>
 
             <div class="card side-card">
-              <div class="card-header"><h3>Depth shown here</h3><span class="chip chip-purple">from config</span></div>
+              <div class="card-header"><h3>Delegation depth</h3><span class="chip chip-green" id="sideStateChip">Within Limits</span></div>
               <div class="card-body" style="padding:16px 18px">
                 <div class="depth-box">
                   <div class="depth-big"><strong id="sideDepthNow">0</strong><span>/ <span id="sideDepthMax">3</span> permitted</span></div>
+                  <div class="mini-kv"><span class="k">Limit</span><span class="v" id="sideLimitValue">Limit: 3</span></div>
+                  <div class="mini-kv"><span class="k">Used</span><span class="v" id="sideUsedPct">0%</span></div>
                   <div class="mini-kv"><span class="k">Agent type (this log)</span><span class="v" id="sideAgentType">policy-auditor</span></div>
                   <div class="mini-kv"><span class="k">Configured maximum</span><span class="v" id="sideConfigured">3 levels</span></div>
                   <div class="mini-kv"><span class="k">Limit defined by</span><span class="v" id="sideLimitBy">policy-auditor guardrail</span></div>
                   <div class="mini-kv"><span class="k">Guardrail snapshot</span><span class="v" id="sideSnapshot">Max Delegation Depth 3</span></div>
                   <div class="mini-kv"><span class="k">Source of limit</span><span class="v">Agent type configuration</span></div>
                 </div>
-                <p style="font-size:11px;color:var(--text-secondary);margin-top:10px;line-height:1.6">The maximum shown is read from the agent type's guardrail, so it always matches the configuration screen. No fixed platform value is displayed. This sample run was recorded under Max Delegation Depth 3.</p>
+                <p style="font-size:11px;color:var(--text-secondary);margin-top:10px;line-height:1.6">The maximum shown is read from the agent type's guardrail, so it always matches the configuration screen. Change the value in Flow 1 and save — this card and the log chip follow it. No fixed platform value is displayed.</p>
                 <button class="side-link" style="margin-top:8px" onclick="go('guardrails')">Open guardrail configuration →</button>
+              </div>
+            </div>
+
+            <div class="card side-card">
+              <div class="card-header"><h3>Configured maxima</h3><span class="chip chip-gray">per agent type</span></div>
+              <div class="card-body" style="padding:16px 18px">
+                <div class="mini-kv"><span class="k">🎯 policy-auditor</span><span class="v" id="cmpA">3 levels</span></div>
+                <div class="mini-kv"><span class="k">🔎 research-analyst</span><span class="v" id="cmpB">1 level</span></div>
+                <p style="font-size:11px;color:var(--text-secondary);margin-top:10px;line-height:1.6">Each execution log reports the maximum configured for the agent that produced it, so two agent types with different maxima display different limits.</p>
               </div>
             </div>
           </aside>
@@ -790,13 +802,15 @@ function saveGuardrail() {
   draft.savedDepth = draft.depth;
   document.getElementById('railUpdated').textContent = 'Updated just now';
   renderGuardrail();
-  toast('Saved. Max Delegation Depth ' + a.depth + ' is now the only depth limit for ' + a.name + '.', 'success');
+  renderLog();
+  toast('Saved. Max Delegation Depth ' + a.depth + ' is now the only depth limit for ' + a.name + ', and the execution log reports it.', 'success');
 }
 
 /* ══════════════════════════════════════════════════════════════
    FLOW 2 — EXECUTION LOG SCOPING + DRILL-IN
    ══════════════════════════════════════════════════════════════ */
-var MAX_DEPTH = 3;        /* policy-auditor's configured maximum */
+/* The maximum is NOT a platform constant: it is read from the agent type's
+   configured Max Delegation Depth, which is exactly what the status API returns. */
 
 var EXEC = {
   root: {
@@ -923,7 +937,7 @@ var EXEC = {
 
 var stack = ['root'];
 
-function agentDepthMax() { return MAX_DEPTH; }
+function agentDepthMax() { return AGENTS['policy-auditor'].savedDepth; }
 
 function crumbsHtml() {
   var html = '<span class="root-label">Execution Logs</span>';
@@ -997,21 +1011,25 @@ function delegationHtml(item) {
 }
 
 function blockedHtml(item) {
+  var max = agentDepthMax();
+  var current = item.attemptedDepth - 1;
   return '<div class="delegation-block blocked">'
     + '<div class="dlg-head">'
     +   '<div>'
     +     '<div class="dlg-title"><span class="arrow" style="color:#EF4444">↳</span> Delegation attempt to <span class="ent" style="background:#FEF2F2;border-color:#FECACA;color:#991B1B">' + item.attempted + '</span></div>'
-    +     '<div class="dlg-sub">Attempted at depth ' + item.attemptedDepth + ' · configured maximum ' + agentDepthMax() + ' for ' + EXEC[stack[stack.length - 1]].agent + '</div>'
+    +     '<div class="dlg-sub">Attempted from depth ' + current + ' · next depth ' + item.attemptedDepth + ' · configured maximum ' + max + ' for ' + EXEC[stack[stack.length - 1]].agent + '</div>'
     +   '</div>'
     +   '<div class="dlg-actions"><span class="chip chip-red">⛔ Blocked by guardrail</span></div>'
     + '</div>'
     + '<div class="dlg-life">'
-    +   '<div class="dlg-ev"><span class="t">10:42:28</span><span class="n">delegation_attempted → ' + item.attempted + '</span></div>'
-    +   '<div class="dlg-ev"><span class="t">10:42:28</span><span class="n">guardrail_delegation_depth_exceeded</span></div>'
+    +   '<div class="dlg-ev"><span class="t">10:42:28</span><span class="n">delegation_depth_blocked → ' + item.attempted + '</span></div>'
+    +   '<div class="dlg-ev"><span class="t">10:42:28</span><span class="n">' + escAttr("Delegation to agent '" + item.attempted + "' blocked: next depth " + item.attemptedDepth + " exceeds the configured maximum " + max) + '</span></div>'
+    +   '<div class="dlg-ev"><span class="t">10:42:28</span><span class="n">tool result blocked:true — “Delegation depth limit reached: delegating from depth ' + current + ' would exceed the configured maximum delegation depth of ' + max + '.”</span></div>'
     + '</div>'
-    + '<div class="dlg-block-alert"><span>⚠️</span><span><strong>Outcome: guardrail_max_delegation_depth.</strong> Depth ' + item.attemptedDepth + ' exceeds the configured Max Delegation Depth of ' + agentDepthMax() + '. This is policy enforcement, not a functional failure — the limit reached is the value set on the agent type. No separate log exists because the delegation never started.</span></div>'
+    + '<div class="dlg-block-alert"><span>⚠️</span><span><strong>Outcome: delegation_depth_blocked.</strong> Next depth ' + item.attemptedDepth + ' exceeds the configured Max Delegation Depth of ' + max + '. This is policy enforcement, not a functional failure — the limit reached is the value set on the agent type. The delegation never started, so no child session and no separate log exist.</span></div>'
     + '</div>';
 }
+function escAttr(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 
 function renderLog() {
   var key = stack[stack.length - 1];
@@ -1086,13 +1104,23 @@ function renderLog() {
     + ' · no grandchild events</span>'
     + '<span>' + node.items.filter(function (x) { return x.type === 'ev'; }).length + ' events shown</span>';
 
-  /* side panel depth */
+  /* side panel depth — current / limit, exactly the guardrail usage metric */
+  var max = agentDepthMax();
+  var pct = max > 0 ? Math.min(100, Math.round((node.depth / max) * 100)) : 0;
   document.getElementById('sideDepthNow').textContent = node.depth;
-  document.getElementById('sideDepthMax').textContent = agentDepthMax();
+  document.getElementById('sideDepthMax').textContent = max;
+  document.getElementById('sideLimitValue').textContent = 'Limit: ' + max;
+  document.getElementById('sideUsedPct').textContent = pct + '%';
   document.getElementById('sideAgentType').textContent = node.agent;
-  document.getElementById('sideConfigured').textContent = agentDepthMax() + ' levels';
+  document.getElementById('sideConfigured').textContent = max + ' levels';
   document.getElementById('sideLimitBy').textContent = node.agent + ' guardrail';
-  document.getElementById('sideSnapshot').textContent = 'Max Delegation Depth ' + agentDepthMax();
+  document.getElementById('sideSnapshot').textContent = 'Max Delegation Depth ' + max;
+  var stateChip = document.getElementById('sideStateChip');
+  var state = node.depth > max ? 'Limit Exceeded' : (node.depth >= max ? 'Reached' : 'Within Limits');
+  stateChip.textContent = state;
+  stateChip.className = 'chip ' + (state === 'Limit Exceeded' ? 'chip-red' : state === 'Reached' ? 'chip-yellow' : 'chip-green');
+  var cmpA = document.getElementById('cmpA'); if (cmpA) cmpA.textContent = AGENTS['policy-auditor'].savedDepth + ' levels';
+  var cmpB = document.getElementById('cmpB'); if (cmpB) cmpB.textContent = AGENTS['research-analyst'].savedDepth + (AGENTS['research-analyst'].savedDepth === 1 ? ' level' : ' levels');
 }
 
 /* init */

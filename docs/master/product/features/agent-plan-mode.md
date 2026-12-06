@@ -50,6 +50,7 @@ Plans are never authored as a side effect of configuration. A plan is generated 
 - After an explicit generation completes, the plan view updates automatically to show the new plan without a manual page reload.
 - Implementation-plan generation is not available for conversational agent types; the controls are absent and the surface explains why. The only way a plan is authored for them is inside an optimization conversation, which authors the plan it works from when none exists.
 - The authored plan is persisted with the agent type and displayed in a human-readable format, outlining each action the agent will take.
+- A plan records the **declared result type** for each step and each hand-off, so it is visible which boundaries are deterministic and which need a model; plans created before this information existed still load and are resolved at read time without migration or operator action.
 - A topology diagram visually shows the Agent Role, bound SOPs, bound skills, and their tools, with clear relationships. The Communication Hub is rendered as a connected node in the diagram — shown as a hub bar between capabilities and tools, with connectors crossing it — so the full runtime picture (including the messaging/gateway path) is visible.
 - Users can preview the full plan and diagram in the "Plan Preview" tab of the Agent Type Details dialog.
 - The saved plan is loaded into the agent's execution context during runtime, guiding the agent to follow the pre-approved workflow.

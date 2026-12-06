@@ -90,6 +90,7 @@ Parthenon's Software 3.0 capability lets the platform turn an agent's workflow, 
 - Triggering Optimize launches a dedicated optimization execution — guided by a built-in optimization directive plus the agent's optimization instructions, the current implementation plan, other agent information, and its execution history — with no hardcoded composition templates.
 - The optimization mission reviews the agent's current scripts, its execution history, and any prior optimized plan before authoring anything; it prefers the latest execution and reviews only a limited amount of recent history.
 - The optimized plan and its scripts are authored by the **workspace's approved authoring/optimizer model**, never by the agent type's own runtime model.
+- The optimizer is given the reference execution's actual result and its declared contract, and the generated plan records the declared result type for each step and hand-off, so semantic bridges are explicit rather than inferred.
 - The optimization goal is correct script syntax and proper tool invocation — not reproducing the reference run's result; a differing or legitimately empty tool result does not cause re-attempts to force a match.
 - Verification proceeds from the agent's recorded execution evidence by default (replay). When replay cannot proceed — no recorded tool data, or a script needing a tool or response that run did not record — optimization stops, records "needs your input" with a specific explanation, and asks the user for a real run or guidance; it never retries in a loop and never invokes a live tool on its own.
 - A live run of the script under test happens only through an explicit, single-use operator approval (see Conversational Optimization); the tools it calls are assumed to work, and there is no separate per-tool test.
@@ -122,10 +123,13 @@ Optimization is also available as a distinct conversation channel on the agent b
 
 ### Execution Preference & Fallback
 
+- Script results and the steps within a scripted composition are declared in the result envelope with their declared result type, so a scripted run is described the same way as any other run.
+- A fully-scripted claim requires **every boundary to be typed**: typed boundaries are scriptable, while a text boundary is a semantic bridge that requires a model and forces the model-driven path through the contract-mismatch fallback — never a run failure. Plan validation is the binding authority on the claim.
 - Execution prefers a fresh optimized plan (verified and newer than the base plan).
 - A fully-scripted optimized plan runs with zero model calls.
 - Otherwise, the optimized plan's scripts are exposed to the model as invocable tools, and the model orchestrates them.
 - An absent, stale (e.g., base plan regenerated), retired, or failed optimized plan falls back to the base plan's model-driven path.
+- A contract mismatch — a step whose result does not match the declared contract for that boundary — routes to the model-driven path rather than failing the run.
 - Any script failure — including sandbox cap violations — falls back unconditionally to the model-driven path with the reason recorded; a run never fails solely because a script failed.
 - When the fallback is caused by the optimized plan, the plan is marked **requires a fix** and feedback describing the failure is recorded automatically (kept distinct from operator-entered feedback), so a known-bad plan is not silently re-served.
 - The execution outcome model includes a partial-failure outcome alongside clean success and failure, so a run whose tool interaction did not fully succeed can be recorded distinctly instead of as a plain success; classifying a run as a partial failure is not yet automatic (see Out of Scope).

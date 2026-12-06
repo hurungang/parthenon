@@ -54,7 +54,7 @@ Update this table whenever new components are added or new metrics are instrumen
 | **Agent Execution Guardrails** | `guardrail_cycle_block_total` (labels: `agent_type`, `root_session`) | Detects recursive delegation cycle blocks before runtime begins |
 | **Agent Execution Guardrails** | `guardrail_iteration_limit_hit_total` (labels: `agent_type`, `parent_session`) | Detects cumulative iteration ceiling pressure including delegated work |
 | **Agent Execution Guardrails** | `guardrail_timeout_limit_hit_total` (labels: `agent_type`) | Detects per-agent wall-clock timeout saturation |
-| **Agent Execution Guardrails** | `guardrail_delegation_budget_hit_total` (labels: `limit_type`, `agent_type`) | Detects delegation depth or delegated-step budget exhaustion |
+| **Agent Execution Guardrails** | `guardrail_delegation_budget_hit_total` (labels: `limit_type`, `agent_type`) | Detects delegation depth or delegated-step budget exhaustion. For `limit_type=depth` the limit is each agent type's configured maximum, so deeper chains are expected; group by `agent_type` |
 | **Agent Execution Guardrails** | `guardrail_token_budget_hit_total` (labels: `provider`, `model`, `agent_type`, `execution_mode`) | Detects hard token budget stops in non-conversational and automated executions |
 | **Agent Execution Guardrails** | `guardrail_conversational_token_usage_snapshot_total` (labels: `provider`, `model`, `agent_type`) | Confirms conversational token-usage visibility events are being emitted |
 | **Agent Execution Guardrails** | `guardrail_conversational_token_threshold_reached_total` (labels: `provider`, `model`, `agent_type`) | Tracks conversational threshold events where continuation remains allowed |

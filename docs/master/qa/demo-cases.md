@@ -1,10 +1,16 @@
 # Master Demo Cases
 <!-- Whole-product curated demo — one representative scenario per feature -->
 <!-- Use with: /demo-app --cases docs/master/qa/demo-cases.md -->
-<!-- Updated automatically by /change:update-master — do not edit grep patterns manually -->
+<!-- Updated by /es-change-update-master — do not edit grep patterns manually -->
 
 > **Maintenance log:** per-change pattern additions/removals and verification
 > notes live in [`docs/changes/archive/demo-cases-merge-log.md`](../../changes/archive/demo-cases-merge-log.md).
+>
+> **Last verified:** 2026-12-06 by `/es-change-update-master` — every grep pattern
+> below matches a real test title in `e2e/tests/` (Playwright), `frontend/src/__tests__/`
+> (Vitest) or `backend/`/`mcp-demo-app/`/`sdk/` (pytest). No stale patterns were
+> removed in this pass. Patterns added by `remove-delegation-depth-cap` (5) and
+> `unified-agent-io-contract` (6).
 
 ## Grep Patterns
 <!-- Matches Playwright test titles and Vitest describe > it names (same format) -->
@@ -238,6 +244,17 @@
 - Resumable Paused Turn Recovery (Mocked) > no-longer-resumable turn renders one reason-specific terminal card
 - Resumable Paused Turn Recovery (Mocked) > a stale approval on a terminal turn is never sent
 - Resumable Paused Turn Recovery (Mocked) > reload hydration restores the waiting state and the terminal message
+- Delegation Depth Configuration (mocked API) > create dialog accepts a depth above 32 and submits it unchanged
+- Delegation Depth Configuration (mocked API) > Agent Properties panel accepts a depth above 32 and persists it unchanged
+- Execution Log Scoping (mocked API) > parent log shows direct delegation only and the peek hides the child’s own delegation
+- Execution Log Scoping (mocked API) > View Execution Logs drills into the child log, which shows the child’s own delegation
+- Delegation Depth Status Display (mocked API) > shows the configured maximum for each agent type (3 and 7), not a fixed 1
+- Unified IO — data type editor > create a data type with a list-of-child field
+- Unified IO — agent contract form > typed input and typed result enforce their data-type contracts
+- Unified IO — agent contract form > conversational agents fix the result type to markdown with no selector
+- Unified IO — structured launch > repeatable child rows block an invalid launch and submit a valid one
+- Unified IO — envelope result rendering > markdown delegated result shows the badge and the semantic-step hint
+- Unified IO — envelope result rendering > a failed run renders the failure reason without a result payload
 
 ## Scenario Index
 | # | Feature | What it Shows | Change | Spec File |
@@ -505,3 +522,14 @@
 | 261 | Paused turn — clear terminal outcome | A no-longer-resumable turn renders one reason-specific terminal card with what happened, what was not written, a next step and dismiss | resumable-agent-turn-persistence | e2e/tests/conversation-resume-recovery.spec.ts |
 | 262 | Paused turn — exactly-once guard on stale approval | A confirmation that expires while the dialog is open is replaced by the "pause point could not be restored" card; a late click sends nothing | resumable-agent-turn-persistence | e2e/tests/conversation-resume-recovery.spec.ts |
 | 263 | Paused turn — reload hydration | After a full reload the chat rehydrates the waiting state and preserves the terminal reason so reconnect matches the live push | resumable-agent-turn-persistence | e2e/tests/conversation-resume-recovery.spec.ts |
+| 264 | Configurable Delegation Depth (create) | Operator opens the Execution Guardrails section, sees no advertised depth ceiling, enters 40 and saves — the new agent is created with 40 submitted unchanged | remove-delegation-depth-cap | e2e/tests/delegation-depth-scoping.spec.ts |
+| 265 | Configurable Delegation Depth (edit) | Editing an existing agent raises Max Delegation Depth to 40 while other guardrail bounds stay unchanged; the value persists server-side | remove-delegation-depth-cap | e2e/tests/delegation-depth-scoping.spec.ts |
+| 266 | Parent Log Scoping & Peek | The parent log shows its own work plus the direct delegation lifecycle, and the delegation peek shows the child's activity but never the child's onward delegation — no grandchild session is fetched | remove-delegation-depth-cap | e2e/tests/delegation-depth-scoping.spec.ts |
+| 267 | Drill-in to the Child Log | "View Execution Logs" opens the child's unfiltered log with its own delegation block and tool call; returning leaves the parent's scoped log unchanged | remove-delegation-depth-cap | e2e/tests/delegation-depth-scoping.spec.ts |
+| 268 | Depth Indicator Reflects Configuration | Two sessions show "1 / 3" and "1 / 7" guardrail usage matching each agent type's configured maximum instead of a fixed one-level value | remove-delegation-depth-cap | e2e/tests/delegation-depth-scoping.spec.ts |
+| 269 | Data Type Registry — Child Types + Lists | Create `TripBooking` with a `passengers` field that is a list of the child `passenger` data type; the resolved schema preview shows "list of passenger" | unified-agent-io-contract | e2e/tests/unified-io-contract.spec.ts |
+| 270 | Agent I/O Contract Form | Typed input and typed result each require a data type; inline errors guide the fix and the boundary chip flips to "Scriptable boundary" | unified-agent-io-contract | e2e/tests/unified-io-contract.spec.ts |
+| 271 | Conversational Contract Exception | A conversational agent shows "Markdown — automatic" with no result-type or data-type selector — the contract cannot be misconfigured | unified-agent-io-contract | e2e/tests/unified-io-contract.spec.ts |
+| 272 | Structured Typed Input | Passenger repeatable rows derived from the input contract; an invalid launch is blocked with field-level errors, a valid launch posts N records rather than one delimited string | unified-agent-io-contract | e2e/tests/unified-io-contract.spec.ts |
+| 273 | Envelope Result Rendering | A delegated markdown result shows the declared result type badge and "Semantic step — not scriptable"; the payload renders as markdown | unified-agent-io-contract | e2e/tests/unified-io-contract.spec.ts |
+| 274 | Failure Envelope | A failed run renders the failure reason with no fabricated result payload | unified-agent-io-contract | e2e/tests/unified-io-contract.spec.ts |

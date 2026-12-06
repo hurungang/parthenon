@@ -30,6 +30,7 @@ There is no "Run with optimization" run mode: a normal Run always executes the a
 | Failure | `generation_status = "failed"` + `generation_error`, preserving the last successful steps/topology/hash/`generated_at` |
 | Step typing | `processing` plus `sop_invocation` / `skill_invocation` / `tool_call` / `agent_delegation` only when the step references an existing entity; otherwise reclassified to `processing`. Optional explicit references and `parent_order` are preserved |
 | Consumption | `AgentRuntimeLoader` injects the plan into the running agent's system context; graceful degradation when absent |
+| Contracts in plans | Authored plans record each step's declared input/output contract and each hand-off's declared result type inside the existing `plan_steps` JSON; older plans without them still load and resolve at read time (no new entity or column) |
 
 ---
 
@@ -52,9 +53,11 @@ Failure codes: `conversational_agent`, `authoring_model_not_configured`, `author
 A command execution whose mission replaces the agent's business instruction. It receives the optimization system tools and a dedicated token budget.
 
 - **Pre-authoring self-reflection** in a fixed order: `get_scripts` → `get_execution_log` (including failures) → `get_optimized_implementation_plan` → `get_implementation_plan`.
+- **Contract-aware reference** — `get_execution_log` also returns the reference execution's result payload, declared result type and resolved contract; the optimizer validates each authored step's and hand-off's declared contract against it.
 - **Skip when healthy**: re-author only for a missing `ready` plan, failing scripts, repeated execution errors or a changed base plan.
-- **Replay verification**: use the reference `input`/`input_schema` keys exactly; never invent a tool call the reference did not make; `execute_script` never calls live tools or mutates data.
+- **Replay verification**: use the reference `input`/`input_schema` keys exactly; never invent a tool call the reference did not make; `execute_script` never calls live tools or mutates data. Replay additionally checks the produced result against the declared output contract and reports field-level mismatches.
 - **Bounded stop**: on terminal failure call `generate_optimized_plan` with `status: "needs_feedback"` and a concise `error` reason (persisted and shown to the user).
+- **Scriptability authority**: `generate_optimized_plan` validates every step contract and hand-off and rejects a `fully_scripted` claim when any boundary resolves to text or markdown (typed/JSON only). Telemetry and token budgets are unchanged.
 - **Final answer**: the final message is the business result, not meta-commentary.
 - **Repeat guard**: the identical-tool-call guard is enabled for command/optimization runs (`guardrail_repeated_tool_call`).
 
@@ -155,9 +158,9 @@ Tenant setting `optimizer_model_id` (session tenant; root when tenancy is off). 
 |-------|---------|
 | `GET /internal/data/agent-types/{id}/context?session_id=&conv_session_id=` | Command/optimization model identifiers, mission instruction, optimization tools, `optimization` block; `412` when unusable |
 | `POST /internal/conversation/{turn,resume}` | Conversation turn/resume (mode re-resolved) |
-| `POST /internal/system-tools/get-execution-log` | Reference execution + text log + `input` + `input_schema` + replay `tool_calls` |
-| `POST /internal/system-tools/execute-script` | Replay-only verification |
-| `POST /internal/system-tools/generate-optimized-plan` | Authoring allow-list (`ready` / `failed` / `needs_feedback`), persists `error` |
+| `POST /internal/system-tools/get-execution-log` | Reference execution: result payload, declared result type and resolved contract beside `input`, `input_schema`, transcript and text log |
+| `POST /internal/system-tools/execute-script` | Replay-only verification with result-contract checking (field-level mismatches) |
+| `POST /internal/system-tools/generate-optimized-plan` | Authoring allow-list (`ready` / `failed` / `needs_feedback`), step/hand-off contract validation, truthful `fully_scripted` verdict, persists `error` |
 | `POST /internal/system-tools/request-live-test` | Ledger + approval intervention creation |
 | `POST /internal/live-test/run` (CH → AR) | One approved-script sandbox run |
 | `POST /internal/scripts/fallbacks` | Records the fallback and marks the attributed plan `requires_fix` |
@@ -200,12 +203,14 @@ Tenant setting `optimizer_model_id` (session tenant; root when tenancy is off). 
 | `AuthoringModelState` / `AuthoringModel` / `AuthoringModelNotConfigured` | types / exception | Authoring-model state, resolution and reason codes | `backend/app/services/agents/workflow_generation_settings.py` |
 | `get_authoring_model_state` / `require_authoring_model` / `REASON_AUTHORING_MODEL_NOT_CONFIGURED` / `REASON_AUTHORING_MODEL_NOT_ENABLED` | functions / constants | Non-raising and raising resolvers; no fallback branch | `backend/app/services/agents/workflow_generation_settings.py` |
 | `get_workflow_generation_model_id` / `set_workflow_generation_model_id` / `adopt_legacy_app_yaml_value` | functions | Tenant setting read/write and one-time legacy adoption | `backend/app/services/agents/workflow_generation_settings.py` |
-| `OptimizedPlanService` / `mark_requires_fix` / `_append_feedback_entry` / `add_feedback` / `retire_optimized_plan` | class / methods | Plan persistence, requires-fix marking, feedback sources, retire | `backend/app/services/agents/optimized_plan_service.py` |
+| `OptimizedPlanService` / `mark_requires_fix` / `_append_feedback_entry` / `add_feedback` / `retire_optimized_plan` | class / methods | Plan persistence, requires-fix marking, feedback sources, retire; persists already-validated steps including normalised contracts and per-hand-off declared types | `backend/app/services/agents/optimized_plan_service.py` |
 | `ScriptRegistryService.record_fallback` / `_flag_optimized_plan_for_fallback` / `_resolve_optimized_artifact_plan` / `get_fresh_optimized_plan` | methods | Fallback attribution and serving predicate | `backend/app/services/script_registry/service.py` |
 | `OPTIMIZE_AND_VERIFY_SLUG` / `OPTIMIZE_AND_VERIFY_COMMAND` / `build_command_mission` / `get_command_prompt` / `COMMAND_MAX_ITERATIONS` / `COMMAND_TOKEN_BUDGET` / `MAX_SCRIPT_ATTEMPTS` | constants / functions | Command mission and bounds | `backend/app/services/agents/command_prompts.py` |
 | `OptimizationGate` / `get_optimization_gate` / `count_successful_executions` | dataclass / functions | Gate composition and execution count | `backend/app/services/agents/session_service.py` |
 | `_recent_normal_jobs` / `_select_reference_job` / `_tool_calls_from_entries` / `_build_reference_transcript` / `_optimized_plan_result` | functions | Reference selection, replay transcript, plan result projection | `backend/app/api/v1/internal/optimization_tools.py` |
-| `generate_optimized_plan` / `execute_script` / `get_execution_log` / `get_implementation_plan` (handlers) | endpoints | Authoring allow-list, replay-only verification, reference log, auto-generated base plan | `backend/app/api/v1/internal/optimization_tools.py` |
+| `generate_optimized_plan` / `execute_script` / `get_execution_log` / `get_implementation_plan` (handlers) | endpoints | Authoring allow-list, replay-only verification with result-contract checking, reference result + contract, auto-generated base plan | `backend/app/api/v1/internal/optimization_tools.py` |
+| `_load_agent_contract_snapshot` / `_reference_result_block` / `_parse_declared_contract` / `_side_contract_problems` / `_step_contract_problems` / `_resolve_handoff_declared_types` / `_normalize_plan_steps` / `_replay_result_contract_error` | functions | Contract snapshot resolution, reference envelope facts, per-step/per-hand-off validation (the binding `fully_scripted` verdict), declared-type persistence in `plan_steps`, and replay result-contract checking | `backend/app/api/v1/internal/optimization_tools.py` |
+| `_validate_script_input_context` | function | Resolves required input keys from the input contract with legacy fallback | `backend/app/api/v1/internal/optimization_tools.py` |
 
 ### Optimization conversation and live test
 
@@ -252,7 +257,7 @@ Tenant setting `optimizer_model_id` (session tenant; root when tenancy is off). 
 | `test_agent_types_plan` | integration test | Regenerate-plan gating, success path, no implicit generation | `backend/tests/integration/api/test_agent_types_plan.py` |
 | `test_optimization_gate` | test | Extended gate payload, precedence, trigger `412` per reason code | `backend/tests/test_optimization_gate.py` |
 | `test_internal_agent_context_authoring_model` | test | Command-run context returns the authoring model; normal run returns the agent model; fail closed | `backend/tests/test_internal_agent_context_authoring_model.py` |
-| `test_optimized_plan` | test | Reference transcript, replay-only `execute_script`, requires-fix, feedback tagging, payload | `backend/tests/test_optimized_plan.py` |
+| `test_optimized_plan` / `test_optimization_contract_integration` | test | Reference transcript/result contract, replay-only `execute_script`, step-contract validation, truthful `fully_scripted` verdict, requires-fix, feedback tagging, payload | `backend/tests/test_optimized_plan.py`, `backend/tests/test_optimization_contract_integration.py` |
 | `test_optimized_plan_requires_fix_migration` / `test_optimization_live_test_migration` | tests | Enum/ledger migrations (single additive head, reversible) | `backend/tests/test_optimized_plan_requires_fix_migration.py`, `backend/tests/test_optimization_live_test_migration.py` |
 | `test_optimization_mode_context` / `test_optimization_mode_routing` / `test_optimization_subject_guard` / `test_optimization_conversation_api` | tests | Mode context, routing, subject guard, conversation API | `backend/tests/` |
 | `test_optimizer_model_settings` / `test_optimizer_model_config_api` | tests | Explicit/authoring/stale derivation and API | `backend/tests/unit/services/test_optimizer_model_settings.py`, `backend/tests/test_optimizer_model_config_api.py` |

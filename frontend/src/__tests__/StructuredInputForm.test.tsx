@@ -55,7 +55,9 @@ describe('StructuredInputForm (task 5.11)', () => {
       />,
     )
     expect(screen.getByLabelText('destination *')).toBeDefined()
-    expect(screen.getByLabelText('depart_date *')).toBeDefined()
+    // The MUI fixed-format date picker associates its label with both the
+    // field group and the section list — match any of them.
+    expect(screen.getAllByLabelText('depart_date *').length).toBeGreaterThan(0)
     expect(screen.getAllByText('cabin *').length).toBeGreaterThan(0)
     expect(screen.getByTestId('structured-input-form')).toBeDefined()
   })

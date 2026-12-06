@@ -135,8 +135,8 @@ export function AgentJobLaunchDialog({
 
   const planGeneratedAt = agentType?.plan?.generated_at ? new Date(agentType.plan.generated_at) : null
 
-  // Server-declared staleness: the config signature changed after the plan
-  // was generated (instructions, bindings, data types — hash comparison).
+  // Server-declared staleness: push-stamped at config-write time and exposed
+  // as a cheap flag (instructions, bindings, data types — timestamps).
   const serverPlanStale = agentType?.plan_stale === true
 
   const staleDefinitionLabels = useMemo(() => {
@@ -194,7 +194,7 @@ export function AgentJobLaunchDialog({
 
       // Execution-only launch: no `optimize` field — the backend runs the
       // agent with its own instructions. NOTE: stale plans are server-gated
-      // (plan hash mismatch → excluded) and surfaced via the stale alert.
+      // (push-stamped stale flag → excluded) and surfaced via the stale alert.
       const { data } = await apiClient.post<AgentJob>('/agents/sessions', {
         agent_type_id: agentType.id,
         input_data: inputData,

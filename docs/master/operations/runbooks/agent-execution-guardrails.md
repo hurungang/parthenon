@@ -1,6 +1,6 @@
 # Runbook: Agent Execution Guardrails
 
-Triage for cycle blocks, iteration/timeout/delegation budget stops, conversational token-threshold behavior, token fallback activation, stop-metadata integrity, model-usage guardrail enforcement, and runtime control dashboard issues.
+Triage for cycle blocks, iteration/timeout/delegation budget stops, conversational token-threshold behavior, token fallback activation, stop-metadata integrity, model-usage guardrail enforcement, configuration-authoritative delegation-depth stops, and runtime control dashboard issues.
 
 ---
 
@@ -92,6 +92,29 @@ Triage for cycle blocks, iteration/timeout/delegation budget stops, conversation
 3. Confirm whether one limit type dominates (`depth` vs `delegated_steps`).
 4. Apply the minimum policy adjustment needed, or roll back the triggering workflow rollout.
 5. Validate that stop rates normalize and functional failure rates do not increase.
+
+### 2.1 Delegation depth stops (configuration-authoritative)
+
+Delegation depth is **not** a platform cap. The session agent type's **Max Delegation Depth** is the sole limit, for conversational and task agents alike, and is never silently reduced. Depth limits therefore vary per agent type; always group comparisons and baselines by `agent_type`, not by agent category.
+
+- **Expected signals** — `guardrail_stop_total{reason="delegation_depth_exceeded"}`, `guardrail_delegation_budget_hit_total{limit_type="depth"}` and `delegation_depth_blocked` events. A sustained rise concentrated on one or two agent types indicates a configuration too shallow for that workflow, not a platform regression. Chains that are deeper than before are expected and valid while within the configured maximum.
+- **Triage** — compare the agent type's configured Max Delegation Depth with the depth-blocked event's reported `threshold_value`/limit and `current_value`/observed depth. If they agree, the stop is the configured policy outcome.
+- **Resolution** — raise the limit on the relevant agent type (each change applies at the next execution; no migration or restart of data), or restructure the workflow. Do not look for a platform setting; none exists.
+- **Inherited depth** — task-agent delegations inherit the chain's recorded depth (`parent + 1`), so a child may be near its own limit on arrival. Conversational delegations start each hop at depth zero by design; a difference between the two paths is expected.
+- **Unaffected controls** — cycle detection, recursion validation, delegated-step budgets, iteration ceilings, timeouts and token budgets are independent of depth and unchanged.
+- **Log scoping** — a parent log contains only its own execution plus direct delegation lifecycle events. Deeper activity is reached by drilling into the delegated agent's log (see [logging-agents.md](../logging-agents.md)); there is no recursive or chain-wide aggregation.
+
+### A workflow stops at a delegation depth
+
+- **Meaning** — the agent type's configured Max Delegation Depth was reached. This is a configuration outcome, not a hidden platform cap.
+- **Check** — compare the configured value with the depth-blocked event's reported limit and observed depth; confirm the limit equals the configuration screen value. For a child that seems unable to delegate, check the **child's own** agent type limit and its inherited recorded depth, not the parent's.
+- **Resolve** — raise the relevant agent type's limit or restructure the workflow.
+- **Do not** — treat this as a functional failure or open a platform defect when the limit matches configuration.
+
+### Guardrail block misdiagnosed as a failure
+
+- **Guidance** — a depth block is a policy outcome: the run ended or continued exactly as the configured guardrail dictates. It is reported with the canonical reason `delegation_depth_exceeded` or `delegation_depth_blocked` and a terminal stop classification.
+- **Resolve** — triage as policy: review the configured limit and workflow design. Escalate only when the guardrail event is missing, the reported limit disagrees with configuration, or the block is recorded as `failed`.
 
 ---
 

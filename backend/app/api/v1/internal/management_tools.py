@@ -872,6 +872,9 @@ async def _attach_skill_tool_bindings(
     """
     from app.db.models.mcp_hub import McpServer, McpTool
     from app.db.models.skills import SkillToolBinding
+    from app.services.agents.system_tool_registry import SystemToolRegistry
+
+    system_tool_ids = SystemToolRegistry.get_mcp_hub_ids()
 
     skill_ids = [r.get("id") for r in records if r.get("id")]
     if not skill_ids:
@@ -892,13 +895,42 @@ async def _attach_skill_tool_bindings(
     by_skill: dict[str, list[dict[str, Any]]] = {}
     for binding, tool, server in rows:
         key = str(binding.skill_id)
+        if tool is not None:
+            name = tool.name
+            original_name = tool.original_name
+            server_slug = server.slug if server else None
+            server_name = server.name if server else None
+        elif binding.tool_id in system_tool_ids:
+            # Virtual built-in system tool (no mcp_tools row) — keep the
+            # historical bare-id fallback.
+            name = str(binding.tool_id)
+            original_name = None
+            server_slug = None
+            server_name = None
+        else:
+            # Virtual tool (e.g. a decision tool): resolve its friendly name
+            # instead of echoing the opaque id back to the assistant.
+            from app.services.agents.tool_naming import build_tool_name
+            from app.services.system_one.decision_tool_service import (
+                resolve_virtual_tool_id,
+            )
+
+            decision = await resolve_virtual_tool_id(db, binding.tool_id, tenant_id)
+            name = (
+                build_tool_name("decision", decision.name)
+                if decision is not None
+                else str(binding.tool_id)
+            )
+            original_name = decision.name if decision is not None else None
+            server_slug = "decision" if decision is not None else None
+            server_name = "Decision Tools" if decision is not None else None
         by_skill.setdefault(key, []).append(
             {
                 "tool_id": str(binding.tool_id),
-                "name": (tool.name if tool else None) or str(binding.tool_id),
-                "original_name": tool.original_name if tool else None,
-                "server_slug": server.slug if server else None,
-                "server_name": server.name if server else None,
+                "name": name,
+                "original_name": original_name,
+                "server_slug": server_slug,
+                "server_name": server_name,
             }
         )
     for record in records:
@@ -1157,6 +1189,63 @@ def _serialize_mcp_server(s) -> dict[str, Any]:
     )
 
 
+def _serialize_decision_tool(d) -> dict[str, Any]:
+    """Serialize a decision tool (definition + questions; no credentials)."""
+
+    def _data_type_summary(dt: Any) -> dict[str, Any] | None:
+        if dt is None:
+            return None
+        return {
+            "id": str(dt.id),
+            "name": dt.name,
+            "slug": dt.slug,
+        }
+
+    availability = getattr(d, "decision_model_availability", None)
+    questions = [
+        {
+            "id": str(q.id) if q.id else None,
+            "ordering": q.ordering,
+            "question_key": q.question_key,
+            "question_type": (
+                q.question_type.value
+                if hasattr(q.question_type, "value")
+                else str(q.question_type)
+            ),
+            "instructions": q.instructions,
+            "criteria_options": q.criteria_options,
+            "is_required": q.is_required,
+        }
+        for q in sorted(getattr(d, "questions", []) or [], key=lambda q: q.ordering)
+    ]
+    return _row_dict(
+        id=d.id,
+        name=d.name,
+        purpose=d.purpose,
+        description=d.description,
+        input_data_type_id=str(d.input_data_type_id) if d.input_data_type_id else None,
+        output_data_type_id=str(d.output_data_type_id) if d.output_data_type_id else None,
+        input_data_type=_data_type_summary(getattr(d, "input_data_type", None)),
+        output_data_type=_data_type_summary(getattr(d, "output_data_type", None)),
+        state_preset=d.state_preset,
+        act_threshold=d.act_threshold,
+        confirm_threshold=d.confirm_threshold,
+        decision_model_availability_id=(
+            str(d.decision_model_availability_id)
+            if d.decision_model_availability_id
+            else None
+        ),
+        model_name=getattr(availability, "model_name", None),
+        status=d.status.value if hasattr(d.status, "value") else str(d.status),
+        enabled=d.enabled,
+        ready=(
+            d.input_data_type_id is not None and d.output_data_type_id is not None
+        ),
+        is_system=d.is_system,
+        questions=questions,
+    )
+
+
 _SERIALIZERS = {
     "skills": _serialize_skill,
     "sops": _serialize_sop,
@@ -1167,6 +1256,7 @@ _SERIALIZERS = {
     "schedules": _serialize_schedule,
     "data_types": _serialize_data_type,
     "mcp_servers": _serialize_mcp_server,
+    "decision_tools": _serialize_decision_tool,
 }
 
 _MODELS = {
@@ -1179,6 +1269,7 @@ _MODELS = {
     "schedules": ("ScheduledJob", "name"),
     "data_types": ("AgentDataType", "name"),
     "mcp_servers": ("McpServer", "slug"),
+    "decision_tools": ("DecisionTool", "name"),
 }
 
 #: Singular → plural resource key. The registry registers create/update/get
@@ -1195,6 +1286,7 @@ _SINGULAR_TO_PLURAL = {
     "schedule": "schedules",
     "data_type": "data_types",
     "mcp_server": "mcp_servers",
+    "decision_tool": "decision_tools",
 }
 
 
@@ -1237,6 +1329,10 @@ def _import_model(resource: str) -> tuple[Any, str]:
         from app.db.models.mcp_hub import McpServer
 
         return McpServer, name_field
+    if resource == "decision_tools":
+        from app.db.models.decision_tools import DecisionTool
+
+        return DecisionTool, name_field
     raise HTTPException(status_code=404, detail=f"Unknown management resource: {resource}")
 
 
@@ -1269,6 +1365,15 @@ def _eager_load_options(resource: str) -> list[Any]:
         from app.db.models.skills import Sop
 
         return [selectinload(Sop.steps)]
+    if resource == "decision_tools":
+        from app.db.models.decision_tools import DecisionTool
+
+        return [
+            selectinload(DecisionTool.questions),
+            selectinload(DecisionTool.input_data_type),
+            selectinload(DecisionTool.output_data_type),
+            selectinload(DecisionTool.decision_model_availability),
+        ]
     return []
 
 
@@ -1307,7 +1412,33 @@ async def _list_resource(
     if resource == "skills":
         # FIX-20261101-223511: skills list carries its bound tools.
         await _attach_skill_tool_bindings(db, records, tenant_id)
-    return {"records": records, "count": len(records)}
+    payload: dict[str, Any] = {"records": records, "count": len(records)}
+    if resource == "decision_tools":
+        # Discovery for authoring: a decision tool must reference an enabled
+        # decision model (provider + model both enabled).  Reusing the list
+        # read keeps the assistant from needing a separate family/tool.
+        from app.services.system_one.decision_model_availability_service import (
+            DecisionModelCatalogueService,
+        )
+
+        enabled = await DecisionModelCatalogueService().list_enabled_models(
+            db, tenant_id
+        )
+        payload["enabled_models"] = [
+            {
+                "availability_id": str(model.availability_id),
+                "provider_id": str(model.provider_id),
+                "provider_type": (
+                    model.provider_type.value
+                    if hasattr(model.provider_type, "value")
+                    else str(model.provider_type)
+                ),
+                "provider_display_name": model.provider_display_name,
+                "model_name": model.model_name,
+            }
+            for model in enabled
+        ]
+    return payload
 
 
 async def _get_resource(
@@ -1432,27 +1563,8 @@ async def _create_resource(
     # added, so an unknown id/name fails the whole call with no partial write.
     if resource == "agent_types":
         await _bind_agent_type_capabilities(db, obj, data, tenant_id)
-        # Plan staleness: a configuration change retires the optimized plan
-        # (same as the REST update path). The base plan stays but its hash no
-        # longer matches, so executions run without plan injection until the
-        # operator regenerates it.
-        from app.services.agents.optimized_plan_service import OptimizedPlanService
-        from app.services.agents.plan_generation_service import (
-            PlanGenerationService,
-        )
-        from app.db.models.agents import AgentPlan as _AgentPlan
-
-        plan_row = (
-            await db.execute(
-                select(_AgentPlan).where(_AgentPlan.agent_type_id == obj.id)
-            )
-        ).scalar_one_or_none()
-        if plan_row is not None and plan_row.agent_config_hash:
-            current_signature = await PlanGenerationService.compute_config_signature(
-                db, obj
-            )
-            if plan_row.agent_config_hash != current_signature:
-                await OptimizedPlanService().retire_optimized_plan(db, obj.id)
+        # A brand-new agent type has no plan yet — nothing to invalidate. Plan
+        # staleness for EXISTING agents is push-stamped by the update paths.
 
     # Roles may be granted skills/SOPs at create time (skill_ids / sop_ids in
     # data, FIX-20261031-131030) — the same resolution-before-write discipline.
@@ -1555,6 +1667,11 @@ _ALLOWED_CREATE_FIELDS: dict[str, set[str]] = {
     "schedules": {"name", "description", "cron_expression", "cron", "payload", "target_type", "target_id", "agent_type_id"},
     "data_types": {"name", "slug", "description", "fields", "schema"},
     "mcp_servers": {"name", "slug", "description", "base_url"},
+    "decision_tools": {
+        "purpose", "input_data_type_id", "output_data_type_id", "state_preset",
+        "act_threshold", "confirm_threshold", "decision_model_availability_id",
+        "status", "enabled", "questions",
+    },
 }
 
 _ALLOWED_UPDATE_FIELDS: dict[str, set[str]] = {
@@ -1576,9 +1693,184 @@ _ALLOWED_UPDATE_FIELDS: dict[str, set[str]] = {
     "schedules": {"name", "description", "cron_expression", "payload"},
     "data_types": {"name", "description", "fields", "schema"},
     "mcp_servers": {"name", "description", "base_url"},
+    "decision_tools": {
+        "purpose", "input_data_type_id", "output_data_type_id", "state_preset",
+        "act_threshold", "confirm_threshold", "decision_model_availability_id",
+        "status", "enabled", "questions",
+    },
 }
 
 _SLUG_PATTERN_RESOURCES = {"skills", "sops", "agent_types", "agent_identities", "mcp_servers"}
+
+
+# ── Decision-tool write helpers ─────────────────────────────────────────────
+# Decision tools carry typed questions, readiness rules and an auto-generated
+# description, so they are created/updated through the canonical
+# DecisionToolService instead of the generic field setter.  The management
+# toolset exposes the same fields the Decision Tools UI does (see
+# _ALLOWED_CREATE_FIELDS / _ALLOWED_UPDATE_FIELDS) and maps service/pydantic
+# failures onto the same structured, self-correctable error shape.
+
+
+def _decision_http_error(exc: Exception) -> HTTPException:
+    """Map a decision-tool validation/conflict onto a structured HTTP error."""
+    from app.services.system_one.decision_tool_service import (
+        DecisionToolNameConflictError,
+    )
+
+    if isinstance(exc, DecisionToolNameConflictError):
+        return HTTPException(
+            status_code=409,
+            detail={"error": "conflict", "message": str(exc)},
+        )
+    messages = getattr(exc, "errors", None) or [str(exc)]
+    problems = [
+        {
+            "field": "decision_tool",
+            "problem": str(message),
+            "remedy": "Correct the decision-tool definition and retry.",
+        }
+        for message in messages
+    ]
+    return HTTPException(
+        status_code=400,
+        detail={"error": "validation_failed", "problems": problems},
+    )
+
+
+def _decision_payload_error(exc: Exception) -> HTTPException:
+    """Map a pydantic validation failure onto structured problems."""
+    problems = []
+    for error in getattr(exc, "errors", lambda: [])():
+        loc = ".".join(str(part) for part in error.get("loc", ())) or "payload"
+        problems.append(
+            {
+                "field": loc,
+                "problem": error.get("msg", "invalid value"),
+                "remedy": "Correct this field and retry.",
+            }
+        )
+    if not problems:
+        problems = [
+            {
+                "field": "payload",
+                "problem": str(exc),
+                "remedy": "Correct the decision-tool definition and retry.",
+            }
+        ]
+    return HTTPException(
+        status_code=400,
+        detail={"error": "validation_failed", "problems": problems},
+    )
+
+
+async def _resolve_decision_availability(
+    db: AsyncSession, tenant_id: Any, raw: Any
+) -> uuid.UUID | None:
+    """Resolve a decision model reference to an enabled availability id.
+
+    Accepts the availability UUID (validated downstream by the service) or an
+    enabled model name / ``provider:model`` label from the
+    ``list_decision_tools`` ``enabled_models`` catalogue.
+    """
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    parsed = _parse_uuid(raw)
+    if parsed is not None:
+        return parsed
+
+    from app.services.system_one.decision_model_availability_service import (
+        DecisionModelCatalogueService,
+    )
+
+    enabled = await DecisionModelCatalogueService().list_enabled_models(db, tenant_id)
+    wanted = str(raw).strip().lower()
+    matches = [m for m in enabled if m.model_name.lower() == wanted]
+    if not matches:
+        matches = [
+            m
+            for m in enabled
+            if f"{m.provider_display_name}:{m.model_name}".lower() == wanted
+        ]
+    if len(matches) == 1:
+        return matches[0].availability_id
+    if not matches:
+        raise structured_error(
+            "decision_model_availability_id",
+            f"'{raw}' is not an enabled decision model",
+            "Call list_decision_tools first and use an availability_id from its "
+            "'enabled_models' list (or an exact enabled model_name). If the list "
+            "is empty, no Decision Model Provider/model is enabled for this tenant.",
+        )
+    raise structured_error(
+        "decision_model_availability_id",
+        f"'{raw}' matches several enabled models",
+        "Use the exact availability_id from list_decision_tools 'enabled_models'.",
+    )
+
+
+async def _normalize_decision_tool_data(
+    db: AsyncSession, tenant_id: Any, data: dict[str, Any]
+) -> dict[str, Any]:
+    """Resolve id-or-name references in a decision-tool payload."""
+    from app.db.models.agent_data_type import AgentDataType
+
+    validator = PayloadValidator(db, tenant_id)
+    out = dict(data)
+    for field_name in ("input_data_type_id", "output_data_type_id"):
+        if field_name in out:
+            out[field_name] = await validator.resolve_fk(
+                AgentDataType, out[field_name], field_name, "data type"
+            )
+    if "decision_model_availability_id" in out:
+        out["decision_model_availability_id"] = (
+            await _resolve_decision_availability(
+                db, tenant_id, out["decision_model_availability_id"]
+            )
+        )
+    return out
+
+
+async def _create_decision_tool(
+    db: AsyncSession, name: str, data: dict[str, Any], tenant_id: Any
+) -> Any:
+    """Create a decision tool through the canonical service."""
+    from app.schemas.decision_tools import DecisionToolCreate
+    from app.services.system_one.decision_tool_service import (
+        DecisionToolService,
+        DecisionToolValidationError,
+    )
+
+    normalized = await _normalize_decision_tool_data(db, tenant_id, data)
+    try:
+        payload = DecisionToolCreate.model_validate({"name": name, **normalized})
+    except Exception as exc:  # pydantic.ValidationError
+        raise _decision_payload_error(exc) from exc
+    try:
+        return await DecisionToolService().create(db, payload, tenant_id)
+    except DecisionToolValidationError as exc:
+        raise _decision_http_error(exc) from exc
+
+
+async def _update_decision_tool(
+    db: AsyncSession, tool_id: Any, data: dict[str, Any], tenant_id: Any
+) -> None:
+    """Update a decision tool through the canonical service."""
+    from app.schemas.decision_tools import DecisionToolUpdate
+    from app.services.system_one.decision_tool_service import (
+        DecisionToolService,
+        DecisionToolValidationError,
+    )
+
+    normalized = await _normalize_decision_tool_data(db, tenant_id, data)
+    try:
+        payload = DecisionToolUpdate.model_validate(normalized)
+    except Exception as exc:  # pydantic.ValidationError
+        raise _decision_payload_error(exc) from exc
+    try:
+        await DecisionToolService().update(db, tool_id, payload, tenant_id)
+    except DecisionToolValidationError as exc:
+        raise _decision_http_error(exc) from exc
 
 _MIN_MAX_ITERATIONS = 1
 _MAX_MAX_ITERATIONS = 1000
@@ -1960,6 +2252,8 @@ async def _build_create(
     PayloadValidator.reject_unknown(
         data, _ALLOWED_CREATE_FIELDS.get(resource, set()), f"create_{_singular(resource)}"
     )
+    if resource == "decision_tools":
+        return await _create_decision_tool(db, name, data, tenant_id)
     description = data.get("description")
     is_active_raw = validator.coerce_bool(data.get("is_active", True), "is_active")
     is_active = True if is_active_raw is None else is_active_raw
@@ -2357,6 +2651,20 @@ async def _apply_update(
     PayloadValidator.reject_unknown(
         data, _ALLOWED_UPDATE_FIELDS.get(resource, set()), f"update_{_singular(resource)}"
     )
+    if resource == "decision_tools":
+        requested_name = args.get("name")
+        if (
+            requested_name is not None
+            and str(requested_name).strip()
+            and str(requested_name).strip() != obj.name
+        ):
+            raise structured_error(
+                "name",
+                "is immutable after create",
+                "Create a new decision tool with the desired name instead.",
+            )
+        await _update_decision_tool(db, obj.id, data, tenant_id)
+        return
 
     if "description" in data:
         obj.description = data["description"]
@@ -2603,7 +2911,24 @@ async def _post_update_side_effects(db: AsyncSession, resource: str, obj: Any) -
     projection from the canonical definition (task 6.6). Schedules: when the
     cron expression changed and the job was registered, swap the APScheduler
     registration (remove old trigger, add the new one).
+
+    Plan staleness: an edit through the management toolset is the same
+    impacting change as the REST path, so the agents whose authored plans
+    depend on the edited resource are push-stamped here.
     """
+    from app.services.agents.config_change_service import AgentConfigChangeService
+
+    if resource == "sops":
+        await AgentConfigChangeService.mark_sop_changed(db, obj.id)
+    elif resource == "skills":
+        await AgentConfigChangeService.mark_skill_changed(db, obj.id)
+    elif resource == "agent_roles":
+        await AgentConfigChangeService.mark_role_changed(db, obj.id)
+    elif resource == "data_types":
+        await AgentConfigChangeService.mark_data_type_changed(db, obj.id)
+    elif resource == "agent_types":
+        await AgentConfigChangeService.mark_agents(db, [obj.id])
+
     if resource == "data_types" and getattr(obj, "_definition_changed", False):
         from app.services.data_types.child_references import ChildReferenceService
 
@@ -3124,12 +3449,14 @@ async def _resolve_skill_tool_ids(
 ) -> list[uuid.UUID]:
     """Resolve ``tool_ids`` / ``tool_names`` skill data to tenant-scoped UUIDs.
 
-    ``tool_ids`` entries are McpTool UUIDs; ``tool_names`` entries are
-    canonical ``server____tool`` names (including ``cc____`` Control Center
+    ``tool_ids`` entries are McpTool UUIDs (or a virtual decision-tool id);
+    ``tool_names`` entries are canonical ``server____tool`` names (including
+    ``cc____`` Control Center tools and ``decision____<name>`` decision
     tools), bare original names, or UUIDs.  Every value must resolve to an
-    existing McpTool row WITHIN the calling tenant — anything else raises a
-    structured 404 with an actionable message.  The WHOLE set is resolved
-    before any write, so an unknown value never leaves a partial write.
+    existing McpTool row or an ENABLED decision tool WITHIN the calling
+    tenant — anything else raises a structured 404 with an actionable
+    message.  The WHOLE set is resolved before any write, so an unknown value
+    never leaves a partial write.
     """
     from app.db.models.mcp_hub import McpTool
     from app.services.agents.tool_naming import TOOL_SEPARATOR, build_tool_name
@@ -3168,6 +3495,27 @@ async def _resolve_skill_tool_ids(
         )
         return (await db.execute(stmt)).scalar_one_or_none()
 
+    async def _decision_ref(raw_str: str) -> uuid.UUID | None:
+        """Resolve a decision tool id / ``decision____<name>`` / name to its
+        virtual tool id (enabled tools only — mirrors the REST skill path)."""
+        from app.services.system_one.decision_tool_service import (
+            DecisionToolService,
+            decision_tool_virtual_tool_id,
+            resolve_virtual_tool_id,
+        )
+
+        parsed = _parse_uuid(raw_str)
+        if parsed is not None:
+            tool = await resolve_virtual_tool_id(db, parsed, tenant_id)
+            return decision_tool_virtual_tool_id(tool.id) if tool else None
+        name = raw_str
+        if raw_str.startswith(f"decision{TOOL_SEPARATOR}"):
+            name = raw_str.split(TOOL_SEPARATOR, 1)[1]
+        tool = await DecisionToolService().get_by_name(db, name, tenant_id)
+        if tool is not None and tool.enabled:
+            return decision_tool_virtual_tool_id(tool.id)
+        return None
+
     for raw in (tool_ids or []):
         raw_str = str(raw).strip()
         if not raw_str:
@@ -3176,13 +3524,17 @@ async def _resolve_skill_tool_ids(
         if tool is None:
             tool = await _by_name(raw_str)
         if tool is None:
+            decision_id = await _decision_ref(raw_str)
+            if decision_id is not None:
+                resolved.append(decision_id)
+                continue
             raise HTTPException(
                 status_code=404,
                 detail=(
-                    f"MCP tool not found in this workspace: '{raw_str}'. "
-                    f"Discover available tools with get_mcp_server (its "
-                    f"'tools' list) and use the exact canonical "
-                    f"server____tool name or tool id."
+                    f"Tool not found in this workspace: '{raw_str}'. "
+                    f"Discover MCP tools with get_mcp_server (its 'tools' list) "
+                    f"and decision tools with list_decision_tools; use the exact "
+                    f"canonical server____tool / decision____<name> name or tool id."
                 ),
             )
         resolved.append(tool.id)
@@ -3195,14 +3547,18 @@ async def _resolve_skill_tool_ids(
         if tool is None:
             tool = await _by_id_str(raw_str)
         if tool is None:
+            decision_id = await _decision_ref(raw_str)
+            if decision_id is not None:
+                resolved.append(decision_id)
+                continue
             raise HTTPException(
                 status_code=404,
                 detail=(
-                    f"MCP tool not found in this workspace: '{raw_str}'. "
-                    f"Discover available tools with get_mcp_server (its "
-                    f"'tools' list) and use the exact canonical "
-                    f"server____tool name (e.g. 'supabase____run_sql' or "
-                    f"'cc____create_skill')."
+                    f"Tool not found in this workspace: '{raw_str}'. "
+                    f"Discover MCP tools with get_mcp_server (its 'tools' list) "
+                    f"and decision tools with list_decision_tools; use the exact "
+                    f"canonical server____tool name (e.g. 'supabase____run_sql', "
+                    f"'cc____create_skill', or 'decision____<name>')."
                 ),
             )
         resolved.append(tool.id)

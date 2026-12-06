@@ -430,6 +430,8 @@ describe('AgentManagementPanelPage', () => {
     expect(screen.getByRole('button', { name: 'agents.types.runAgent' })).toBeDefined()
 
     const optimize = await screen.findByTestId('optimize-agent-action')
+    // Deferred list rows read the gate on first hover.
+    fireEvent.mouseOver(optimize.closest('span') as HTMLElement)
     await waitFor(() => {
       expect((optimize as HTMLButtonElement).disabled).toBe(true)
     })
@@ -476,6 +478,8 @@ describe('AgentManagementPanelPage', () => {
     })
 
     const optimize = await screen.findByTestId('optimize-agent-action')
+    // Deferred list rows read the gate on first hover.
+    fireEvent.mouseOver(optimize.closest('span') as HTMLElement)
     await waitFor(() => {
       expect((optimize as HTMLButtonElement).disabled).toBe(true)
     })
@@ -533,6 +537,8 @@ describe('AgentManagementPanelPage', () => {
     })
 
     const optimize = await screen.findByTestId('optimize-agent-action')
+    // Deferred list rows read the gate on first hover.
+    fireEvent.mouseOver(optimize.closest('span') as HTMLElement)
     await waitFor(() => {
       expect((optimize as HTMLButtonElement).disabled).toBe(true)
     })

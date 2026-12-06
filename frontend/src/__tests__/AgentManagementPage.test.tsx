@@ -314,6 +314,8 @@ describe('AgentManagementPage', () => {
       render(<AgentManagementPage />, { wrapper })
 
       const optimize = await screen.findByTestId('optimize-agent-action')
+      // Deferred list rows read the gate on first hover.
+      fireEvent.mouseOver(optimize.closest('span') as HTMLElement)
       await waitFor(() => {
         expect((optimize as HTMLButtonElement).disabled).toBe(true)
       })
@@ -357,6 +359,8 @@ describe('AgentManagementPage', () => {
       render(<AgentManagementPage />, { wrapper })
 
       const optimize = await screen.findByTestId('optimize-agent-action')
+      // Deferred list rows read the gate on first hover.
+      fireEvent.mouseOver(optimize.closest('span') as HTMLElement)
       await waitFor(() => {
         expect((optimize as HTMLButtonElement).disabled).toBe(true)
       })
@@ -501,6 +505,8 @@ describe('AgentManagementPage — post-save navigation', () => {
       expect(screen.getByRole('dialog')).toBeDefined()
     })
 
+    // The form waits for its data-type catalogue before rendering fields.
+    await screen.findByRole('textbox', { name: /app\.name/i })
     const nameInputs = screen.getAllByRole('textbox')
     fireEvent.change(nameInputs[0], { target: { value: 'new-agent' } })
 
@@ -551,6 +557,8 @@ describe('AgentManagementPage — post-save navigation', () => {
       expect(screen.getByRole('dialog')).toBeDefined()
     })
 
+    // The form waits for its data-type catalogue before rendering fields.
+    await screen.findByRole('textbox', { name: /app\.name/i })
     const nameInputs = screen.getAllByRole('textbox')
     fireEvent.change(nameInputs[0], { target: { value: 'no-plan-agent' } })
 
@@ -811,8 +819,9 @@ describe('AgentManagementPage — Default SOP field available for all input type
       expect(screen.getByRole('dialog')).toBeDefined()
     })
 
+    // The form waits for its data-type catalogue before rendering sections.
     // agents.types.bindings.title is the i18n key rendered by useTranslation mock as-is
-    expect(screen.getByText('agents.types.bindings.title')).toBeDefined()
+    expect(await screen.findByText('agents.types.bindings.title')).toBeDefined()
   })
 })
 

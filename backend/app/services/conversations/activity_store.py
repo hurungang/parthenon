@@ -39,6 +39,20 @@ def _without_terminal_reason(detail: Any) -> Any:
     return cleaned or None
 
 
+def _without_pending_intervention(detail: Any) -> Any:
+    """Strip a stale ``pending_intervention`` flag from a terminal row.
+
+    The reaper preserves the previous detail when it records the terminal
+    reason; a terminal row must never still advertise a pending confirmation.
+    """
+    if not isinstance(detail, dict) or "pending_intervention" not in detail:
+        return detail
+    cleaned = {
+        key: value for key, value in detail.items() if key != "pending_intervention"
+    }
+    return cleaned or None
+
+
 class ActivityResumeInvariantError(ValueError):
     """A ``waiting_for_human`` activity was requested without a live resume row.
 
@@ -121,7 +135,14 @@ class ConversationActivityStore:
         activity.current_turn_id = current_turn_id
         activity.tool_name = tool_name
         activity.target_agent_type_id = target_agent_type_id
-        activity.pending_intervene_request_id = pending_intervene_request_id
+        # A status-only waiting update (e.g. the pause relay) carries no request
+        # id — never clear the link that human_intervene persisted moments
+        # earlier. Clearing it made the reaper treat a live pause as orphaned
+        # (resume_failed) and expire the confirmation.
+        if pending_intervene_request_id is not None:
+            activity.pending_intervene_request_id = pending_intervene_request_id
+        elif is_terminal or state is not ActivityState.waiting_for_human:
+            activity.pending_intervene_request_id = None
         if active_resume_id is not None:
             activity.active_resume_id = active_resume_id
         elif is_terminal:
@@ -227,12 +248,14 @@ class ConversationActivityStore:
             return None
         activity.state = state
         if detail is not None:
-            activity.detail = detail
+            activity.detail = _without_pending_intervention(detail)
         elif state is ActivityState.finished:
             # A successful finish must never inherit a previous failure's
             # terminal reason from the detail (a reason-keyed card must not
             # render for a completed turn).
             activity.detail = _without_terminal_reason(activity.detail)
+        else:
+            activity.detail = _without_pending_intervention(activity.detail)
         activity.is_terminal = True
         activity.finished_at = datetime.now(timezone.utc)
         activity.current_turn_id = None

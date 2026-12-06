@@ -20,6 +20,8 @@ Skill Management allows administrators to define, organize, and govern Skills as
 - Skills can be bound directly to Agent Types (in addition to SOPs), giving agent designers the flexibility to reference skills at any granularity
 - Skill creation is also available inline from the Agent Management Panel, which reuses the same create/edit dialogs — with no change to standalone Skill Management behaviour
 - A Skill can only invoke the tools bound to it — there is no implicit tool access, so the binding is the skill's actual capability
+- Skills load on demand: an agent holds only skill summaries (name and description) until it loads a skill, at which point that skill's full instructions and its bound tools' details become available. A skill's tools are reachable only through that skill, and permission is re-checked each time a skill's tool is used — the binding, not a tool name, decides what is reachable
+- This on-demand pattern applies equally to inherent platform skills and user-defined skills; SOP content is not loaded this way, because an SOP is a procedure rather than a capability
 - The Skills list shows each skill's bound tools (grouped by owning server), and a skill with no bound tools carries an explicit "No tools bound" indicator instead of appearing ready to use
 - Adding tool bindings is additive: existing bindings are never silently removed when a skill is updated
 - Skills can be created and updated conversationally through the [Control Center Assistant](control-center-assistant.md), which discovers a server's available tools and binds the needed ones at creation
@@ -32,6 +34,7 @@ Skill Management allows administrators to define, organize, and govern Skills as
 - **Workflow Preview**: Reviewing the final formatted content that will be loaded at execution time
 - **Skill Assignment**: Granting access to Skills for users, agents, or roles
 - **MCP Tool Wrapping**: Encapsulating tool calls within Skills for governance. Binding is exclusive: a skill can only invoke the tools bound to it, and a skill with zero bindings is inert
+- **On-Demand Skill Loading**: Only skill summaries are held in an agent's context by default; a skill's full instructions and its bound tools' details load when the skill is used. Visibility is structural — a tool is reachable through its owning loaded skill, never by name
 - **Tool Binding Visibility**: Bound tools are shown as entries grouped by owning server (display name, owning server, canonical name); binding a tool the user cannot browse (e.g. a permission-gated integration tool already referenced by the skill) keeps it visible as a read-only pinned entry so a save never silently drops it
 - **Permission Control**: Restricting Skill execution to authorized entities
 - **Skill Version Tracking**: The `updated_at` timestamp enables external agents to cache skills locally and only re-download those that have changed since their last sync. The `load_skills` system tool supports an optional `since` parameter for incremental sync of only updated skills.
@@ -50,6 +53,9 @@ Skill Management allows administrators to define, organize, and govern Skills as
 - Skills are discoverable and manageable from the UI
 - Each skill displays its bound tools in the Skills list, or an explicit "No tools bound" indicator
 - A skill with no bound tools cannot invoke anything and is flagged rather than presented as ready to use
+- An agent starts from skill summaries only; a skill's full instructions and its bound tools become usable only after that skill is loaded
+- A tool bound to a skill is reachable only through that skill; there is no name-based path to a tool, and permission for a skill's tool is re-checked on every use
+- Bound SOP instructions remain fully present in the agent's context rather than being loaded on demand
 - Updating a skill adds bindings without silently removing existing ones
 - A bound tool the user cannot browse stays visible and pre-selected as read-only, so saving never drops it
 - Skills can be created and updated conversationally through the Control Center Assistant, subject to the same permission enforcement

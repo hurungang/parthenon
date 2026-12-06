@@ -8,6 +8,8 @@ The conversations module provides complete and durable persistence of every inte
 
 For **conversation-type agents**, the module provides persistent, user-named sessions with automatic title generation, session lifecycle management (active → closed → archived), and full turn history preservation. Users can start, resume, end, and archive conversation sessions through a dedicated Sessions tab in the agent type view.
 
+Conversational turns also produce an **internal-only Agent Result Envelope** recorded in logs and diagnostics (declared type text, no contract, producer path conversational). The chat surface, retry behaviour and turn durability are unchanged; the envelope is not a second chat payload.
+
 Two later capabilities extend the same substrate without changing that model:
 
 - **Persisted activity state** — one authoritative `ConversationActivity` row per session carries the current processing state (thinking / using tool / delegating / waiting for human / terminal). It is written only by Control Center, so the chat indicator survives reload, restart and failover.
@@ -57,7 +59,7 @@ All writes are Control Center-only. Agent Runtime emits status/activity transiti
 |-----------|-------------|
 | `ConversationSessionsTab` | Sessions list with start/resume/end/archive actions and resume-state badges projected from the API |
 | `ConversationDialog` | Conversation surface: status chip/bubble lifecycle, inline interventions, terminal cards, recovery vocabulary (waiting / resumed / resolved / no longer resumable) and input re-enable on terminal states |
-| `ResumeTerminalCard` | Reason-keyed terminal card (expired / resumed elsewhere / checkpoint lost / unexpectedly terminated) with next step and dismiss; "Ask again" re-sends the last user request |
+| `ResumeTerminalCard` | Reason-keyed terminal card (expired / resumed elsewhere / checkpoint lost / unexpectedly terminated) with next step and dismiss; "Reevaluate again" verifies current state and resumes/re-raises |
 | `useChatSession` | WebSocket lifecycle and status model: parses `chat_status`, `activity_state` hydration, `intervene_request`/`live_test` payloads and structured `chat_error`; exposes `chatStatus`, `resumeState`, `activeResumeId`, `terminalReason`, `pendingIntervention`, `liveTestResults` |
 | `useConversationSessions` / `useConversationSessionsPage` | Sessions listing queries (legacy and paginated) |
 | `useConversationIntervention` | REST intervention fetch/respond/cancel used to re-surface a pending decision on reconnect |
@@ -162,6 +164,7 @@ Frontend state stays inside `useChatSession`. `ChatStatus` carries `kind`, `deta
 | `SessionAutoNamer` | service | LLM session title generation with truncated-message fallback | `backend/app/services/conversations/auto_namer.py` |
 | `LiveTestExpirySweeper` / `sweep_expired_live_tests` | service | Startup + periodic sweep closing overdue live-test approvals and settling their pauses | `backend/app/services/conversations/live_test_expiry.py` |
 | `terminate_in_flight_conversation_execution` | function | Best-effort in-flight execution termination on session end | `backend/app/services/conversations/termination.py` |
+| `_conversation_turn_envelope` / `_log_conversation_turn_envelope` | functions | Build the internal-only turn envelope (text declared type, no contract, conversational producer) and record it in logs/diagnostics only | `backend/app/services/agents/runtime_executor.py` |
 | `InterveneRequestStore` | service | Intervention create/respond/cancel persistence (pause path stamps the tenant resume TTL) | `backend/app/services/agents/intervene_service.py` |
 | `ConversationSessionCreate` / `ConversationSessionRead` / `ConversationTurnRead` / `ConversationSessionDetailRead` | schemas | Session create/read contracts; `guardrail_usage`; resume projection on the session read | `backend/app/schemas/conversations.py` |
 | `ConversationSessionPageRead` | schema | Paginated listing envelope (`items`, `total`, `page`, `page_size`, `default_window_days`) | `backend/app/schemas/conversations.py` |
@@ -197,7 +200,7 @@ Frontend state stays inside `useChatSession`. `ChatStatus` carries `kind`, `deta
 | `ConversationDialog` | component | Chat dialog: status bubble, inline interventions, terminal card, recovery vocabulary | `frontend/src/components/agents/ConversationDialog.tsx` |
 | `ConversationSessionsTab` | component | Sessions list with resume-state badges | `frontend/src/components/agents/ConversationSessionsTab.tsx` |
 | `SessionSwitcherList` | component block | Sessions-tab UI: ended switch, date window, pagination, ended chip, resume for active only | `frontend/src/components/agents/ConversationDialog.tsx` |
-| `ResumeTerminalCard` | component | Reason-keyed terminal card with "Ask again" and dismiss | `frontend/src/components/conversations/ResumeTerminalCard.tsx` |
+| `ResumeTerminalCard` | component | Reason-keyed terminal card with "Reevaluate again" and dismiss | `frontend/src/components/conversations/ResumeTerminalCard.tsx` |
 | `InterventionPendingIndicator` | component | "Waiting for your input" indicator | `frontend/src/components/conversations/InterventionPendingIndicator.tsx` |
 | `InlineInterventionDialog` | component | Inline approval/choice/text dialog (markdown preview via `ContentRenderer`) | `frontend/src/components/conversations/InlineInterventionDialog.tsx` |
 | `useChatSession` | hook | WS lifecycle, status/activity parsing, resume vocabulary, intervention and live-test state | `frontend/src/hooks/useChatSession.ts` |
@@ -214,4 +217,4 @@ Frontend state stays inside `useChatSession`. `ChatStatus` carries `kind`, `deta
 | `test_activity_touch_and_heartbeat` | test module | Heartbeat touch, stale bounds, dead working rows → failed | `backend/tests/unit/conversations/test_activity_touch_and_heartbeat.py` |
 | `test_turn_checkpoint_endpoints` | test module | Internal endpoints, allowlist, cross-tenant denial | `backend/tests/unit/test_turn_checkpoint_endpoints.py` |
 | `test_conversation_pause_resume_flow` | integration test | Pause → answer → resume end-to-end | `backend/tests/integration/test_conversation_pause_resume_flow.py` |
-| `ConversationDialog.resumeRecovery.test.tsx` | test file | Four-state rendering, terminal card, Ask again, input re-enable | `frontend/src/__tests__/ConversationDialog.resumeRecovery.test.tsx` |
+| `ConversationDialog.resumeRecovery.test.tsx` | test file | Four-state rendering, terminal card, Reevaluate again, input re-enable | `frontend/src/__tests__/ConversationDialog.resumeRecovery.test.tsx` |

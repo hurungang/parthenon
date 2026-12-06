@@ -646,16 +646,16 @@ Types, agent form, draft composition, panel slots/topology labels, data-type dia
 
 ## Completion Checklist
 
-- [ ] Every task in Phases 1–7 is complete and its done condition is demonstrated
-- [ ] Both Alembic revisions are applied, verified, and reversible; the backfill is idempotent
-- [ ] No existing column, enum value, data type, agent type, or recorded result was dropped or rewritten
-- [ ] Legacy auto, legacy typed-without-data-type, and legacy free-text schemas remain readable everywhere
-- [ ] One envelope shape is produced by LLM, fully-scripted, delegated, conversational, and failed paths
-- [ ] Declared result type is persisted per execution and visible on every result surface
-- [ ] Typed requires a data type and a data type requires typed, enforced on save only
-- [ ] Child data types are one level, same-tenant, and protected from deletion with named dependents
-- [ ] Plan validation is the only authority for a fully-scripted claim
-- [ ] Agent Runtime holds no datastore access; Communication Hub stays transport-only
-- [ ] Backend and frontend suites are green, including structural and cross-surface tests
-- [ ] Migration runbook and legacy migration notes are written
-- [ ] Master-doc update notes are prepared for the next stage
+- [x] Every task in Phases 1–7 is complete and its done condition is demonstrated
+- [x] Both Alembic revisions are applied, verified, and reversible; the backfill is idempotent
+- [x] No existing column, enum value, data type, agent type, or recorded result was dropped or rewritten
+- [x] Legacy auto, legacy typed-without-data-type, and legacy free-text schemas remain readable everywhere
+- [x] One envelope shape is produced by LLM, fully-scripted, delegated, conversational, and failed paths
+- [x] Declared result type is persisted per execution and visible on every result surface
+- [x] Typed requires a data type and a data type requires typed, enforced on save only
+- [x] Child data types are one level, same-tenant, and protected from deletion with named dependents
+- [x] Plan validation is the only authority for a fully-scripted claim
+- [x] Agent Runtime holds no datastore access; Communication Hub stays transport-only
+- [x] Backend and frontend suites are green, including structural and cross-surface tests
+- [x] Migration runbook and legacy migration notes are written
+- [x] Master-doc update notes are prepared for the next stage

@@ -1,6 +1,6 @@
 import { Box, Divider, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
-import { renderFieldValue } from './TypedFieldRenderers'
+import { ChildListFieldValue, renderFieldValue } from './TypedFieldRenderers'
 import type { AgentDataTypeField } from '../../types'
 
 // ── Props ─────────────────────────────────────────────────────────────────────
@@ -75,6 +75,8 @@ export function TypedOutputRenderer({ fields, values }: TypedOutputRendererProps
                   <Typography variant="body2" color="error" fontStyle="italic">
                     {t('typedField.missing', { defaultValue: 'Missing required value' })}
                   </Typography>
+                ) : field.is_list && Array.isArray(rawValue) ? (
+                  <ChildListFieldValue value={rawValue} key={`field-${field.name}`} />
                 ) : (
                   renderFieldValue(field.type, rawValue, `field-${field.name}`)
                 )}

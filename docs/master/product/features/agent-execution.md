@@ -18,6 +18,8 @@ Agent execution in Parthenon is governed by a secure, auditable, and policy-driv
 - As a **platform operator**, I want to see delegation status events (`delegating`, `waiting`, `delegation_resumed`) in the non-conversational agent execution log, so that I can follow the progress of automated workflows that involve agent-to-agent delegation in real time.
 - As a **platform operator**, I want a paused execution log with an inline intervention popup when a delegated sub-agent requests human input, so that I can respond to approve, choose, or provide text without leaving the log view.
 - As an **operator**, I want to terminate an entire execution tree (parent and all delegated children) from a single action so that I can stop problematic runs immediately.
+- As a **platform administrator**, I want the Max Delegation Depth I configure to be the only depth limit that applies — for every agent type, with no hidden platform ceiling — so that delegation behaviour matches the policy I set.
+- As an **SOP author**, I want delegated task agents to be able to hand work on when their configured limit allows it, so that multi-level automated workflows finish instead of stopping at an unexplained wall.
 
 ## Key Principles
 - Agent runtime instances are authenticated using unique certificates
@@ -33,7 +35,9 @@ Agent execution in Parthenon is governed by a secure, auditable, and policy-driv
 - Delegation chains are checked for direct and indirect recursion before and during execution
 - Execution boundaries are enforced as one bounded policy that includes direct and delegated activity
 - Delegation boundaries are enforced through per-Agent-Type depth and delegated-step limits
-- Non-conversational agent delegation is limited to 1 level — delegated sub-agents cannot further delegate; attempts are blocked and recorded in execution logs
+- The agent type's configured **Max Delegation Depth** is the sole delegation depth limit, for conversational and task agent types alike — the platform adds no hidden cap and never silently reduces a configured value
+- Delegated task agents may delegate onward whenever their own configured limit allows, so multi-level automated workflows complete as designed; an attempt that would exceed the configured limit is blocked and recorded in the execution log, stating the limit that was reached
+- Other delegation guardrails are unchanged and apply independently: cycle and dead-loop prevention, delegated-step budgets, iteration ceilings, timeouts, and token budgets
 - Runtime boundaries are enforced through per-Agent-Type timeout policies
 - Conversational sessions keep current-session token consumption continuously visible to users
 - Conversational sessions are not hard-stopped solely by token-budget thresholds
@@ -64,25 +68,44 @@ All tools available to agents — whether built-in platform tools or external MC
 
 The agent runtime captures one **final output** automatically when a session completes. For intermediate data that must be persisted before session end, the agent explicitly calls the `system____save_data` tool. Agents can call `save_data` zero or more times per session, while the final output is a single, session-completion artifact. If no `save_data` instruction is given, no intermediate data records are created. This design ensures that final outputs and intermediate saves are clearly distinguishable, and that every intermediate save is intentional and traceable to a specific SOP step.
 
+## Universal Result Envelope
+
+Every execution path returns one result shape — an **Agent Result Envelope** — carrying an execution status, a declared result type, a result payload, and contract metadata:
+
+- The same envelope is produced by a model-driven (LLM) run, a fully-scripted run, a delegated step, a conversational turn, and a failed run. No result exists without a declared result type.
+- Business fields appear only inside the payload; they never appear at the envelope's top level or mix with the platform's own runtime bookkeeping.
+- A failed or terminated run returns the same shape with a failure status and a readable reason — no payload is invented, and no differently shaped error is produced.
+- A failed conversational turn carries the envelope internally and in the logs only; the error surface the user sees in chat is unchanged.
+- Typed results are validated against the agent type's output data type; text results are delivered as text (rendered as markdown where the surface renders markdown). One content type is used per result everywhere it appears — execution log, result repository, delegation hand-off, and third-party delivery.
+- A delegated hand-off carries the delegated agent's declared result type, so the parent step (and optimization) can tell a parseable payload from free text.
+
+## Input Contract Validation
+
+When a non-conversational agent type has an assigned input data type, input is validated against it **before the run starts**:
+
+- Invalid input is rejected with a message naming the offending field, and no execution is started.
+- Agents with no input contract keep today's free-prompt input; an agent whose input is declared as free text requires that text and blocks an empty submission.
+- The same input contract is applied to third-party submissions as to in-product launches.
+
 ## Typed Output Validation
 
-When a non-conversational agent type has an assigned output data type from the [Agent Data Type Registry](./agent-data-types.md), the platform validates the agent's final output against that schema at execution completion:
+When a non-conversational agent type declares a **typed** result type and is assigned an output data type from the [Agent Data Type Registry](./agent-data-types.md), the platform validates the agent's final output against that schema at execution completion:
 
 - **Validation pass**: The typed result is saved to the result repository with a reference to the data type. The result is immediately queryable and rendered as a structured field-by-field view in the execution log.
 - **Validation failure**: The execution still completes (it is not aborted), but a schema validation error is recorded. The raw, unvalidated output is saved alongside the error. The validation error is surfaced prominently in the execution log Result tab, and a fallback raw-output view is available.
 
-Agents that have no assigned data type (untyped agents) and conversational agents are unaffected — their outputs continue to be saved as before without schema validation.
+Agents with a **text** result type — and conversational agents, which are always text — are not schema-validated; their results are delivered as text, as before.
 
 The `save_data` tool (intermediate saves) is not subject to typed output validation — only the final session-completion output is validated against the data type schema.
 
 ## Execution Log Result Rendering
 
-The execution log Result tab applies content-type-aware rendering for the `auto` output type, where agents may return content in any format:
+The execution log Result tab renders every result from its envelope and declared result type. For text results, where an agent may return content in any format:
 
 - **HTML detection**: If the result content contains HTML tags, it renders directly as rich HTML — bypassing the markdown-to-HTML pipeline that previously corrupted pre-formatted HTML responses.
 - **Markdown and plain-text fallback**: Content without HTML tags continues through the standard markdown rendering path unchanged.
-- **Typed outputs unaffected**: Schema-validated typed results follow their existing structured field-by-field layout and are not subject to HTML detection.
-- **Maximize button**: Every rendered result area (for all output types) now includes a maximize button. Operators can expand any result into a full-content focus mode, showing only the rendered output at full viewport size — useful for reviewing large HTML reports, tables, or complex structured results. A close action restores the normal inline view.
+- **Typed results unaffected**: Typed results follow the structured field-by-field layout derived from their data type and are not subject to HTML detection.
+- **Maximize button**: Every rendered result area (for typed and text results alike) now includes a maximize button. Operators can expand any result into a full-content focus mode, showing only the rendered output at full viewport size — useful for reviewing large HTML reports, tables, or complex structured results. A close action restores the normal inline view.
 
 ## query_result System Tool
 
@@ -157,6 +180,15 @@ The `human_intervene` tool follows the same explicit-trigger pattern as `system_
 - Recursion-prone agent delegation configurations are blocked before execution proceeds
 - Dead-loop scenarios are prevented during run initiation when risk conditions are detected
 - Recursion validation outcomes are reflected in execution logs
+- Recursion and dead-loop prevention is **separate from delegation depth**: it governs the shape of the delegation graph, while depth is governed solely by each agent type's configured Max Delegation Depth
+
+## Delegation Depth and Log Scoping
+
+- Delegation depth is bounded solely by each agent type's configured Max Delegation Depth — the same rule for conversational and task agent types, and for agents at any level of a chain.
+- An agent's execution log shows that agent's own execution plus the lifecycle events of its **direct** delegations only. Activity of its sub-agents' sub-agents is never folded into the parent log.
+- Operators reach deeper activity by drilling into the delegated agent's own execution log, from which that agent's own sub-delegation events — the delegation it made, its progress, and its outcome — are visible. No new navigation model is introduced.
+- The current and maximum depth shown in an execution log reflect the agent type's configured maximum, not a fixed platform value, so configuration and observed behaviour cannot disagree.
+- A depth block is reported as policy enforcement against the configured limit, not as a functional failure.
 
 ## Optimized Plan Execution Preference & Fallback
 
@@ -177,12 +209,13 @@ When an agent type has a verified, up-to-date **optimized implementation plan** 
 - Tool naming is predictable and consistent across all agent interactions
 - Operations leads can identify cycle, iteration, delegation, timeout, and token-policy outcomes quickly in session summaries
 - Operations leads can see live execution activity and delegation on the Agent Runtime Monitor and stop problematic execution trees quickly, including all active child delegations
+- Administrators see the delegation limit they configured honoured exactly, and operators see that same limit reflected in execution logs
 - Compliance owners can verify evidence of observe-only guardrail alerts and disabled-model / disabled-vendor block events
 
 ## Acceptance Criteria
 - Delegation cycle checks prevent direct and indirect recursion and provide a clear stop reason
 - Maximum iteration policy includes both direct and delegated activity in one bounded ceiling
-- Delegation depth and delegated-step limits end sessions with clear guardrail outcomes when breached
+- The agent type's configured delegation depth and delegated-step limits end sessions with clear guardrail outcomes when breached, and a depth block states the configured limit that was reached
 - Timeout policy ends overrun sessions with clear status and reason
 - Conversational session views continuously show current-session token usage
 - Conversational sessions continue when only token budget thresholds are reached, while other guardrails remain active
@@ -209,10 +242,16 @@ When an agent type has a verified, up-to-date **optimized implementation plan** 
 - When the delegated sub-agent completes and the parent agent resumes, the execution log displays a `delegation_resumed` event
 - All delegation status events appear in the execution log without requiring manual page refresh
 - Sub-agent intervention requests in non-conversational execution surface as inline popups in the log view with full context
-- Non-conversational agents are limited to 1-level delegation depth; sub-agents cannot further delegate
-- Blocked delegation attempts due to depth limit produce clear outcome messages in execution logs
+- Delegation depth is bounded solely by each agent type's configured Max Delegation Depth, for conversational and task agent types alike, with no platform-imposed cap; a delegated task agent may delegate onward while it remains within its configured limit
+- Blocked delegation attempts at the configured depth limit produce clear outcome messages naming the configured limit, and are recorded as policy enforcement rather than functional failure
 - Delegation exit conditions (success, timeout, failure, termination) appear as distinct statuses in execution logs
-- **When a non-conversational agent with an assigned data type completes, its final output is validated against the data type schema**
+- An agent's execution log contains only that agent's own execution and the lifecycle events of its direct delegations; no sub-agent's sub-delegation activity is folded into a parent log, and drilling into a delegated agent's log reveals that agent's own sub-delegation events
+- Opening a delegated agent's log leaves the parent log unchanged, and returning to the parent log shows it intact
+- The maximum delegation depth displayed in an execution log matches the agent type's configured maximum, so two agent types configured with different maximums display different maximums
+- Every execution path — model-driven, fully-scripted, delegated, conversational, and failed — returns the same result shape: an execution status, a declared result type, a payload, and contract metadata; a failed run returns that shape with a failure reason and no invented payload
+- A result uses one content type everywhere it appears, and its declared result type is visible wherever the result is shown
+- **When a non-conversational agent with a typed result type and an assigned output data type completes, its final output is validated against the data type schema**
+- **Input to an agent with an input data type is validated before the run starts; invalid input names the offending field and no execution is started**
 - **On validation success, the typed result is saved with its data type reference and is queryable**
 - **On validation failure, the execution completes and the validation error is recorded; raw output is preserved as fallback**
 - **The `query_result` tool is available to all agents by default and returns typed results filtered by data type name and optional criteria**
@@ -222,9 +261,15 @@ When an agent type has a verified, up-to-date **optimized implementation plan** 
 ## Out of Scope
 - Technical implementation details, code, or architecture diagrams
 - Legacy agent execution models without certificate-based security
+- Recursive or chain-wide log aggregation — no nested/expandable multi-agent log, no merged log, no chain-wide search — and no new delegation-chain visualisation in the execution log (the existing delegation entry and drill-in are reused)
+- Automatic or model-driven decisions about how deep an agent should delegate; depth remains an operator policy
+- Retroactive changes to previously recorded executions or their logs
 
 ## Dependencies & Constraints
 - Requires Control Center for certificate management and audit logging
+- The per-Agent-Type Max Delegation Depth guardrail is the single source of truth for delegation depth; nothing else may impose a shallower limit, and agent types that never configured a depth keep their existing default
+- Delegation depth is applied alongside the other execution guardrails and must never weaken them or blur the distinction between a policy stop and a failure
+- An agent's execution history is reviewed one agent at a time by design; this single-level log scope is a product guarantee, not a limitation
 - Relies on OIDC-compliant identity provider
 - Requires approved service-boundary policies and runtime allowlist governance
 - All changes must comply with Parthenon's security and audit conventions

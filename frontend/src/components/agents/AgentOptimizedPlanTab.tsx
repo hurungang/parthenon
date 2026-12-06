@@ -19,7 +19,10 @@ import { ConversationDialog } from './ConversationDialog'
 import { OptimizationHelpDialog } from './OptimizationHelpDialog'
 import { PlanStepTree } from './PlanStepTree'
 import {
+  GATE_REASON_CONFIG_CHANGED_SINCE_LAST_EXECUTION,
+  GATE_REASON_CONVERSATIONAL_AGENT,
   localizeOptimizationConversationReason,
+  localizeOptimizationGateReason,
   localizeOptimizerModelReason,
   useOptimizationGate,
 } from '../../hooks/useOptimizationGate'
@@ -81,6 +84,8 @@ interface AgentOptimizedPlanTabProps {
   agentTypeId: string
   /** Optional display name used by the Re-optimize dialog title. */
   agentTypeName?: string | null
+  /** Server-computed: the ready plan predates an impacting config change. */
+  optimizedPlanStale?: boolean
   onError: (error: unknown) => void
   /** Opens the script view dialog for the clicked step's script. */
   onViewScript: (step: OptimizedPlanStep) => void
@@ -114,6 +119,7 @@ const PLAN_POLL_INTERVAL_MS = 5_000
 export function AgentOptimizedPlanTab({
   agentTypeId,
   agentTypeName,
+  optimizedPlanStale = false,
   onError,
   onViewScript,
   onOpenSystemConfig,
@@ -132,6 +138,14 @@ export function AgentOptimizedPlanTab({
 
   const optimizedPlanKey = ['agents', 'types', agentTypeId, 'optimized-plan']
 
+  // The optimization-conversation entry (available for typed AND conversational
+  // subjects — `can_optimize` stays the ONE-SHOT precondition and is not used
+  // here). Read BEFORE the plan query so its in-flight flag can drive polling.
+  const { data: gate } = useOptimizationGate(agentTypeId)
+  // An `optimize-and-verify` run (one-shot OR triggered from another surface)
+  // is queued/running/paused right now.
+  const gateInFlight = gate?.optimization_in_flight === true
+
   const {
     data: plan,
     isLoading,
@@ -147,16 +161,30 @@ export function AgentOptimizedPlanTab({
     retry: false,
     refetchInterval: (query) => {
       const current = query.state.data
+      if (gateInFlight) return PLAN_POLL_INTERVAL_MS
       if (current?.status === 'generating') return PLAN_POLL_INTERVAL_MS
       if (pollUntil !== null && Date.now() < pollUntil) return PLAN_POLL_INTERVAL_MS
       return false
     },
   })
 
-  // The optimization-conversation entry (available for typed AND conversational
-  // subjects — `can_optimize` stays the ONE-SHOT precondition and is not used
-  // here).
-  const { data: gate } = useOptimizationGate(agentTypeId)
+  const optimizationInFlight = gateInFlight || plan?.status === 'generating'
+
+  // The run just finished (the gate's in-flight flag flipped back): refresh the
+  // whole agent-type scope so the newly authored plan and the updated staleness
+  // flags appear without a manual reload.
+  const wasInFlightRef = useRef(false)
+  useEffect(() => {
+    const was = wasInFlightRef.current
+    wasInFlightRef.current = gateInFlight
+    if (!was || gateInFlight) return
+    void queryClient.invalidateQueries({
+      queryKey: ['agents', 'types', agentTypeId],
+      refetchType: 'all',
+    })
+    void queryClient.invalidateQueries({ queryKey: ['agents', 'sessions'] })
+  }, [gateInFlight, queryClient, agentTypeId])
+
   const conversationAvailable =
     gate === undefined ? true : gate.optimization_conversation_available !== false
   const conversationReasonCode = gate?.optimization_conversation_reason_code ?? null
@@ -177,6 +205,19 @@ export function AgentOptimizedPlanTab({
     : null
   const optimizerModelLabel = gate?.optimizer_model_id ?? null
   const optimizerModelInherited = gate?.optimizer_model_source === 'authoring'
+
+  // The ONE-SHOT Optimize action is blocked by a precondition. Surface it here
+  // (conversational agents have no plan at all, so they are excluded) instead
+  // of leaving the disabled footer button unexplained.
+  const gateBlocked =
+    gate !== undefined &&
+    gate.can_optimize === false &&
+    gate.is_conversational !== true &&
+    gate.reason_code !== GATE_REASON_CONVERSATIONAL_AGENT
+  const gateBlockedReason = gateBlocked
+    ? (localizeOptimizationGateReason(t, gate.reason_code, gate.reason) ??
+      t('agents.optimize.gateUnmetFallback'))
+    : null
 
   // A fresh plan landed after a re-optimization — stop polling and refresh the
   // whole agent-type scope (the hosting agent dialog, its Sessions tab and any
@@ -354,7 +395,23 @@ export function AgentOptimizedPlanTab({
    * conversation.
    */
   const renderPlanSection = () => {
-    if (isLoading) {
+    const inFlightBanner = optimizationInFlight ? (
+      <Alert
+        severity="info"
+        icon={<CircularProgress size={18} color="inherit" />}
+        sx={{ mb: 2 }}
+        data-testid="optimization-in-progress"
+      >
+        <Typography variant="subtitle2" fontWeight={700}>
+          {t('agents.optimizedPlan.inProgressTitle')}
+        </Typography>
+        <Typography variant="body2">
+          {t('agents.optimizedPlan.inProgressBody')}
+        </Typography>
+      </Alert>
+    ) : null
+
+    if (isLoading && !optimizationInFlight) {
       return (
         <Box display="flex" justifyContent="center" pt={2}>
           <CircularProgress size={24} />
@@ -364,8 +421,10 @@ export function AgentOptimizedPlanTab({
 
     // 404 (no optimized plan yet — e.g. after retiring, or a conversational
     // agent that has never been optimized) → the conversation still opens; the
-    // plan section explains there is nothing to optimize yet.
+    // plan section explains there is nothing to optimize yet. While a run is in
+    // flight the progress banner replaces that copy (it would be misleading).
     if (!plan) {
+      if (inFlightBanner) return inFlightBanner
       return (
         <>
           <Alert severity="info" data-testid="optimized-plan-absent">
@@ -390,6 +449,7 @@ export function AgentOptimizedPlanTab({
 
     return (
       <>
+        {inFlightBanner}
         {/* Status + execution semantics */}
         <Box display="flex" gap={1} alignItems="center" flexWrap="wrap" mb={1}>
           <Typography variant="caption" color="text.secondary">
@@ -409,6 +469,19 @@ export function AgentOptimizedPlanTab({
                     : 'info'
             }
           />
+          {plan.status === 'ready' && (
+            <Chip
+              data-testid="optimized-plan-freshness"
+              label={
+                optimizedPlanStale
+                  ? t('agents.optimizedPlan.statusOutdated')
+                  : t('agents.optimizedPlan.statusCurrent')
+              }
+              size="small"
+              color={optimizedPlanStale ? 'warning' : 'success'}
+              variant={optimizedPlanStale ? 'filled' : 'outlined'}
+            />
+          )}
           <Chip
             label={
               plan.fully_scripted
@@ -526,7 +599,33 @@ export function AgentOptimizedPlanTab({
 
   return (
     <Box data-testid="optimized-plan-tab">
+      {optimizedPlanStale && plan && plan.status === 'ready' && !optimizationInFlight && (
+        <Alert severity="warning" sx={{ mb: 2 }} data-testid="optimized-plan-stale-banner">
+          {t('agents.optimizer.planStale')}
+        </Alert>
+      )}
       {renderOptimizationEntry()}
+      {gateBlocked && !optimizationInFlight && (
+        <Alert severity="info" sx={{ mb: 2 }} data-testid="optimization-gate-blocked">
+          <Typography variant="subtitle2" fontWeight={700}>
+            {t('agents.optimizedPlan.gateBlockedTitle')}
+          </Typography>
+          <Typography variant="body2">{gateBlockedReason}</Typography>
+          {gate?.reason_code === GATE_REASON_CONFIG_CHANGED_SINCE_LAST_EXECUTION && (
+            <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
+              {t('agents.optimizedPlan.gateBlockedConfigChangedHint')}
+            </Typography>
+          )}
+          {typeof gate?.successful_executions === 'number' &&
+            gate.successful_executions > 0 && (
+              <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
+                {t('agents.optimizedPlan.gateBlockedExecutions', {
+                  total: gate.successful_executions,
+                })}
+              </Typography>
+            )}
+        </Alert>
+      )}
       {renderPlanSection()}
 
       {/* Optimization help (what it does + how to interact) — replaces the

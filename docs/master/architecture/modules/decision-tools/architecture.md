@@ -39,7 +39,7 @@ flowchart LR
 
 ## Key Properties
 
-- **Tool registry** — CRUD for decision tools: question sets (Choice / Score / Noul), state preset, and input/output references to existing Agent Data Type records (no ad-hoc schemas). Definitions are validated, and the tool description is auto-generated. Authoring is gated on a configured decision provider.
+- **Tool registry** — CRUD for decision tools: question sets (Choice / Score / Noul), state preset, and input/output references to existing Agent Data Type records (no ad-hoc schemas). A selected data type contributes its full resolved definition — one-level child references, list fields, and the source view — so a tool's schema matches what agent-type I/O contracts use. Selection stays a **read-only registry choice**: decision tools never define their own schema, and deletion protection names decision tools among the dependents. Definitions are validated, and the tool description is auto-generated. Authoring is gated on a configured decision provider.
 - **Tenant containment** — tool names are unique per tenant; identical names in different tenants never collide. The `decision` MCP server slug is reserved so no external MCP server can shadow the namespace.
 - **Authoring assistance** — the authoring form detects backtick-quoted state placeholders in question instructions and suggests state mappings; an AI-assisted endpoint (the same generation mechanism behind the skill editor) drafts questions and state mapping from the tool description and chosen data types.
 - **Execution engine** — resolve tool → apply state preset → dispatch all questions in one parallel evaluation → normalize typed answers → confidence gate (high = auto, medium = confirm, low = escalate).

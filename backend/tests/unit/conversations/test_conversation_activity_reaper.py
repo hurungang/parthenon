@@ -185,6 +185,34 @@ class TestWaitingForHumanProtection:
         assert activity.is_terminal is False
 
     @pytest.mark.asyncio
+    async def test_pending_intervention_is_protected_when_activity_link_is_missing(
+        self, db_session: AsyncSession, reaper
+    ):
+        """The resume record is the durable link.
+
+        AR's status-only pause relay clears ``pending_intervene_request_id`` on
+        the activity; the reaper must still find the pending intervention via
+        ``resume.intervene_request_id`` instead of orphaning a live pause.
+        """
+        conv = await _make_session(db_session)
+        req = await _make_pending_intervention(db_session, conv)
+        await _make_activity(
+            db_session,
+            conv,
+            ActivityState.waiting_for_human,
+            last_updated=NOW - timedelta(hours=2),
+            pending_intervene_request_id=req.id,
+        )
+        activity = await _activity_of(db_session, conv)
+        activity.pending_intervene_request_id = None
+        await db_session.flush()
+
+        assert await reaper.reap(db_session, now=NOW) == 0
+        activity = await _activity_of(db_session, conv)
+        assert activity.state == ActivityState.waiting_for_human
+        assert activity.is_terminal is False
+
+    @pytest.mark.asyncio
     async def test_expired_intervention_resolves_even_on_active_session(
         self, db_session: AsyncSession, reaper
     ):

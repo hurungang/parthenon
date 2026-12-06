@@ -45,6 +45,14 @@ flowchart LR
     B2 --> R
 ```
 
+## Execution Guardrails & I/O Contract
+
+- **Max Delegation Depth** — no platform upper bound: the value is validated only as non-negative, and the per-agent-type setting is the **sole** depth limit for conversational and task agents alike. Agent types that never configured a value keep the platform default behaviour.
+- **Declared result type** — every non-conversational agent type declares `text` / `markdown` / `json` / `typed`. `typed` requires a data type and a data type requires `typed`; the legacy `auto` state is read-only and normalises to `text`. Conversational agent types expose no result type and are always `markdown`.
+- **Input contract slot** — a non-conversational agent type may be assigned an input data type; structured input is then validated against it before dispatch, and the launch surface offers a structured entry form derived from it. Conversational agent types keep their conversation input and carry no contract.
+- **One contract unit** — input and output selection reference the same registry data type definition, so a data type edit changes both sides consistently.
+- **In-dialog contract preview** — the agent type dialog shows a read-only preview of the selected input and output schema, expanded one level for child references and marked for list fields. The preview follows the current selection and issues no writes.
+
 ## Agent Preview Topology
 
 The agent preview surfaces render the agent's effective topology through the shared topology renderer. Every preview includes the **Communication Hub** as a static platform node (broker · agent gateway · MCP) connected to the agent by a dashed platform-messaging edge — for both conversational and typed/plan topologies. The [Agent Management Panel](agent-management-panel.md) renders the hub instead as a vertical bar between the Capabilities and Tools zones of its zoned graph; the hub is a diagram element only, with no runtime call to the Communication Hub service.
@@ -71,6 +79,7 @@ flowchart LR
 ```
 
 - **Agent Type Details Dialog** — conversation topology includes the hub node; the plan tab renders through the plan content component.
+- **Contract slots** — the topology renders contract states deliberately rather than as blanks: a task agent's input slot shows its assigned input contract (or `None`), a conversational input shows `Conversation`, and the output slot shows the **declared result type** — except for conversational agent types, whose output is fixed to `Markdown` with no selector. Only genuinely unfilled slots use dashed placeholders.
 - **Plan previews** — both plan surfaces append the hub node client-side at render time via the shared helper.
 - **Agent Management Panel** — zoned composition of the draft, including the hub bar; see [Agent Management Panel](agent-management-panel.md).
 

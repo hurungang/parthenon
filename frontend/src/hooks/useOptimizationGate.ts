@@ -35,6 +35,8 @@ export interface OptimizationGate {
   optimizer_model_id?: string | null
   optimizer_model_source?: OptimizerModelSource | null
   optimizer_model_reason_code?: string | null
+  /** An `optimize-and-verify` run is queued/running/paused right now. */
+  optimization_in_flight?: boolean
 }
 
 /** Gate `reason_code` values shared with the backend copy. */
@@ -42,6 +44,13 @@ export const GATE_REASON_CONVERSATIONAL_AGENT = 'conversational_agent'
 export const GATE_REASON_AUTHORING_MODEL_NOT_CONFIGURED = 'authoring_model_not_configured'
 export const GATE_REASON_AUTHORING_MODEL_NOT_ENABLED = 'authoring_model_not_enabled'
 export const GATE_REASON_NO_SUCCESSFUL_EXECUTION = 'no_successful_execution'
+/**
+ * The agent configuration (instructions, SOP/skill content or bindings, data
+ * types) changed after the latest successful execution — the optimizer needs a
+ * FRESH reference run before it can optimize.
+ */
+export const GATE_REASON_CONFIG_CHANGED_SINCE_LAST_EXECUTION =
+  'config_changed_since_last_execution'
 /** Optimizer-model reasons (availability / conversation entry / chat alert). */
 export const GATE_REASON_OPTIMIZER_MODEL_NOT_CONFIGURED = 'optimizer_model_not_configured'
 export const GATE_REASON_OPTIMIZER_MODEL_NOT_ENABLED = 'optimizer_model_not_enabled'
@@ -51,6 +60,7 @@ const LOCALIZED_GATE_REASON_CODES: readonly string[] = [
   GATE_REASON_AUTHORING_MODEL_NOT_CONFIGURED,
   GATE_REASON_AUTHORING_MODEL_NOT_ENABLED,
   GATE_REASON_NO_SUCCESSFUL_EXECUTION,
+  GATE_REASON_CONFIG_CHANGED_SINCE_LAST_EXECUTION,
 ]
 
 /** True when the reason code requires a System Config change (no polling helps). */
@@ -155,11 +165,19 @@ export function useOptimizationGate(
     refetchOnWindowFocus: true,
     refetchInterval: (query) => {
       const gate = query.state.data
-      if (!gate || gate.can_optimize) return false
+      if (!gate) return false
+      // A run is in flight (possibly started from another surface): poll so
+      // progress is visible and the trigger frees up as soon as it finishes.
+      if (gate.optimization_in_flight) return 5_000
+      if (gate.can_optimize) return false
       // Legacy/partial payloads have no reason_code — keep the gentle poll.
       if (!gate.reason_code) return 30_000
-      // Only the execution-count blocker clears by itself.
-      return gate.reason_code === GATE_REASON_NO_SUCCESSFUL_EXECUTION ? 30_000 : false
+      // Only blockers that clear by themselves keep polling: a successful run
+      // (or a run AFTER a config change) is all these need.
+      return gate.reason_code === GATE_REASON_NO_SUCCESSFUL_EXECUTION ||
+        gate.reason_code === GATE_REASON_CONFIG_CHANGED_SINCE_LAST_EXECUTION
+        ? 30_000
+        : false
     },
   })
 }

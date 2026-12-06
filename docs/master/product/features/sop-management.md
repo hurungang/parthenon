@@ -17,7 +17,8 @@ SOP Management enables the creation and orchestration of Standard Operating Proc
 - Supports branching and conditional logic within SOPs
 - Enables agent-to-agent delegation for collaborative workflows
 - Prevents direct and indirect cyclic delegation paths across SOP and agent delegation chains
-- Applies delegation depth and delegated-step boundaries as part of bounded execution governance
+- Applies delegation depth and delegated-step boundaries as part of bounded execution governance; depth follows each participating agent type's configured maximum, so a multi-step SOP can extend beyond one delegation level when those agent types allow it
+- Keeps SOP instructions fully present in the agent's context — an SOP is a procedure, not a lazily loaded capability
 - Provides auditability and management of all SOPs
 - SOP creation is also available inline from the Agent Management Panel, which reuses the same create/edit dialogs — with no change to standalone SOP Management behaviour
 - SOPs can also be created and updated conversationally through the [Control Center Assistant](control-center-assistant.md), covering the same create/read/update capability set as this module — including the ordered step list (skill invocations and agent delegations) — under the same permission, preview-and-approve, and no-deletion rules
@@ -30,7 +31,7 @@ SOP Management enables the creation and orchestration of Standard Operating Proc
 - **Step Sequencing**: Defining the order and logic of steps within an SOP
 - **Agent Delegation**: Assigning SOP steps to different agents for execution. Delegation-based human intervention gates (via `human_intervene`) now work reliably inside conversational sessions — when a delegated sub-agent requests human input, the intervention is surfaced in the parent conversation UI
 - **Delegation Cycle Prevention**: Blocking recursive delegation patterns that would create runaway execution loops
-- **Delegation Boundaries**: Governing maximum delegation depth and delegated-step counts for predictable execution
+- **Delegation Boundaries**: Governing maximum delegation depth and delegated-step counts for predictable execution. Depth boundaries are inherited from each participating agent type's configuration, not from a fixed platform rule
 - **SOP Auditability**: Tracking and reviewing SOP definitions and runs
 
 ## Delegation Guardrails & Default SOP
@@ -38,7 +39,7 @@ SOP Management enables the creation and orchestration of Standard Operating Proc
 SOP execution is bounded by guardrail policies so delegation stays predictable and enterprise-safe:
 
 - Detects and blocks direct and indirect cyclic delegation chains, producing clear policy-stop outcomes (distinct from functional failures) for governance and incident triage
-- Enforces delegation depth and delegated-step boundaries as part of execution policy
+- Enforces delegation depth and delegated-step boundaries as part of execution policy; depth follows each participating agent type's configured maximum
 - Supports a **Default SOP fallback** for agents without an explicitly assigned SOP, applied consistently across all supported agent input types
 - When an agent instruction explicitly references one or more SOP names, only those named SOPs are used for planning and execution context; otherwise the Default SOP is applied as fallback
 - Agent types bind SOPs using an ordered-list pattern, letting agent designers curate the set of approved workflows per agent type
@@ -59,6 +60,8 @@ SOP execution is bounded by guardrail policies so delegation stays predictable a
 - Agents can delegate SOP steps to other agents
 - Cyclic delegation chains, including indirect recursion, are blocked with clear user-visible policy outcomes
 - Delegation depth and delegated-step boundaries are enforced as part of execution governance
+- A SOP that delegates through several agents is bounded by the configured maximum depth of whichever participant is delegating, so it can span more than one delegation level when those configurations allow it
+- A delegated step's result arrives carrying its declared result type (typed or text), so a downstream step can tell a parseable payload from free text
 - All SOP executions are logged and auditable
 - SOPs with delegated human intervention steps surface intervention requests in the parent conversation UI when executed conversationally
 - Delegation-based intervention gates work reliably at any delegation depth within conversational agent sessions

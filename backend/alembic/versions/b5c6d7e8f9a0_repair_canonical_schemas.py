@@ -40,6 +40,7 @@ _PROP_TYPE_MAP = {
     "number": {"type": "number"},
     "boolean": {"type": "boolean"},
     "date": {"type": "string", "format": "date"},
+    "datetime": {"type": "string", "format": "date-time"},
 }
 
 
@@ -85,7 +86,13 @@ def _derive_schema(fields: list) -> dict:
             prop["default"] = field["default"]
 
         if is_list:
-            properties[name] = {"type": "array", "items": prop}
+            # Field-level description describes the LIST property (consistent
+            # with the canonicalizer), not the individual item schema.
+            description = prop.pop("description", None) or field.get("description")
+            array_prop: dict = {"type": "array", "items": prop}
+            if description:
+                array_prop["description"] = description
+            properties[name] = array_prop
         else:
             properties[name] = prop
         if field.get("required"):

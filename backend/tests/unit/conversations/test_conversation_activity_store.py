@@ -226,6 +226,72 @@ class TestUpsert:
 
 class TestResolveTerminal:
     @pytest.mark.asyncio
+    async def test_waiting_status_update_keeps_the_linked_intervention(
+        self, db_session: AsyncSession, store
+    ):
+        """A status-only pause relay must not clear the confirmation link.
+
+        Regression: AR's ``waiting_for_human`` relay omits
+        ``pending_intervene_request_id``; the store used to null it, so the
+        reaper saw an orphaned pause, marked it ``resume_failed`` and expired
+        the live confirmation after the staleness bound.
+        """
+        from app.db.models.agents import AgentType
+        from app.db.models.intervene import (
+            InterveneRequest,
+            InterveneRequestStatus,
+            InterventionType,
+        )
+        from app.services.conversations.turn_resume_store import (
+            ConversationTurnResumeStore,
+        )
+
+        conv = await _make_session(db_session)
+        agent_type = AgentType(name=f"act-{uuid.uuid4().hex[:8]}")
+        db_session.add(agent_type)
+        await db_session.flush()
+        request = InterveneRequest(
+            agent_type_id=agent_type.id,
+            conversation_session_id=conv.id,
+            intervention_type=InterventionType.approval,
+            reason="confirm?",
+            status=InterveneRequestStatus.pending,
+        )
+        db_session.add(request)
+        await db_session.flush()
+        resume = await ConversationTurnResumeStore().create_or_reuse(
+            conv.id, db_session, intervene_request_id=request.id
+        )
+
+        await store.upsert(
+            conv.id,
+            db_session,
+            state=ActivityState.waiting_for_human,
+            pending_intervene_request_id=request.id,
+            active_resume_id=resume.id,
+            detail={"pending_intervention": True},
+        )
+        relayed = await store.upsert(
+            conv.id,
+            db_session,
+            state=ActivityState.waiting_for_human,
+            active_resume_id=resume.id,
+            detail={"pending_intervention": True},
+        )
+        assert relayed.pending_intervene_request_id == request.id
+
+        resolved = await store.resolve_terminal(
+            conv.id,
+            db_session,
+            state=ActivityState.timed_out,
+            detail={"pending_intervention": True, "terminal_reason_code": "expired"},
+        )
+        assert resolved is not None
+        assert resolved.pending_intervene_request_id is None
+        assert "pending_intervention" not in (resolved.detail or {})
+        assert (resolved.detail or {}).get("terminal_reason_code") == "expired"
+
+    @pytest.mark.asyncio
     async def test_resolve_terminal_clears_checkpoint_fields(
         self, db_session: AsyncSession, store
     ):

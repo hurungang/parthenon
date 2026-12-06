@@ -24,6 +24,7 @@ import { ContentRenderer } from '../../components/ContentRenderer'
 import { MaximizableContent } from '../../components/MaximizableContent'
 import { LogViewer } from '../../components/executions/LogViewer'
 import { OutputTypeResultTab } from '../../components/executions/OutputTypeResultTab'
+import { resolveEnvelopeDisplay } from '../../utils/resultEnvelope'
 import { AgentExecutionDetailsDialog } from '../../components/agents/AgentExecutionDetailsDialog'
 import { InterveneRequestList } from '../../components/agents/InterveneRequestList'
 import { InterveneResponseDialog } from '../../components/agents/InterveneResponseDialog'
@@ -404,6 +405,13 @@ export function AgentJobPage({ sessionId: sessionIdProp, hideResults = false, hi
 
   const isTerminal = TERMINAL_STATUSES.includes(session.status)
 
+  // Unified result envelope → render the business result, not the wrapper.
+  const envelopeDisplay = resolveEnvelopeDisplay(session.output_data, {
+    isOptimization: session.is_optimization === true,
+    declaredResultType: session.declared_result_type ?? null,
+    validationStatus: session.result_validation_status ?? null,
+  })
+
   return (
     <Box>
       {!sessionIdProp && (
@@ -610,6 +618,20 @@ export function AgentJobPage({ sessionId: sessionIdProp, hideResults = false, hi
               validationStatus={typedOutput.validation_status}
               rawOutput={typedOutput.raw_output}
               dataTypeName={typedOutput.data_type_name}
+              hideScriptability={session.is_optimization === true}
+            />
+          ) : envelopeDisplay ? (
+            // Unified result envelope: render the business result (text for a
+            // command run, the typed field map otherwise) — never the wrapper.
+            <OutputTypeResultTab
+              outputType={envelopeDisplay.isText ? 'text' : 'typed'}
+              outputData={envelopeDisplay.outputData}
+              declaredResultType={envelopeDisplay.declaredResultType}
+              dataTypeId={envelopeDisplay.dataTypeId ?? undefined}
+              dataTypeName={envelopeDisplay.dataTypeName ?? undefined}
+              validationStatus={envelopeDisplay.validationStatus as never}
+              rawOutput={envelopeDisplay.rawOutput}
+              hideScriptability={session.is_optimization === true}
             />
           ) : typeof session.output_data === 'object' ? (
             // Envelope-backed rendering: the declared type comes from the

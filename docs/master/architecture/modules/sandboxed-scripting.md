@@ -149,6 +149,21 @@ exposed as invocable tools and the LLM orchestrates. An absent, stale,
 requires-fix, or failed optimized plan falls back to the base plan's LLM
 path.
 
+## Step Contracts & the Scriptability Verdict
+
+Script steps and the boundaries between them are **contract-checked**, and whether a step may run without a model is decided from its **declared** result type — never from the appearance of a payload:
+
+| Boundary result type | Classification | Consequence |
+|---|---|---|
+| `typed`, `json` | Scriptable | A step may consume or produce it with no LLM |
+| `text`, `markdown` | Semantic bridge | No script step may parse it; an LLM step must interpret it |
+| Conversational turn | Always a semantic bridge | Fixed to `markdown`; never scriptable, never a typed hand-off |
+| Legacy `auto` | Normalised to `text` on read | Never silently becomes scriptable |
+
+- **Contract mismatch is a fallback trigger, not a run failure** — a step whose input or output does not satisfy its declared step contract routes to the LLM path with the reason recorded, exactly like a sandbox violation or a resource-cap breach.
+- **`fully_scripted` requires every boundary to be typed or JSON** — plan validation in Control Center is the binding authority; a single text or markdown step or hand-off rejects the claim, and no Agent Runtime path may assert scriptability on its own.
+- **Envelope in outcome reporting** — each script step's result is reported inside the Agent Result Envelope, so the step result, the declared contract, and the run outcome are recorded in one shape rather than per-surface forms.
+
 ## Execution, fallback & accounting
 
 - The Script-First Dispatcher runs `python_source` versions in the sandbox

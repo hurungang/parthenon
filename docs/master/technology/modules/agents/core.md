@@ -40,6 +40,7 @@ Caching is per agent type (`_agent_visibility_cache`, `_agent_visibility_agent_t
 | Component | Description |
 |-----------|-------------|
 | `AgentTypeService` | CRUD; `set_bindings` replaces ordered SOP/skill binding lists (dedupe + bulk delete/insert), raising the structured `binding_conflict` on concurrent collisions; invalidates the agent's visibility cache |
+| Contract configuration | An agent type may reference an **input** data type and (only when the declared result type is `typed`) an **output** data type. Conversational agents carry neither and are always `text` (rendered as markdown). The selectable declared result types are `typed` and `text`; legacy stored `auto` / `markdown` / `json` normalise to `text` at read. Invariants (typed ⇄ data type, no data type on a non-typed result, no contract on conversational agents) are enforced on save with field-named rejections |
 | `validate_bindings` | Rejects binding entries outside the role's assigned SOPs/skills and duplicate references, with per-binding structured errors |
 | `binding error envelopes` | 422 `binding_validation_failed` (`messages` for compatibility + structured `errors`) and 409 `binding_conflict` (per-binding detail) |
 
@@ -85,8 +86,8 @@ Workflow-generation, assistant and optimizer model selections are documented in 
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` / `POST` | `/api/v1/agents/types` | List; create (guardrail defaults/validation; binding errors 422/409; `plan` included). Creation does **not** generate a plan |
-| `GET` / `PUT` / `DELETE` | `/api/v1/agents/types/{type_id}` | Detail; update (same binding contract; visibility-cache invalidation on role change); delete |
+| `GET` / `POST` | `/api/v1/agents/types` | List; create (guardrail defaults/validation; binding errors 422/409; contract invariants; submitted guardrail values persisted on the new row; `plan` included). Creation does **not** generate a plan |
+| `GET` / `PUT` / `DELETE` | `/api/v1/agents/types/{type_id}` | Detail (resolved contract + legacy markers); update (same binding/contract contract; non-negative depth floor, no upper bound; visibility-cache invalidation on role change); delete |
 | `GET` | `/api/v1/agents/types/{type_id}/instances` | Active instances |
 | `DELETE` | `/api/v1/agents/instances/{instance_id}` | Terminate an instance |
 
@@ -106,7 +107,7 @@ Workflow-generation, assistant and optimizer model selections are documented in 
 |---------|-------------|
 | Role pages | `AgentRoleListPage` + `AgentRoleDialog` (SOP/skill selection, live MCP tool preview, inline per-server session dropdowns, target-agent preview), `AssignIdentitiesToRoleDialog` |
 | Identity pages | `AgentIdentityListPage`, `AgentIdentityDialog` ("Sign In as Agent" OAuth popup), `AssignRolesToIdentityDialog`, `AgentOAuthCallbackPage` |
-| Agent type pages | `AgentTypeForm` (create dialog + shared form), `AgentManagementPage` (table, details dialog, Launch/Optimize actions) |
+| Agent type pages | `AgentTypeForm` (create dialog + shared form; input data type slot, explicit Typed/Text result type, in-dialog read-only contract preview; Max Delegation Depth input has no numeric ceiling), `AgentManagementPage` (table, details dialog, Launch/Optimize actions) |
 | Model pages | `ModelConfigListPage`, `ModelConfigDialog`, `VendorModelGuardrailPanel`, `AddGuardrailForm` |
 | Agent Management Panel | `/agents/panel`: property bar is the single editing surface; draft composition; seven equipment slots; shared resource picker; create-and-assign dialogs; save maps to one PUT |
 | Topology | `PanelTopologyCanvas` (single canonical view for panel and preview): zoned capabilities → hub bar → tools, pending/missing/empty states, fullscreen zoom cap, node-click detail |
@@ -122,18 +123,20 @@ Workflow-generation, assistant and optimizer model selections are documented in 
 |--------|------|-------------|------|
 | `AgentRole` / `AgentRoleSOP` / `AgentRoleSkill` / `AgentRoleIdentity` | models | Role and its SOP/skill/identity joins (`AgentRoleIdentity` is the authoritative identity-role link) | `backend/app/db/models/agents.py` |
 | `AgentIdentity` / `AgentIdentityType` / `AgentIdentityStatus` | model / enums | OIDC identity entity with encrypted tokens and token health fields | `backend/app/db/models/agents.py` |
-| `AgentType` | model | `identity_id`, `role_id`, `model_id`, `system_instruction`, `input_type`/`input_schema`, `output_type`/`output_schema`, `output_data_type_id`, guardrail fields; removed legacy `mode`/`primary_sop_id`/`llm_*` fields | `backend/app/db/models/agents.py` |
+| `AgentType` | model | `identity_id`, `role_id`, `model_id`, `system_instruction`, `input_type`/`input_description`/`input_schema`, declared result type (`output_type` column), `output_schema`, `input_data_type_id`, `output_data_type_id`, guardrail fields; removed legacy `mode`/`primary_sop_id`/`llm_*` fields | `backend/app/db/models/agents.py` |
 | `AgentTypeSopBinding` / `AgentTypeSkillBinding` | models | Ordered bindings (unique per agent type + resource, surrogate UUID PK) | `backend/app/db/models/agents.py` |
-| `AgentInputType` / `AgentOutputType` | enums | `none` / `typed` / `conversation`; `auto` / `typed` / `markdown` | `backend/app/db/models/agents.py` |
+| `AgentInputType` / `AgentOutputType` | enums | Input: `none` / `text` / `typed` / `conversation`; declared result: `typed` / `text` selectable, legacy `auto` / `markdown` / `json` readable | `backend/app/db/models/agents.py` |
 | `AgentInstance` / `AgentInstanceStatus` | model / enum | Session-handle tracking (`created` / `active` / `closed` / `error`) | `backend/app/db/models/agents.py` |
 | `ModelConfig` | model | Provider config: `provider_type`, `display_name`, `api_base_url`, encrypted `api_key`, `enabled_models` | `backend/app/db/models/agents.py` |
 | `ModelGuardrailConfiguration` / `ModelAvailability` / `ModelGuardrailPeriod` / `ModelGuardrailEnforcementPosture` / `ModelUsageUnit` / `ModelAvailabilityDisabledReason` | models / enums | Per-period model usage limits and vendor/model availability | `backend/app/db/models/model_guardrail_configuration.py`, `backend/app/db/models/model_availability.py` |
 | `AgentRoleCreate` / `AgentRoleUpdate` / `AgentRoleRead` / `AgentRoleIdentityAssignment` / `AgentRoleAssignment` | schemas | Role contracts (grant id lists) | `backend/app/schemas/agents.py` |
 | `AgentIdentityCreate` / `AgentIdentityUpdate` / `AgentIdentityRead` / `AgentIdentityOAuthAuthorizeResponse` | schemas | Identity contracts (derived token status, never raw tokens) | `backend/app/schemas/agents.py` |
-| `AgentTypeCreate` / `AgentTypeUpdate` / `AgentTypeRead` | schemas | Agent type contracts incl. bindings, guardrails and derived `output_data_type_name`; UI-parity baseline | `backend/app/schemas/agents.py` |
+| `AgentTypeCreate` / `AgentTypeUpdate` / `AgentTypeRead` | schemas | Agent type contracts incl. bindings, guardrails, input data type, declared result type, derived names and legacy markers; UI-parity baseline | `backend/app/schemas/agents.py` |
 | `SopBindingCreate` / `SopBindingResponse` / `SkillBindingCreate` / `SkillBindingResponse` / `BindingError` | schemas | Binding wire contracts and structured errors | `backend/app/schemas/agent_type_bindings.py` |
 | `ModelConfigCreate` / `ModelConfigUpdate` / `ModelConfigRead` | schemas | Model config contracts (`api_key` write-only) | `backend/app/schemas/agents.py` |
-| `_validate_guardrail_contract` | function | Guardrail bounds + conversational/no-enforce contract shared with the assistant tool handlers | `backend/app/schemas/agents.py` |
+| `_validate_guardrail_contract` | function | Guardrail bounds + conversational/no-enforce contract shared with the assistant tool handlers; delegation depth enforces a non-negative floor only (no upper bound) | `backend/app/schemas/agents.py` |
+| `_MIN_MAX_DELEGATION_DEPTH` | constant | Non-negative delegation-depth floor retained by both validators | `backend/app/schemas/agents.py` |
+| `AgentTypeUpdate._validate_guardrail_delegation_depth` | model validator | Enforces the non-negative delegation-depth floor on the update path; no upper bound | `backend/app/schemas/agents.py` |
 
 ### Services
 
@@ -145,7 +148,8 @@ Workflow-generation, assistant and optimizer model selections are documented in 
 | `_agent_visibility_cache` / `_agent_visibility_agent_types_cache` / `invalidate` / `invalidate_agent_type` | class state / methods | Visibility caches and invalidation paths | `backend/app/services/agents/permission_manager.py` |
 | `RealmManager` | class | Agent realm bootstrap and OAuth client registration | `backend/app/services/identity/realm_manager.py` |
 | `TokenRefreshService` | class | Background proactive token refresh for identities | `backend/app/services/agents/token_refresh_service.py` |
-| `AgentTypeService` / `AgentTypeService.set_bindings` | class / method | Agent type CRUD; binding replacement with dedupe + visibility invalidation | `backend/app/services/agents/agent_type_service.py` |
+| `AgentTypeService` / `AgentTypeService.set_bindings` | class / method | Agent type CRUD; binding replacement with dedupe + visibility invalidation; contract invariants enforced on save | `backend/app/services/agents/agent_type_service.py` |
+| `assert_contract_invariants` / `describe_agent_contract` | functions | Save-time contract invariants (typed ⇄ data type, conversational, tenant reference) and the shared normalised read projection | `backend/app/services/agents/io_contract.py` |
 | `validate_bindings` | function | Role-access validation for binding entries | `backend/app/services/agents/binding_validation.py` |
 | `ModelConfigService` | class | Model config CRUD, credential encryption, model listing | `backend/app/services/agents/model_config_service.py` |
 | `ModelBindingLayer` / `PROVIDER_REGISTRY` | class / constant | Model id → config → provider client; `build_completion_context` | `backend/app/services/agents/model_binding.py` |
@@ -168,7 +172,7 @@ Workflow-generation, assistant and optimizer model selections are documented in 
 |--------|------|-------------|------|
 | `AgentRoleListPage` / `AgentRoleDialog` / `AssignIdentitiesToRoleDialog` | components | Role surfaces | `frontend/src/pages/agents/AgentRoleListPage.tsx`, `frontend/src/components/agents/AgentRoleDialog.tsx`, `frontend/src/pages/agents/AssignIdentitiesToRoleDialog.tsx` |
 | `AgentIdentityListPage` / `AgentIdentityDialog` / `AssignRolesToIdentityDialog` / `AgentOAuthCallbackPage` | components | Identity surfaces | `frontend/src/pages/agents/AgentIdentityListPage.tsx`, `frontend/src/components/agents/AgentIdentityDialog.tsx`, `frontend/src/pages/agents/AssignRolesToIdentityDialog.tsx`, `frontend/src/pages/agents/AgentOAuthCallbackPage.tsx` |
-| `AgentTypeForm` / `AgentManagementPage` | components | Agent type form and table | `frontend/src/pages/agents/AgentTypeForm.tsx`, `frontend/src/pages/agents/AgentManagementPage.tsx` |
+| `AgentTypeForm` / `AgentManagementPage` | components | Agent type form (input data-type slot, Typed/Text result type, contract invariants, guardrails without a depth ceiling) and table | `frontend/src/pages/agents/AgentTypeForm.tsx`, `frontend/src/pages/agents/AgentManagementPage.tsx` |
 | `ModelConfigListPage` / `ModelConfigDialog` / `VendorModelGuardrailPanel` / `AddGuardrailForm` | components | Model configuration and guardrail UI | `frontend/src/pages/agents/ModelConfigListPage.tsx`, `frontend/src/components/agents/ModelConfigDialog.tsx`, `VendorModelGuardrailPanel.tsx`, `AddGuardrailForm.tsx` |
 | `AgentManagementPanelPage` / `AgentPropertiesSection` / `AgentListSidebar` / `EquipmentSlots` / `EQUIPMENT_SLOT_DEFINITIONS` / `SharedDialogHost` / `PendingChangesTray` | components / constants | Panel composition surface | `frontend/src/pages/agents/AgentManagementPanelPage.tsx`, `frontend/src/components/agents/panel/` |
 | `ResourcePickerDialog` / `SlotResourcePickerDialog` / `SLOT_PICKER_CONFIGS` / `getSlotPickerConfig` / `SlotPickerConfig` / `SlotDraftApi` / `dataTypeToInputSchema` | components / constants / types | Shared resource picker and per-slot bindings | `frontend/src/components/agents/panel/ResourcePickerDialog.tsx`, `SlotResourcePickerDialog.tsx`, `slotPickerConfigs.tsx`, `EquipmentSlots.tsx` |
@@ -188,6 +192,7 @@ Workflow-generation, assistant and optimizer model selections are documented in 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `test_permission_manager` | test module | Permission ∩ visibility, A2A targets, cache invalidation | `backend/tests/unit/test_permission_manager.py` |
+| `test_agent_schemas` | test module | Agent-type schema validation incl. guardrail bounds (delegation-depth floor, no ceiling) and contract invariants | `backend/tests/unit/test_agent_schemas.py` |
 | `test_agent_type_bindings_api` | integration test | Binding CRUD, role-access validation, cascade delete, name resolution | `backend/tests/api/test_agent_type_bindings_api.py` |
 | `AgentRoleDialog.test` / `AgentTypeForm.test` / `AgentManagementPage.test` | frontend tests | Role editor, binding form, table/dialog | `frontend/src/__tests__/` |
 | `AgentManagementPanelPage.test` / `PanelTopologyCanvas.test` / `TopologyDiagramRenderer.test` / `agentTypeToDraftComposition.test` | frontend tests | Panel, topology states, renderer, adapter | `frontend/src/__tests__/` |

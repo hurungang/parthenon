@@ -549,6 +549,9 @@ async def _seed_agent_type(
                     else AgentOutputType.markdown
                 ),
                 is_active=True,
+                # Fixed past stamp so a push-mark in the update path is
+                # strictly newer (SQLite timestamps have second precision).
+                config_changed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
             )
         )
         await session.flush()
@@ -702,6 +705,84 @@ async def test_update_agent_type_never_regenerates_plan(
     assert plan.plan_steps[0]["name"] == "Previous Step"
     assert plan.agent_config_hash == "previous-hash"
     assert plan.generation_error is None
+
+
+@pytest.mark.asyncio
+async def test_update_impacting_field_push_marks_plan_staleness(
+    authed_client: AsyncClient, test_engine
+):
+    """A REAL config change stamps config_changed_at; the plan is then stale.
+
+    Staleness is a timestamp comparison — no config-surface traversal on read.
+    """
+    agent_type_id = await _seed_agent_type(
+        test_engine, plan_status=AgentPlanStatus.success
+    )
+
+    before = await authed_client.get(f"/api/v1/agents/types/{agent_type_id}")
+    assert before.status_code == 200, before.text
+    assert before.json()["plan_stale"] is False
+
+    resp = await authed_client.put(
+        f"/api/v1/agents/types/{agent_type_id}",
+        json={"system_instruction": "Always verify the booking total."},
+    )
+    assert resp.status_code == 200, resp.text
+
+    after = await authed_client.get(f"/api/v1/agents/types/{agent_type_id}")
+    assert after.status_code == 200, after.text
+    assert after.json()["plan_stale"] is True
+
+    async with _api_session_factory(test_engine)() as session:
+        changed_at = (
+            await session.execute(
+                select(AgentType.config_changed_at).where(
+                    AgentType.id == agent_type_id
+                )
+            )
+        ).scalar_one()
+    from app.services.agents.config_change_service import AgentConfigChangeService
+
+    assert AgentConfigChangeService.as_utc(changed_at) > datetime(
+        2026, 1, 1, tzinfo=timezone.utc
+    )
+
+
+@pytest.mark.asyncio
+async def test_update_non_impacting_field_does_not_mark(
+    authed_client: AsyncClient, test_engine
+):
+    """Renaming an agent is NOT an impacting change — no false staleness."""
+    agent_type_id = await _seed_agent_type(
+        test_engine, plan_status=AgentPlanStatus.success
+    )
+    async with _api_session_factory(test_engine)() as session:
+        before = (
+            await session.execute(
+                select(AgentType.config_changed_at).where(
+                    AgentType.id == agent_type_id
+                )
+            )
+        ).scalar_one()
+
+    resp = await authed_client.put(
+        f"/api/v1/agents/types/{agent_type_id}",
+        json={"name": f"renamed-{uuid.uuid4().hex[:8]}"},
+    )
+    assert resp.status_code == 200, resp.text
+    after_get = await authed_client.get(f"/api/v1/agents/types/{agent_type_id}")
+    assert after_get.status_code == 200, after_get.text
+    assert after_get.json()["plan_stale"] is False
+
+    async with _api_session_factory(test_engine)() as session:
+        after = (
+            await session.execute(
+                select(AgentType.config_changed_at).where(
+                    AgentType.id == agent_type_id
+                )
+            )
+        ).scalar_one()
+    assert after == before
 
 
 @pytest.mark.asyncio

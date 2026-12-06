@@ -163,6 +163,12 @@ flowchart LR
 - **Instance-independent** — the resume target is chosen by ability to load the paused turn, so a restart, a rolling deploy, or an extra replica never strands a waiting operator.
 - **No new trust** — the relay reuses the existing mTLS and signed-tenant-header contract through the shared internal egress; the hub still never signs and never reads the database.
 
+## Result Envelope Relay on Delegation
+
+A delegated hand-off carries the child's **result envelope plus its declared result type** — status, declared type, payload, contract reference, validation status — so the parent step and the optimizer can tell a parseable payload from free text without guessing. Control Center validates the child's input contract before the delegated step runs; routing, tool namespacing, and per-call token injection are unchanged.
+
+The hub relays the envelope **byte-identical** and never inspects payload semantics — recognising the envelope's shape well enough to relay it is its only awareness. It holds no contract logic, gains no data access, mints no signatures, and remains a forward-only receiver.
+
 ## Authentication Paths
 
 Communication Hub accepts agents through parallel authentication paths that converge at the same MCP proxy layer:

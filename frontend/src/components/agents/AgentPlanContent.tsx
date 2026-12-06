@@ -48,7 +48,9 @@ const AgentPlanContent: React.FC<AgentPlanContentProps> = ({
   const isFailed =
     plan.generation_status === 'failed' || plan.generation_status === 'pending'
 
-  if (isFailed) {
+  // A failed attempt PRESERVES the last successful steps, so keep rendering
+  // them; only a failure with nothing to show degrades to the alert.
+  if (isFailed && plan.plan_steps.length === 0) {
     return (
       <Alert severity="warning">
         <Typography variant="subtitle2" gutterBottom>

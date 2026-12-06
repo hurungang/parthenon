@@ -6,11 +6,13 @@ Supports field types:
 - number: must be numeric (int, float, or string that can be parsed)
 - boolean: must be bool or string "true"/"false"
 - date: must be a parseable date string
+- datetime: must be a parseable date+time string
 - enum: value must be in the allowed list
 """
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -24,6 +26,8 @@ FIELD_TYPE_TEXT = "text"
 FIELD_TYPE_NUMBER = "number"
 FIELD_TYPE_BOOLEAN = "boolean"
 FIELD_TYPE_DATE = "date"
+FIELD_TYPE_DATETIME = "datetime"
+FIELD_TYPE_CHILD = "child"
 FIELD_TYPE_ENUM = "enum"
 
 VALID_FIELD_TYPES = {
@@ -32,17 +36,28 @@ VALID_FIELD_TYPES = {
     FIELD_TYPE_NUMBER,
     FIELD_TYPE_BOOLEAN,
     FIELD_TYPE_DATE,
+    FIELD_TYPE_DATETIME,
+    FIELD_TYPE_CHILD,
     FIELD_TYPE_ENUM,
 }
 
 
 class SchemaValidationService:
-    """Validates payload dictionaries against data type schema field definitions."""
+    """Validates payload dictionaries against data type schema field definitions.
+
+    Supports the full guided field model: primitives, lists (``is_list``) and
+    one level of child data type references (``type == "child"``). Child
+    fields are resolved through the ``child_fields_resolver`` the caller
+    provides (Control Center callers pass a DB-backed resolver keyed by the
+    child data type id); when no resolver is supplied, child fields are
+    shape-checked as objects but their contents are not recursed into.
+    """
 
     def validate(
         self,
         payload: dict[str, Any],
         fields: list[dict[str, Any]],
+        child_fields_resolver: Callable[[str], list[dict[str, Any]] | None] | None = None,
     ) -> ValidationResult:
         """Validate a payload against a list of data type field definitions.
 
@@ -50,9 +65,31 @@ class SchemaValidationService:
             payload: The field_values dict from the agent output.
             fields: List of field definitions from AgentDataType.fields.
                 Each field must have at least ``name`` and ``type`` keys.
+            child_fields_resolver: Optional callable mapping a child data
+                type id to that child's field definitions, enabling
+                recursion into ``child`` fields (one level).
 
         Returns:
             ValidationResult with valid flag and list of field-level errors.
+        """
+        errors = self._validate_fields(
+            payload, fields, prefix="", resolver=child_fields_resolver, depth=0
+        )
+        return ValidationResult(valid=len(errors) == 0, errors=errors)
+
+    def _validate_fields(
+        self,
+        payload: dict[str, Any],
+        fields: list[dict[str, Any]],
+        *,
+        prefix: str,
+        resolver: Callable[[str], list[dict[str, Any]] | None] | None,
+        depth: int,
+    ) -> list[FieldError]:
+        """Validate a payload dict against field definitions.
+
+        ``prefix`` qualifies error field names for nested rows
+        (e.g. ``flights[0]``); ``depth`` guards against runaway recursion.
         """
         errors: list[FieldError] = []
 
@@ -60,6 +97,8 @@ class SchemaValidationService:
             field_name = field_def.get("name", "")
             field_type = field_def.get("type", "")
             required = field_def.get("required", True)
+            is_list = bool(field_def.get("is_list"))
+            qualified = f"{prefix}.{field_name}" if prefix else field_name
 
             if not field_name:
                 continue
@@ -67,7 +106,7 @@ class SchemaValidationService:
             if field_type not in VALID_FIELD_TYPES:
                 errors.append(
                     FieldError(
-                        field=field_name,
+                        field=qualified,
                         message=f"Unknown field type '{field_type}'",
                     )
                 )
@@ -80,18 +119,90 @@ class SchemaValidationService:
                 if required:
                     errors.append(
                         FieldError(
-                            field=field_name,
+                            field=qualified,
                             message=f"Required field '{field_name}' is missing",
                         )
                     )
                 continue
 
-            # Validate type
-            type_error = self._validate_field_type(field_name, value, field_def)
+            # Lists: every row validated against the field's own type, with
+            # a row-qualified error path (``flights[0].fare``).
+            if is_list:
+                if not isinstance(value, list):
+                    errors.append(
+                        FieldError(
+                            field=qualified,
+                            message=f"Field '{field_name}' must be a list, got {type(value).__name__}",
+                        )
+                    )
+                    continue
+                for index, row in enumerate(value):
+                    row_name = f"{qualified}[{index}]"
+                    row_error = self._validate_row(
+                        row, field_def, field_name, row_name, resolver, depth
+                    )
+                    if row_error:
+                        errors.append(row_error)
+                continue
+
+            # Single value
+            type_error = self._validate_field_type(qualified, value, field_def)
             if type_error:
                 errors.append(type_error)
+            if field_type == FIELD_TYPE_CHILD and isinstance(value, dict):
+                errors.extend(
+                    self._validate_child_object(value, field_def, qualified, resolver, depth)
+                )
 
-        return ValidationResult(valid=len(errors) == 0, errors=errors)
+        return errors
+
+    def _validate_row(
+        self,
+        row: Any,
+        field_def: dict[str, Any],
+        field_name: str,
+        row_name: str,
+        resolver: Callable[[str], list[dict[str, Any]] | None] | None,
+        depth: int,
+    ) -> FieldError | None:
+        """Validate one list row against the field's type."""
+        field_type = field_def.get("type", "")
+        if field_type == FIELD_TYPE_CHILD:
+            if not isinstance(row, dict):
+                return FieldError(
+                    field=row_name,
+                    message=f"List '{field_name}' must contain objects, got {type(row).__name__}",
+                )
+            child_errors = self._validate_child_object(row, field_def, row_name, resolver, depth)
+            return child_errors[0] if child_errors else None
+        return self._validate_field_type(row_name, row, field_def)
+
+    def _validate_child_object(
+        self,
+        value: dict[str, Any],
+        field_def: dict[str, Any],
+        qualified: str,
+        resolver: Callable[[str], list[dict[str, Any]] | None] | None,
+        depth: int,
+    ) -> list[FieldError]:
+        """Validate a child object against the child data type's fields.
+
+        The product model allows ONE level of child nesting: if the child's
+        own fields reference further children, they are reported as errors
+        rather than recursed (depth guard). A missing/unresolvable child
+        definition is skipped — fail-open, matching the MCP input validator.
+        """
+        if depth >= 1 or resolver is None:
+            return []
+        child_id = field_def.get("child_data_type_id")
+        if not child_id:
+            return []
+        child_fields = resolver(str(child_id))
+        if not child_fields:
+            return []
+        return self._validate_fields(
+            value, child_fields, prefix=qualified, resolver=resolver, depth=depth + 1
+        )
 
     def _validate_field_type(
         self,
@@ -117,6 +228,9 @@ class SchemaValidationService:
 
         elif field_type == FIELD_TYPE_DATE:
             return self._validate_date(field_name, value)
+
+        elif field_type == FIELD_TYPE_DATETIME:
+            return self._validate_datetime(field_name, value)
 
         elif field_type == FIELD_TYPE_ENUM:
             return self._validate_enum(field_name, value, field_def)
@@ -153,6 +267,36 @@ class SchemaValidationService:
         return FieldError(
             field=field_name,
             message=f"Value for '{field_name}' must be a boolean, got {type(value).__name__}",
+        )
+
+    def _validate_datetime(
+        self, field_name: str, value: Any
+    ) -> FieldError | None:
+        """Validate that a value is a parseable date+time string."""
+        if isinstance(value, str):
+            for fmt in (
+                "%Y-%m-%dT%H:%M",  # datetime-local picker format
+                "%Y-%m-%dT%H:%M:%S",
+                "%Y-%m-%dT%H:%M:%S%z",
+                "%Y-%m-%dT%H:%M:%S.%f",
+                "%Y-%m-%dT%H:%M:%S.%f%z",
+                "%Y-%m-%d %H:%M",
+                "%Y-%m-%d %H:%M:%S",
+            ):
+                try:
+                    datetime.strptime(value, fmt)
+                    return None
+                except ValueError:
+                    continue
+            return FieldError(
+                field=field_name,
+                message=f"Value for '{field_name}' is not a valid date and time string",
+            )
+        if isinstance(value, datetime):
+            return None
+        return FieldError(
+            field=field_name,
+            message=f"Value for '{field_name}' must be a string, got {type(value).__name__}",
         )
 
     def _validate_date(

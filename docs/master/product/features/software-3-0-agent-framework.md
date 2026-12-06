@@ -10,6 +10,7 @@ Parthenon is positioned as a **Software 3.0 agent framework**: when an agent pro
 - Reduce cost: target ≥ 70% reduction in model token spend for compiled-workflow executions versus the pre-compilation baseline.
 - Deliver repeatability: 100% output parity between verified script runs and their verification reference on identical inputs.
 - Reduce latency: measurable end-to-end speed-up (target ≥ 50%) for compiled workflows.
+- Honest automation claims: a workflow is declared fully scriptable only when every boundary returns typed data — never across a text or markdown boundary that still needs a model to interpret it.
 - Preserve trust and safety: zero security-policy violations attributable to scripts, and 100% of fallback events carry a recorded reason.
 
 ## 3. Users & Personas
@@ -31,6 +32,7 @@ Parthenon is positioned as a **Software 3.0 agent framework**: when an agent pro
 - As a workspace administrator, I want all workflow plan authoring — implementation plans, optimized plans, and Skill/SOP drafts — to use my workspace's approved authoring model, so that plan quality never depends on a small runtime model, and each workspace controls its own choice.
 - As a plan reviewer, I want plan steps that are backed by scripts to link to those scripts, so that I can review their content and lineage during plan review.
 - As a plan reviewer, I want each plan step marked as scriptable or model-backed, so that I can see which parts of a workflow will run deterministically.
+- As a business owner, I want a "fully scriptable" verdict only when it is really true, so that I am never promised model-free execution across a hand-off that still needs a model to interpret.
 - As a business owner, I want execution records to show provenance (script run vs model run, with version and fallback reasons), so that cost and behaviour reporting is credible.
 
 ## 5. Acceptance Criteria
@@ -40,6 +42,7 @@ Parthenon is positioned as a **Software 3.0 agent framework**: when an agent pro
 - When an agent generates an implementation plan for a workflow, the system also attempts to generate a candidate deterministic bridge script covering the tool-call sequence (query a tool, transform/filter results, feed the next tool, delegate judgment or summarization to model-backed steps).
 - Candidate scripts are derived from the implementation plan and/or the observed tool-call sequence of a successful model-driven execution.
 - At plan time, each step is marked as scriptable (deterministic tool calls plus local data transformation) or model-backed (semantic bridging, decision judgment, or interactive input).
+- Scriptability follows the **declared result type** at each boundary: a boundary that returns typed data is scriptable, while a boundary that returns text (markdown or free text) is a semantic step and is never scriptable. A workflow may be reported fully scriptable only when every boundary is declared typed.
 - A workflow is compilation-eligible only if the agent determines its steps are scriptable; conversational and interactive agents are never compiled into optimized plans.
 - Implementation plans and optimized plans are authored only by the workspace's approved authoring model, on explicit request — never by the agent type's own runtime model, and never as a side effect of saving an agent or changing its configuration.
 - Conversational agent types are never plan-generated or compiled through the standard plan surface: they expose no implementation-plan generation control and no one-shot Optimize action. Plan authoring and optimization reach them only through the interactive optimization conversation, which authors the plan it works from when none exists yet.
@@ -49,6 +52,9 @@ Parthenon is positioned as a **Software 3.0 agent framework**: when an agent pro
 ### Verification & Promotion
 
 - A candidate script is verified before use: it is compared run-for-run against the model-driven execution's output on identical inputs; only matching executions are promoted to compiled status.
+- Verification is given the reference execution's **actual result and its declared contract**, so the predicted final format and the scriptability verdict are based on the real result rather than an assumption.
+- The result produced by a promoted script is checked against the declared output contract, so a compiled run delivers the same form its contract promises.
+- Step contracts and hand-offs are validated when a plan is generated; plan validation is the binding authority on whether a fully-scripted claim is allowed.
 - Verification evidence (inputs, expected vs actual outputs, comparison outcome) is retained and auditable.
 - Mismatching candidates remain in draft status with a recorded diff so the agent or an operator can repair them.
 - Promoted scripts are versioned; re-verification is required after any repair.
@@ -78,6 +84,7 @@ Parthenon is positioned as a **Software 3.0 agent framework**: when an agent pro
 - Semantic bridge sub-agents (unstructured → structured conversion) can be invoked as steps within a workflow, including inside a compiled script's step sequence.
 - System One decision tools are invocable as workflow steps for judgment-type decisions, with their structured answer and confidence carried into downstream steps.
 - Steps involving semantic bridging or decision tools are marked as model-backed, so operators can see which parts of a compiled run still consume model capacity.
+- Any boundary declared as text is treated as a semantic bridge, because a model must interpret it before the next deterministic step can use it.
 
 ### Security & Identity
 

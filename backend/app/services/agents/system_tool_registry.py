@@ -27,6 +27,7 @@ from app.core.resource_types import (
     RT_AGENT_SKILLS,
     RT_AGENT_SOPS,
     RT_INTEGRATION_MCP_HUB,
+    RT_SYSTEM_DECISION_TOOLS,
 )
 
 #: Four-underscore separator used in canonical ``server____tool`` names.
@@ -1017,6 +1018,8 @@ SKILL_DISPATCHER_TOOL_NAMES: frozenset[str] = frozenset({"load_skill"})
 #
 # UUID allocation (continue the reserved system-tool block, decimal):
 #   00000000-0000-0000-0000-000000000019 .. 00000000-0000-0000-0000-000000000054
+#   00000000-0000-0000-0000-000000000059 .. 00000000-0000-0000-0000-000000000062
+#   (055..058 are reserved for the always-loaded meta tools below)
 
 #: resource spec → (singular, plural, resource_type, create_action, update_action)
 _MANAGEMENT_RESOURCES: tuple[tuple[str, str, str, str, str], ...] = (
@@ -1029,13 +1032,23 @@ _MANAGEMENT_RESOURCES: tuple[tuple[str, str, str, str, str], ...] = (
     ("schedule", "schedules", RT_AGENT_SCHEDULES, "create", "update"),
     ("data_type", "data_types", RT_AGENT_DATA_TYPES, "create", "update"),
     ("mcp_server", "mcp_servers", RT_INTEGRATION_MCP_HUB, "create", "update"),
+    # Decision tools live in the Agents menu alongside agents/skills and are
+    # consumed through the same skill → role → agent model. They were added
+    # after the meta-tool block; their reserved ids continue at 059.
+    ("decision_tool", "decision_tools", RT_SYSTEM_DECISION_TOOLS, "create", "update"),
 )
 
 _management_uuid_counter = 19  # continue after get_execution_log (018)
 
+#: Reserved ids owned by the always-loaded meta tools (055..058).  The
+#: decision-tool family was added later and must not collide with them.
+_RESERVED_META_UUID_INTS: frozenset[int] = frozenset({55, 56, 57, 58})
+
 
 def _next_management_uuid() -> uuid.UUID:
     global _management_uuid_counter
+    while _management_uuid_counter in _RESERVED_META_UUID_INTS:
+        _management_uuid_counter += 1
     value = uuid.UUID(f"00000000-0000-0000-0000-{_management_uuid_counter:012d}")
     _management_uuid_counter += 1
     return value
@@ -1130,6 +1143,19 @@ def _register_management_tools() -> None:
 _register_management_tools()
 
 
+#: `list_decision_tools` doubles as the authoring catalogue: its result carries
+#: the tenant's ENABLED decision models so the assistant can pick a valid
+#: `decision_model_availability_id` without a separate family/tool.
+_decision_list_tool = SystemToolRegistry.get("list_decision_tools")
+if _decision_list_tool is not None:
+    _decision_list_tool.description += (
+        " The result also contains 'enabled_models' — the tenant's enabled "
+        "decision models (availability_id, provider, model_name); use an "
+        "availability_id when creating/updating a decision tool. An empty list "
+        "means no Decision Model Provider/model is enabled for this tenant."
+    )
+
+
 # ── Typed per-family data schemas (generalized enrichment) ──────────────────
 #
 # FIX-20261108 (cc-assistant-management-tool-coverage Phase 3): the former
@@ -1192,7 +1218,7 @@ def _enum_field(values: tuple[str, ...], desc: str) -> dict[str, Any]:
 
 #: Exact enum value lists (mirrors of the SQLAlchemy models — verified by the
 #: registry invariant test against app.db.models).
-_INPUT_TYPES: tuple[str, ...] = ("none", "text", "typed", "conversation")  # AgentInputType
+_INPUT_TYPES: tuple[str, ...] = ("none", "typed", "conversation", "text")  # AgentInputType
 _OUTPUT_TYPES: tuple[str, ...] = ("text", "typed")  # AgentOutputType (simplified vocabulary)
 _IDENTITY_TYPES: tuple[str, ...] = (
     "realm_user",
@@ -1227,6 +1253,8 @@ _TOKEN_FALLBACK_MODES: tuple[str, ...] = (
 _CONVERSATIONAL_VISIBILITY_MODES: tuple[str, ...] = ("enabled", "disabled")
 _CONVERSATIONAL_CONTINUATION_POLICIES: tuple[str, ...] = ("allow",)
 _TARGET_TYPES: tuple[str, ...] = ("agent",)  # JobTargetType
+_DECISION_TOOL_STATUSES: tuple[str, ...] = ("draft", "active", "disabled")  # DecisionToolStatus
+_DECISION_QUESTION_TYPES: tuple[str, ...] = ("choice", "score", "noul")  # DecisionQuestionType
 
 _ID_OR_NAME = "(accepts a UUID or the entity's exact name, tenant-scoped; unknown value fails with 404 and no partial write)"
 
@@ -1536,8 +1564,13 @@ _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
                 f"URL-safe slug, unique per tenant (create only; REQUIRED at create; immutable after create). Pattern: {_SLUG_PATTERN_HINT}."
             ),
             "fields": _objlist(
-                "Typed field definitions (each: name, type one of string/number/boolean/date/enum, "
-                "required, enum values when type=enum). At least one field; duplicate field names rejected. REQUIRED at create."
+                "Typed field definitions (each: name, type one of string/number/boolean/date/datetime/enum, "
+                "required, enum values when type=enum). At least one field; duplicate field names rejected. REQUIRED at create. "
+                "Date/time CONTRACT: date fields are stored AND displayed by the UI in the FIXED format "
+                "YYYY-MM-DD (date picker); datetime fields are stored as YYYY-MM-DDTHH:MM and displayed "
+                "YYYY-MM-DD HH:mm (date+time picker). The UI, database and agents all use these exact "
+                "formats — when writing field descriptions, examples or instructions, always state dates "
+                "in YYYY-MM-DD and date-times in YYYY-MM-DD HH:mm; NEVER use locale formats like DD/MM/YYYY."
             ),
         },
         "required_create": ("slug", "fields"),
@@ -1555,6 +1588,88 @@ _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
         "required_create": ("slug", "base_url"),
         "create_only": ("slug",),
         "merge": (),
+    },
+    "decision_tool": {
+        "fields": {
+            "purpose": _s(
+                "What this decision tool judges, in plain language. Drives the "
+                "auto-generated tool description that skills/agents/MCP clients see."
+            ),
+            "input_data_type_id": _s(
+                f"Agent Data Type for the input contract {_ID_OR_NAME}. REQUIRED "
+                "for an enabled tool (the tool is not ready without both types)."
+            ),
+            "output_data_type_id": _s(
+                f"Agent Data Type for the typed output contract {_ID_OR_NAME}. "
+                "REQUIRED for an enabled tool; when no manual 'questions' are "
+                "supplied, one question is derived 1:1 from each output field."
+            ),
+            "state_preset": _obj_field(
+                "Optional mapping of state keys to input properties: "
+                "{state_key: {source: 'input', key: '<input data type field>'}}. "
+                "With no mapping a key resolves 1:1 to the same-named input field."
+            ),
+            "act_threshold": {
+                "type": "number",
+                "description": "Confidence at or above which the caller may act automatically (0–1; default 0.9; must be ≥ confirm_threshold).",
+            },
+            "confirm_threshold": {
+                "type": "number",
+                "description": "Confidence at or above which the caller should confirm before acting (0–1; default 0.7).",
+            },
+            "decision_model_availability_id": _s(
+                "Enabled decision model availability id — REQUIRED in practice. "
+                "Get it from list_decision_tools' 'enabled_models' list "
+                "(provider enabled AND model enabled); a model name is also "
+                "accepted when it uniquely matches an enabled model."
+            ),
+            "status": _enum_field(
+                _DECISION_TOOL_STATUSES,
+                "Lifecycle status (default active). A draft/disabled tool may omit the data types; an enabled tool cannot.",
+            ),
+            "enabled": _bool_field(
+                "Whether the tool is enabled for use (default true). Enabling requires both input and output data types."
+            ),
+            "questions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "question_key": _s("REQUIRED unique key for this question (matches the output field it answers)."),
+                        "question_type": _enum_field(
+                            _DECISION_QUESTION_TYPES,
+                            "choice = pick an option; score = ordered rubric score; noul = binary numeric judgment.",
+                        ),
+                        "instructions": _s("Question text / instructions the model evaluates."),
+                        "criteria_options": {
+                            "type": ["object", "array", "null"],
+                            "description": (
+                                "choice → object mapping option key → description; score → ordered "
+                                "rubric list; noul → omit/null. Questions are optional: when omitted "
+                                "they are derived 1:1 from the output data type at execution time."
+                            ),
+                        },
+                        "is_required": _bool_field("Whether an answer is required (default true)."),
+                        "ordering": {"type": "integer", "description": "Position in the ordered question list (default follows array order)."},
+                    },
+                    "required": ["question_key"],
+                    "additionalProperties": False,
+                },
+                "description": (
+                    "Optional manual question set. When omitted, questions are derived 1:1 "
+                    "from the output data type's fields. On update the provided list "
+                    "REPLACES the manual question set."
+                ),
+            },
+        },
+        "required_create": (),
+        "merge": (),
+        "update_note": (
+            "Decision-tool NAME is immutable after create. A decision tool is only "
+            "useful when enabled AND both input/output data types are set; bind it to "
+            "a SKILL (by 'decision____<name>' or its virtual tool id) so roles/agents "
+            "can reach it."
+        ),
     },
 }
 

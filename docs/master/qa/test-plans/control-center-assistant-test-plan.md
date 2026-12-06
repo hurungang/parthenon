@@ -66,21 +66,29 @@ workflows (unchanged).
 
 ### 3. Confirmation-Before-Write (Conversational HITL)
 - `human_intervene` is exposed to the assistant as a meta tool (registry set and schema), with no permission-parity leakage and no management duplicate.
-- Every write is preceded by a confirmation preview in the canonical markdown table form (`| Field | Value |` with a bold title), so the user can reject or correct before anything is written.
+- Every write is preceded by a confirmation preview in the canonical markdown table form (a bold title plus `| Field | Value |` followed by the mandatory GFM delimiter row `|-------|-------|`), so the user can reject or correct before anything is written. Previews authored before the delimiter requirement render correctly too (the markdown renderer inserts the missing delimiter).
 - Approval resumes the same conversation turn and then performs the real management dispatch; the created resource is verified through the REST API.
 - The inline approval card supports an expand action that renders the full-width preview table with the same approve/deny handlers; collapse restores the working inline card.
 - An operator-less timeout returns an explicit "not executed" result and ends the turn bounded — it never silently proceeds with the write.
 - The turn timeout stays armed while a confirmation is pending (re-armed on the pending intervention) and still fires for unanswered confirmations.
+- A pending confirmation stays answerable for the tenant confirmation window (default **24 hours**; `conversation_turn_resume_ttl_seconds`). Approving any time inside the window resumes the paused turn directly.
+- The expiry is surfaced proactively: the card shows a remaining-time countdown and the dialog re-checks every minute, so an expired confirmation is shown without waiting for a click.
+- On expiry the confirmation is marked expired, its approve/deny controls and inputs are disabled, and the operator gets **Cancel the work** and **Reevaluate again**. Re-evaluating tells the assistant the old approval timed out and asks it to verify current state before raising a fresh preview — never a blind replay.
+- An expired pause never permanently blocks the chat: the WebSocket pending-intervention gate re-checks persisted activity and self-heals when the pause is terminal/expired.
 - A pending approval survives a reconnect and a CC/CH/AR restart (durable resume index + checkpoint), applies its write exactly once, and ends with one reason-keyed terminal outcome when it truly cannot continue — see [Resumable Turns](resumable-turn-test-plan.md).
 
 **Test files:**
 - [backend/tests/integration/test_assistant_meta_tools.py](../../../../backend/tests/integration/test_assistant_meta_tools.py)
 - [backend/tests/communication_hub/test_fix_20261031_133253_confirm_before_write.py](../../../../backend/tests/communication_hub/test_fix_20261031_133253_confirm_before_write.py)
+- [backend/tests/communication_hub/test_intervention_pending_gate.py](../../../../backend/tests/communication_hub/test_intervention_pending_gate.py)
+- [backend/tests/unit/test_human_intervene_persists_activity.py](../../../../backend/tests/unit/test_human_intervene_persists_activity.py)
+- [frontend/src/__tests__/ConversationDialog.resumeRecovery.test.tsx](../../../../frontend/src/__tests__/ConversationDialog.resumeRecovery.test.tsx)
 - [backend/tests/agent_runtime/test_fix_20261031_133253_conversational_hitl.py](../../../../backend/tests/agent_runtime/test_fix_20261031_133253_conversational_hitl.py)
 - [backend/tests/agent_runtime/test_fix_20261031_133253_intervention_wait_bound.py](../../../../backend/tests/agent_runtime/test_fix_20261031_133253_intervention_wait_bound.py)
 - [frontend/src/__tests__/InlineInterventionDialog.test.tsx](../../../../frontend/src/__tests__/InlineInterventionDialog.test.tsx)
 - [frontend/src/__tests__/InlineInterventionDialog.expand.test.tsx](../../../../frontend/src/__tests__/InlineInterventionDialog.expand.test.tsx)
 - [frontend/src/__tests__/ConversationDialog.intervention.test.tsx](../../../../frontend/src/__tests__/ConversationDialog.intervention.test.tsx)
+- [frontend/src/__tests__/MarkdownRenderer.tables.test.tsx](../../../../frontend/src/__tests__/MarkdownRenderer.tables.test.tsx)
 - [frontend/src/__tests__/useChatSession.intervention.test.ts](../../../../frontend/src/__tests__/useChatSession.intervention.test.ts)
 
 ### 4. Per-Tenant Assistant Model Configuration

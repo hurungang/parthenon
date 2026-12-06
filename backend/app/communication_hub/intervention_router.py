@@ -242,6 +242,7 @@ class InterventionRouter:
             "agent_type": content.get("agent_type") or (metadata or {}).get("agent_type"),
             "delegation_depth": content.get("delegation_depth", 0),
             "conversation_session_id": str(content.get("conversation_session_id", "")),
+            "expires_at": content.get("expires_at"),
         }
         # Optional optimization live-test approval block: the exact operation
         # list, its ledger id and expiry, so the chat renders the approval card
@@ -265,6 +266,7 @@ class InterventionRouter:
             "agent_type": db_record.get("agent_name"),
             "delegation_depth": db_record.get("delegation_depth", 0),
             "conversation_session_id": str(db_record.get("conversation_session_id", "")),
+            "expires_at": db_record.get("expires_at"),
         }
         # Re-surface a live-test approval identically after a reconnect: the
         # pending read carries the ledger projection (operations + expiry).

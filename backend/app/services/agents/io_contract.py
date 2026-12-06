@@ -847,6 +847,8 @@ def _render_type(prop: Mapping[str, Any], children: Mapping[str, Any]) -> str:
         return "object"
     if prop.get("format") == "date":
         return "date"
+    if prop.get("format") == "date-time":
+        return "datetime"
     if isinstance(prop.get("enum"), list):
         return "enum"
     return str(prop.get("type") or "string")

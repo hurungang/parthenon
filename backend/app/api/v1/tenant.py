@@ -141,8 +141,8 @@ class TenantSettingsRead(BaseModel):
     is_root: bool = False
     # Answerable window for a paused conversational turn (seconds). A pause has
     # to be answered within this horizon; tenants may override the platform
-    # default (900 = 15 minutes). Always resolved/clamped (minimum 30).
-    conversation_turn_resume_ttl_seconds: int = 900
+    # default (86400 = 24 hours). Always resolved/clamped (minimum 30).
+    conversation_turn_resume_ttl_seconds: int = 86400
 
 
 class TenantSettingsUpdate(BaseModel):

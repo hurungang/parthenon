@@ -4,6 +4,8 @@
 
 The skills module defines the execution primitives that agents use to interact with external tools. A Skill is a named, permission-assignable unit that wraps one or more MCP tool calls with an optional `instructions` text; a Standard Operating Procedure (SOP) is a higher-level composition of multiple Skills with explicit sequencing logic and its own `instructions` text. The module provides REST endpoints for managing Skill and SOP records (including role membership management), AI-assisted workflow generation and preview for both Skill and SOP authoring, a Skill Executor for MCP tool invocation, and a SOP Orchestrator for ordered multi-step execution. SOP steps use `target_agent_type_id` for agent-delegation steps and `step_config` for per-step configuration; step types are `skill_invocation` and `agent_delegation`.
 
+A **skill dispatcher** exposes `load_skill` / `use_skill_tool` as stable system tools (always present) and routes them through Control Center internal dispatch endpoints. The dispatcher validates the binding, appends the skill's tool schema, applies the structural permission check and executes through the existing skill/tool paths, so skill-bound tool schemas can be excluded from the per-turn preload without losing access.
+
 ---
 
 ## Key Components
@@ -64,6 +66,11 @@ The skills module defines the execution primitives that agents use to interact w
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
+| `SkillsDispatchRouter` | router | `POST /internal/skills/load` and `POST /internal/skills/invoke-tool` — binding validation, schema appendix, structural permission, execution via existing paths | `backend/app/api/v1/internal/skills_dispatch.py` |
+| `load_skill` / `use_skill_tool` / `SKILL_DISPATCHER_TOOL_NAMES` | system tools / constant | Stable dispatcher tools always in the toolset; Communication Hub routes them via the registry endpoint map | `backend/app/services/agents/system_tool_registry.py` |
+| `get_inherent_skill_definition` / `get_inherent_skill_tool_schemas` / `get_inherent_skill_instructions` | functions | Inherent-skill lookups for the dispatcher and auto-load injection | `backend/app/services/agents/builtin_skills.py` |
+| Skill-bound schema exclusion (`get_agent_context`) | logic | Removes skill-bound tool schemas from preload (dispatcher + meta + management tools + orphans stay); auto-loads inherent skills on optimization runs | `backend/app/api/v1/internal/agent_data.py` |
+| `_command_skill_instructions` | function | Injects full inherent-skill instructions into command-run missions | `backend/app/services/agents/runtime_executor.py` |
 | `SkillRouter` | router | Skill CRUD + role membership endpoints; eager-loads `tool_bindings`; guarded by `require_permission(RT_SKILL, action)` | `backend/app/api/v1/skills.py` |
 | `skills` | module | Skill and SOP API module surface where SOP-derived A2A permission fields are persisted and exposed | `backend/app/api/v1/skills.py` |
 | `SopRouter` | router | SOP CRUD + step management + role membership endpoints; guarded by `require_permission(RT_SKILL, action)` | `backend/app/api/v1/sops.py` |

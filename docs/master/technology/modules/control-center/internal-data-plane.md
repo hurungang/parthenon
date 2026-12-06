@@ -63,6 +63,8 @@ These routes are CH-only, service-certificate gated, and require a signed intern
 - **Tenant-aware dispatch:** all internal data-plane calls carry HMAC-signed `X-Internal-Tenant-*` headers minted by Control Center and forwarded (never re-signed) by CH/AR. A missing/stale/invalid set fails closed.
 - **Single transaction boundaries:** the answer-advance and the exactly-once applied marker commit with their writes; the outcome turn and terminal transition commit together (guarded by `outcome_turn_id`).
 - **No cross-service DB access:** CH and AR never connect to PostgreSQL; every read/write on this plane is performed by a CC handler or the reaper's own session.
+- **Contract ownership:** only CC resolves contracts; AR receives a read-only snapshot on the agent-context payload and reports envelope facts on completion. The pure `io_contract` module is shared read-only and holds no datastore access.
+- **Input validation before enqueue:** typed submissions (in-product and third-party) and A2A delegation requests are validated against the resolved input contract on this plane; invalid input returns field-level errors and starts no session.
 - **Allowlist denials are audited** with endpoint and caller metadata; unknown callers are denied by default.
 
 ---
@@ -89,13 +91,16 @@ These routes are CH-only, service-certificate gated, and require a signed intern
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `InternalAgentDataRouter` | router | Internal runtime context and model/session reference endpoints | `backend/app/api/v1/internal/agent_data.py` |
-| `get_agent_context` | endpoint | Effective runtime payload: allowed tools, bindings, guardrail snapshot, model identifiers, inherent skills, optimization mode | `backend/app/api/v1/internal/agent_data.py` |
-| `AgentContextResponse` | schema | Internal context response model | `backend/app/api/v1/internal/agent_data.py` |
+| `get_agent_context` | endpoint | Effective runtime payload: allowed tools, bindings, guardrail snapshot, resolved contract snapshot (declared result type + input/output schemas with one-level children), model identifiers, inherent skills, optimization mode | `backend/app/api/v1/internal/agent_data.py` |
+| `AgentContextResponse` | schema | Internal context response model; gains the contract snapshot and keeps deprecated `output_json_schema`/`output_schema_prompt` aliases derived from it | `backend/app/api/v1/internal/agent_data.py` |
+| `_output_contract_aliases` / `_resolve_child_data_types` / `_build_agent_delegation_tool_definition` | functions | Deprecated alias derivation, one-level child resolution, and delegation tool input schema resolved from the input contract | `backend/app/api/v1/internal/agent_data.py` |
 | `InternalSessionDataRouter` | router | Session, conversation, activity, resume, permission and A2A coordination endpoints | `backend/app/api/v1/internal/session_data.py` |
-| `update_session_status` | endpoint | Terminal session outcomes including guardrail stop reasons | `backend/app/api/v1/internal/session_data.py` |
+| `update_session_status` | endpoint | Terminal session outcomes including guardrail stop reasons; persists envelope facts (declared result type, validation status, envelope payload) on completed/failed transitions | `backend/app/api/v1/internal/session_data.py` |
 | `LogExecutionEventRequest` | schema | Structured guardrail decision/counter log payload | `backend/app/api/v1/internal/session_data.py` |
-| `post_session_result` | endpoint | Execution completion result persistence | `backend/app/api/v1/internal/session_data.py` |
-| `prepare_a2a_request` | endpoint | A2A preparation/delegation enqueue and parent/child linkage | `backend/app/api/v1/internal/session_data.py` |
+| `post_session_result` | endpoint | Execution completion result persistence; persists envelope facts and the repository content type | `backend/app/api/v1/internal/session_data.py` |
+| `prepare_a2a_request` | endpoint | A2A preparation/delegation enqueue and parent/child linkage; validates delegated input against the child's resolved input contract before preparing the run | `backend/app/api/v1/internal/session_data.py` |
+| `SessionResponse` / `get_session` | schema / endpoint | Session metadata read; carries the persisted `delegation_depth` and envelope facts (declared result type, validation status) | `backend/app/api/v1/internal/session_data.py` |
+| `SessionResultRequest` / `SessionStatusUpdateRequest` | schemas | Completion payloads; gain declared result type, validation status and envelope payload | `backend/app/api/v1/internal/session_data.py` |
 | `record_tool_calls` | endpoint | Persists `RuntimeToolCall` batches reported by AR | `backend/app/api/v1/internal/session_data.py` |
 | `prepare_conversation_turn` / `append_conversation_turn` | endpoints | Conversation turn persistence + activity transitions | `backend/app/api/v1/internal/session_data.py` |
 | `upsert_conversation_activity` / `get_conversation_activity` / `touch_conversation_activity` | endpoints | Activity write / hydration / heartbeat | `backend/app/api/v1/internal/session_data.py` |
@@ -148,3 +153,5 @@ These routes are CH-only, service-certificate gated, and require a signed intern
 | `test_human_intervene_persists_activity` | unit test | A pause persists `waiting_for_human` with the pending intervention | `backend/tests/unit/test_human_intervene_persists_activity.py` |
 | `test_internal_intervene_respond` | integration test | Answer path advances the resume record and dispatches once | `backend/tests/integration/test_internal_intervene_respond.py` |
 | `test_service_auth` | integration test | Service certificate enforcement across internal routes | `backend/tests/integration/test_service_auth.py` |
+| `test_session_envelope_persistence` / `test_result_envelope_read_paths` | test modules | Envelope facts persisted on completion and exposed by session/output/repository reads | `backend/tests/api/v1/internal/test_session_envelope_persistence.py`, `test_result_envelope_read_paths.py` |
+| `test_agent_context_contract_snapshot` | test module | Contract snapshot on the context endpoint (child expansion, legacy aliases, conversational, no secrets) | `backend/tests/api/v1/internal/test_agent_context_contract_snapshot.py` |

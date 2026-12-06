@@ -1,7 +1,6 @@
 """Unit tests for PlanGenerationService.
 
 Covers:
-- _compute_config_hash: deterministic, changes when config changes
 - _parse_plan_steps: happy path JSON parsing, fallback step on invalid input
 - generate_plan happy path: mocked _resolve_graph + _invoke_llm → success plan
 - generate_plan non-blocking failure: _invoke_llm exception caught, failed status
@@ -53,10 +52,10 @@ def _make_agent_type(
     at.model_id = model_id
     at.sop_bindings = []
     at.skill_bindings = []
-    # Mock SQLAlchemy instance state (used by _compute_config_hash to detect unloaded relations)
-    instance_state = MagicMock()
-    instance_state.unloaded = set()
-    at._sa_instance_state = instance_state
+    at.updated_at = datetime.now(timezone.utc)
+    at.input_data_type_id = None
+    at.output_data_type_id = None
+    at.config_changed_at = datetime.now(timezone.utc)
     return at
 
 
@@ -80,12 +79,22 @@ def _make_mock_plan(
     return plan
 
 
+def _mock_execute_result(*, scalar_one_or_none: object = None) -> MagicMock:
+    """Mock execute() result whose ``.all()`` / ``.scalars()`` are consumable."""
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = scalar_one_or_none
+    result.all.return_value = []
+    scalars = MagicMock()
+    scalars.all.return_value = []
+    scalars.__iter__.return_value = iter([])
+    result.scalars.return_value = scalars
+    return result
+
+
 def _mock_db_no_existing_plan() -> AsyncMock:
     """DB session mock where no AgentPlan row exists yet."""
     db = AsyncMock()
-    result = AsyncMock()
-    result.scalar_one_or_none.return_value = None
-    db.execute.return_value = result
+    db.execute.return_value = _mock_execute_result()
     db.flush = AsyncMock()
     db.refresh = AsyncMock()
     db.add = MagicMock()
@@ -94,48 +103,6 @@ def _mock_db_no_existing_plan() -> AsyncMock:
 
 def _llm_response_json(steps: list[dict]) -> str:
     return json.dumps(steps)
-
-
-# ── _compute_config_hash ──────────────────────────────────────────────────────
-
-
-def test_compute_config_hash_deterministic():
-    """Same agent type config produces the same hash on repeated calls."""
-    service = PlanGenerationService()
-    at = _make_agent_type(
-        role_id=uuid.UUID("11111111-1111-1111-1111-111111111111"),
-        primary_sop_id=uuid.UUID("22222222-2222-2222-2222-222222222222"),
-        system_instruction="Do the task",
-    )
-    h1 = service._compute_config_hash(at)
-    h2 = service._compute_config_hash(at)
-    assert h1 == h2
-    assert len(h1) == 64  # sha256 hex
-
-
-def test_compute_config_hash_changes_with_instruction():
-    """Hash changes when system_instruction changes."""
-    service = PlanGenerationService()
-    role_id = uuid.uuid4()
-    at1 = _make_agent_type(role_id=role_id, system_instruction="Instruction A")
-    at2 = _make_agent_type(role_id=role_id, system_instruction="Instruction B")
-    assert service._compute_config_hash(at1) != service._compute_config_hash(at2)
-
-
-def test_compute_config_hash_changes_with_role():
-    """Hash changes when role_id changes."""
-    service = PlanGenerationService()
-    at1 = _make_agent_type(role_id=uuid.uuid4(), system_instruction="Same instruction")
-    at2 = _make_agent_type(role_id=uuid.uuid4(), system_instruction="Same instruction")
-    assert service._compute_config_hash(at1) != service._compute_config_hash(at2)
-
-
-def test_compute_config_hash_none_values_handled():
-    """Hash works when role_id and system_instruction are None."""
-    service = PlanGenerationService()
-    at = _make_agent_type(role_id=None, primary_sop_id=None, system_instruction=None)
-    h = service._compute_config_hash(at)
-    assert len(h) == 64
 
 
 # ── _parse_plan_steps ─────────────────────────────────────────────────────────
@@ -392,6 +359,7 @@ async def test_upsert_plan_creates_new_row_when_none_exists():
     db = AsyncMock()
     no_result = MagicMock()
     no_result.scalar_one_or_none.return_value = None
+    no_result.all.return_value = []
     db.execute.return_value = no_result
     db.flush = AsyncMock()
     db.refresh = AsyncMock()
@@ -443,6 +411,7 @@ async def test_upsert_plan_updates_existing_row():
     # Use MagicMock for result — scalar_one_or_none() is synchronous on SQLAlchemy Result
     result_with_plan = MagicMock()
     result_with_plan.scalar_one_or_none.return_value = existing_plan
+    result_with_plan.all.return_value = []
     db.execute.return_value = result_with_plan
     db.flush = AsyncMock()
     db.refresh = AsyncMock()
@@ -765,6 +734,7 @@ async def test_failed_upsert_preserves_previous_successful_plan_fields():
     db = AsyncMock()
     result = MagicMock()
     result.scalar_one_or_none.return_value = existing
+    result.all.return_value = []
     db.execute.return_value = result
     db.flush = AsyncMock()
     db.refresh = AsyncMock()
@@ -845,3 +815,57 @@ def test_enforce_step_types_honours_explicit_entity_refs():
         "tool_call",
         "agent_delegation",
     ]
+
+
+# ── Config-surface coverage (plan staleness) ──────────────────────────────────
+
+
+# ── Push-based plan staleness (O(1) reads) ───────────────────────────────────
+
+
+def test_staleness_flags_are_pure_timestamp_comparisons():
+    """No config traversal: only ``config_changed_at`` vs plan timestamps."""
+    from app.api.v1.agents import _staleness_flags
+    from app.db.models.agents import AgentPlan
+
+    at = AgentType(name="stale-check")
+    at.config_changed_at = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    at.plan = AgentPlan(
+        id=uuid.uuid4(),
+        agent_type_id=uuid.uuid4(),
+        generation_status=AgentPlanStatus.success,
+        generated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    )
+
+    impl_stale, opt_stale = _staleness_flags(
+        at, datetime(2026, 1, 1, tzinfo=timezone.utc)
+    )
+    assert impl_stale is True
+    assert opt_stale is True
+
+    at.plan.generated_at = datetime(2026, 1, 3, tzinfo=timezone.utc)
+    impl_stale, opt_stale = _staleness_flags(
+        at, datetime(2026, 1, 3, tzinfo=timezone.utc)
+    )
+    assert impl_stale is False
+    assert opt_stale is False
+
+    # No optimized plan at all → not stale (nothing to regenerate).
+    assert _staleness_flags(at, None) == (False, False)
+
+
+@pytest.mark.asyncio
+async def test_plan_staleness_uses_a_single_grouped_lookup():
+    """One cheap grouped query — never the removed config-surface traversal."""
+    from app.api.v1.agents import _plan_staleness
+
+    at = AgentType(name="single-query")
+    at.id = uuid.uuid4()
+    at.config_changed_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    db = AsyncMock()
+    db.execute.return_value = _mock_execute_result()
+
+    impl_stale, opt_stale = await _plan_staleness(db, at)
+
+    assert (impl_stale, opt_stale) == (False, False)
+    assert db.execute.await_count == 1

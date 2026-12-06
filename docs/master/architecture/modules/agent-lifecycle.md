@@ -50,7 +50,7 @@ sequenceDiagram
         SE-->>AR: Skill result
         AR->>ELS: Append reasoning step
     end
-    AR->>RS: Persist structured result
+    AR->>RS: Persist result envelope<br/>(status · declared result type · payload · validation)
     AR->>AJQ: Mark session complete
 ```
 
@@ -71,6 +71,9 @@ The Agent Session Queue dispatches the session to the Agent Runtime. Before any 
 1. Validates that the agent identity is explicitly assigned to the agent role (queries `agent_role_identities`).
 2. Calls the Agent Permission Manager to evaluate the role's SOP and Skill assignments and resolve the complete allowed tool set.
 3. Calls the Model Config Service to resolve the provider endpoint and encrypted credentials matching the agent type's `model_id` via the `enabled_models` lookup.
+4. Receives the run's **resolved I/O contract** as a read-only snapshot: the declared result type, the input contract and the output contract from the data type registry, all resolved in Control Center. The snapshot is not re-resolved mid-run, so a data type edited during execution is evaluated consistently for that run.
+
+Structured input is validated against the input contract **before** dispatch — invalid input is rejected with field-level errors and no run starts.
 
 If identity-role validation fails, the session fails immediately with a permission error — no LLM or tool calls are made.
 
@@ -157,11 +160,28 @@ When a **delegated sub-agent** in a non-conversational session calls `human_inte
 7. CC signals resume through CH to AR, which restores the sub-agent's execution with the response value.
 8. The parent agent's delegation loop resumes and emits a `delegation_resumed` event.
 
-Delegation depth is limited to 1 level for non-conversational agents. The **Delegation Depth Guard** in AR blocks sub-agents (depth 1) from further delegation, emitting a `delegation_depth_blocked` event. Conversational agents are not subject to this limit.
+Delegation depth is bounded **only** by the agent type's configured maximum — for conversational and task agents alike. A delegated run inherits its recorded depth from the parent job and may delegate further while `current depth + 1` stays within that configured maximum, so a chain can extend as deep as the operator configured. The **Delegation Depth Guard** in Agent Runtime blocks a call that would exceed the configured limit and emits a `delegation_depth_blocked` event that names the configured limit; there is no platform cap and no forced single level. Cycle detection, the delegated-step budget, the iteration budget, timeouts, and token budgets are unaffected.
 
 ### 6. Result Persistence and Completion
 
-The structured result, full conversation history, and complete execution log are persisted to the Result Store. The Agent Session Queue marks the session as complete. The Agent Instance Dashboard surfaces session status, filtering by state (running / waiting_for_human / completed / failed / cancelled) and time range. See [Agent Instance Dashboard](agent-instance-dashboard.md) and [Execution Logs](execution-logs.md).
+Every completion — success, failure, termination, or conversational turn — yields the **Agent Result Envelope** (status, declared result type, payload, contract reference, validation status). The runtime validates the payload against the output contract and hands the envelope to Control Center, which persists it with its declared result type and validation status alongside the full conversation history and complete execution log; the Agent Session Queue then marks the session as complete. A failed run produces a failed envelope with an error category and no synthesised payload.
+
+```mermaid
+sequenceDiagram
+    participant CC as Control Center
+    participant AR as Agent Runtime
+    participant DB as Platform DB
+
+    CC->>AR: Dispatch session + read-only contract snapshot
+    AR->>AR: Execute · normalize outcome into the envelope
+    AR->>CC: Validate payload against the output contract
+    CC-->>AR: Validation verdict
+    AR->>CC: Persist envelope (status · result type · payload · contract)
+    CC->>DB: Store result with declared type and validation status
+    AR->>CC: Mark session complete
+```
+
+The Agent Instance Dashboard surfaces session status, filtering by state (running / waiting_for_human / completed / failed / cancelled) and time range. See [Agent Instance Dashboard](agent-instance-dashboard.md) and [Execution Logs](execution-logs.md).
 
 ## Conversational Activity & Pause Lifecycle
 

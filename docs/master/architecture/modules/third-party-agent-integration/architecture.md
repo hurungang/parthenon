@@ -39,4 +39,6 @@ flowchart LR
 
 - **Two credential types** — `secret` (server-to-server, may carry an optional end-user token held CH-side) and `publishable` (browser-safe; protected by per-client origin allowlist + rate limit instead of secrecy).
 - **No identity forwarding** — a client credential resolves to `(client → agent type + config)` only; no agent identity token is issued or forwarded on any client path.
+- **Input contract enforced before enqueue** — a typed submission is validated against the agent type's input data type by Control Center; field-level errors are returned to the caller and no session row is created. The client config surface returns the resolved input contract (identity, slug, schema, whether structured input is required).
+- **Envelope-shaped delivery** — the poll surface returns the same **Agent Result Envelope** as the in-product read path (status, declared result type, payload, validation status, error), so an integrator sees exactly the shape a platform user sees, normalised by the same producer.
 - **Governed surface only** — all third-party traffic enters through the Communication Hub; client lifecycle (create / list / revoke) is owned by Control Center and tenant-scoped.

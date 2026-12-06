@@ -250,6 +250,21 @@ async def cancel_intervene_request(
         request = await _store.cancel_request(db=db, request_id=request_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # A cancelled confirmation must also end the paused turn: otherwise the
+    # persisted activity stays `waiting_for_human` and the chat stays blocked.
+    # Idempotent when the turn is already terminal (expired/failed).
+    if request.conversation_session_id is not None:
+        from app.services.conversations.turn_resolution import (
+            REASON_CANCELLED,
+            resolve_unresumable_turn,
+        )
+
+        await resolve_unresumable_turn(
+            db,
+            request.conversation_session_id,
+            reason_code=REASON_CANCELLED,
+            intervene_request_id=request.id,
+        )
     await db.commit()
     # Refresh with eager-loaded response to avoid MissingGreenlet during serialization
     await db.refresh(request, attribute_names=["response"])

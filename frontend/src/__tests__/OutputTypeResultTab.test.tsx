@@ -437,6 +437,19 @@ describe('OutputTypeResultTab', () => {
     expect(screen.getByText(/Declared markdown/)).toBeDefined()
   })
 
+  it('hides the scriptability hint for command runs (not a workflow boundary)', () => {
+    render(
+      <OutputTypeResultTab
+        outputType="text"
+        declaredResultType="text"
+        outputData={{ result: 'Optimization complete — plan re-authored.' }}
+        hideScriptability
+      />,
+    )
+    expect(screen.getByText('Text')).toBeDefined()
+    expect(screen.queryByTestId('scriptability-hint')).toBeNull()
+  })
+
   it('never re-infers the type from the payload when the server declared one', () => {
     // A markdown-looking payload with a declared text type renders as text,
     // not markdown — the declared fact wins.

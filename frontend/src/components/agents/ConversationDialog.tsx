@@ -67,6 +67,7 @@ import { ContentRenderer } from '../ContentRenderer'
 import { MaximizableContent } from '../MaximizableContent'
 import { AgentExecutionDetailsDialog } from './AgentExecutionDetailsDialog'
 import { InlineInterventionDialog } from '../conversations/InlineInterventionDialog'
+import { ExpiredInterventionCard } from '../conversations/ExpiredInterventionCard'
 import { InterventionPendingIndicator } from '../conversations/InterventionPendingIndicator'
 import { ResumeStateChip } from '../conversations/ResumeStateChip'
 import { ResumeTerminalCard } from '../conversations/ResumeTerminalCard'
@@ -875,6 +876,7 @@ export function ConversationDialog({
     cancelIntervention: cancelInterventionRequest,
     currentIntervention: fetchedPendingIntervention,
     pendingInterventions: fetchedPendingList,
+    fetchPending: fetchPendingInterventions,
   } = useConversationIntervention(
     convSessionId,
     sendInterventionResponse,
@@ -899,11 +901,23 @@ export function ConversationDialog({
         agent_type: fetchedPendingIntervention.agent_name ?? undefined,
         delegation_depth: fetchedPendingIntervention.delegation_depth ?? 0,
         conversation_session_id: fetchedPendingIntervention.conversation_session_id ?? '',
+        expires_at: fetchedPendingIntervention.expires_at ?? null,
         live_test: fetchedPendingIntervention.live_test ?? null,
       }
     }
     return null
   }, [interventionRequest, fetchedPendingIntervention])
+
+  // Proactive expiry clock: the confirmation card re-checks once a minute so a
+  // stale "waiting for your input" never lingers until the user clicks it.
+  const [interventionNow, setInterventionNow] = useState(() => Date.now())
+  useEffect(() => {
+    setInterventionNow(Date.now())
+  }, [activeIntervention?.request_id, activeIntervention?.expires_at])
+  useEffect(() => {
+    const timer = window.setInterval(() => setInterventionNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   // Remember every live-test proposal this dialog rendered: after the pause
   // clears (approved / denied / expired) the resolved card still needs the
@@ -1199,16 +1213,24 @@ export function ConversationDialog({
   // stale working status (`using_tool` / `thinking`) with a pending/terminal
   // confirmation must never render as a progressing bubble next to a live-looking
   // dialog: the operator would approve a turn that can no longer continue.
+  const interventionExpiresAtMs = activeIntervention?.expires_at
+    ? Date.parse(activeIntervention.expires_at)
+    : null
+  const interventionExpired =
+    interventionExpiresAtMs != null &&
+    Number.isFinite(interventionExpiresAtMs) &&
+    interventionExpiresAtMs <= interventionNow
   const interventionIsLive =
-    interventionRequest != null ||
-    chatStatus?.kind === 'waiting_for_human' ||
-    pendingIntervention
-  // Suppress every working indicator when a confirmation exists (or the turn is
-  // terminal) but no live pause backs it — there is nothing progressing.
+    !interventionExpired &&
+    (interventionRequest != null ||
+      fetchedPendingIntervention != null ||
+      chatStatus?.kind === 'waiting_for_human' ||
+      pendingIntervention)
+  // Suppress every working indicator when a confirmation exists (actionable or
+  // not) or the turn is terminal — the agent is waiting/over, not progressing.
   const workingStatusSuppressed =
-    !interventionIsLive &&
-    (activeIntervention != null ||
-      (chatStatus != null && isTerminalChatStatus(chatStatus)))
+    activeIntervention != null ||
+    (chatStatus != null && isTerminalChatStatus(chatStatus))
 
   // Transitional "requesting human intervention" phase: the agent has called
   // the human-intervene management tool but the intervene_request bubble has
@@ -1260,6 +1282,28 @@ export function ConversationDialog({
   // waiting turn. A resumed turn (thinking / using a tool after a pause) is
   // rendered distinctly from a fresh turn.
   const waitingForInput = isActionableWaiting(chatStatus)
+
+  // Recovery net for a missed live intervention delivery: if the persisted
+  // activity says a pause is waiting but the card never arrived (WS drop,
+  // reconnect race, router hiccup), fetch the pending request and keep retrying
+  // while it is still outstanding. The card must never be replaced by a bare
+  // "Waiting for your input…" box with nothing to act on.
+  useEffect(() => {
+    if (!convSessionId) return
+    if (activeIntervention) return
+    if (!pendingIntervention && !waitingForInput) return
+    void fetchPendingInterventions()
+    const timer = window.setInterval(() => {
+      void fetchPendingInterventions()
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [
+    convSessionId,
+    activeIntervention,
+    pendingIntervention,
+    waitingForInput,
+    fetchPendingInterventions,
+  ])
   const isUnresumableTurn =
     terminalStatus != null &&
     (terminalStatus.resumeState === 'unresumable' || terminalStatus.terminalReason != null)
@@ -1288,19 +1332,59 @@ export function ConversationDialog({
     setDismissedTerminalKey(terminalCardKey)
     setNothingToReplay(false)
   }
-  // "Ask again" retires the terminal card and REPEATS the last user request:
-  // re-sending it starts a fresh turn (nothing was written on the dead turn, so
-  // repeating is safe). Falls back to just clearing the input when there is no
-  // prior user message to replay.
-  const handleAskAgain = () => {
-    dismissTerminalCard()
-    setInputClearToken((n) => n + 1)
-    const lastUserMessage = [...messages]
-      .reverse()
-      .find((message) => message.role === 'user' && message.content.trim().length > 0)
-    if (lastUserMessage) {
-      sendMessage(lastUserMessage.content)
+  // Expired confirmation: close the stale pause server-side (best effort)
+  // before starting a fresh turn. The WS cancel clears Communication Hub's
+  // in-memory pending-intervention gate even when Control Center has already
+  // expired the request, so the new message is never blocked with
+  // "an intervention request is pending".
+  const closeExpiredIntervention = async () => {
+    const requestId = activeIntervention?.request_id
+    if (!requestId) return
+    try {
+      await cancelInterventionRequest(requestId)
+    } catch {
+      // Best-effort: the reaper may already have closed it.
     }
+  }
+
+  // Expired confirmation: tell the assistant the OLD approval timed out so it
+  // can verify the current state and raise a fresh preview (some actions may
+  // already have been applied by an earlier confirmation — never blindly
+  // repeat the previous request).
+  const handleExpiredReevaluate = async () => {
+    await closeExpiredIntervention()
+    dismissTerminalCard()
+    setNothingToReplay(false)
+    setInputClearToken((n) => n + 1)
+    sendMessage(t('conversations.sessions.intervention.reevaluatePrompt'))
+  }
+
+  // Expired confirmation: abandon the pending work; nothing from it was applied.
+  const handleExpiredCancelWork = async () => {
+    await closeExpiredIntervention()
+    dismissTerminalCard()
+    setNothingToReplay(false)
+    setInputClearToken((n) => n + 1)
+    sendMessage(t('conversations.sessions.intervention.cancelWorkPrompt'))
+  }
+
+  // Any other terminal card: never blindly replay the old request (earlier
+  // confirmations may already have been applied). Ask the assistant to verify
+  // the current state and resume the remaining work from the conversation
+  // history, raising a fresh preview only if still needed.
+  const handleReevaluateTerminal = (reason: string | null) => {
+    if (reason === 'expired') {
+      void handleExpiredReevaluate()
+      return
+    }
+    dismissTerminalCard()
+    setNothingToReplay(false)
+    setInputClearToken((n) => n + 1)
+    sendMessage(
+      t('conversations.sessions.terminalCard.reevaluatePrompt', {
+        reason: reason ?? 'unknown',
+      }),
+    )
   }
 
   // A confirmation aimed at an already-terminal turn can no longer be replayed:
@@ -2131,7 +2215,17 @@ export function ConversationDialog({
                     </Alert>
                   )}
 
-                  {activeIntervention && !interventionActionable && !(optimizationMode && activeIntervention.live_test) && (
+                  {activeIntervention && interventionExpired && !(optimizationMode && activeIntervention.live_test) && (
+                    <ExpiredInterventionCard
+                      request={activeIntervention}
+                      expiredAt={activeIntervention.expires_at ?? null}
+                      testId={testId}
+                      onCancelWork={handleExpiredCancelWork}
+                      onReevaluate={handleExpiredReevaluate}
+                    />
+                  )}
+
+                  {activeIntervention && !interventionActionable && !interventionExpired && !interventionTargetTerminal && !(optimizationMode && activeIntervention.live_test) && (
                     <Box
                       data-testid={testId('intervention-closed')}
                       sx={{
@@ -2155,7 +2249,16 @@ export function ConversationDialog({
                       reason={terminalStatus?.terminalReason ?? null}
                       referenceId={terminalStatus?.activeResumeId ?? null}
                       testId={testId}
-                      onAskAgain={handleAskAgain}
+                      onReevaluate={() =>
+                        handleReevaluateTerminal(
+                          terminalStatus?.terminalReason ?? null,
+                        )
+                      }
+                      onCancelWork={
+                        terminalStatus?.terminalReason === 'expired'
+                          ? handleExpiredCancelWork
+                          : undefined
+                      }
                       onDismiss={dismissTerminalCard}
                     />
                   )}

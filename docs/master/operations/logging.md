@@ -106,7 +106,9 @@ These section names are referenced by other documents; their content now lives o
 
 ### Agent Execution Guardrail Events
 
-Guardrail event names, reason taxonomy, required fields, and sensitive-data exclusions → [logging-agents.md](logging-agents.md).
+Guardrail event names, reason taxonomy, required fields, sensitive-data exclusions, and delegation-depth log scoping → [logging-agents.md](logging-agents.md).
+
+Delegation logs are single-session: an agent's log contains its own execution plus direct delegation lifecycle events. To follow a chain, drill into the delegated agent's log one hop at a time — there is no recursive or chain-wide log aggregation.
 
 ### Internal API Boundary Log Events
 

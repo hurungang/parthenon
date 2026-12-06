@@ -28,6 +28,8 @@ Optimization verification never touches live data. `execute_script` — the opti
 
 Live verification of the **whole script** exists only as an explicit, operator-approved experiment inside an optimization conversation (see [agents — plans & optimization](../agents/plans-optimization.md)). There is no "run with live tools" verification path inside `execute_script`.
 
+**Step contracts and the result envelope.** Steps carry declared input/output contracts (`StepContract`) attached at dispatch time (plan step contracts win; the session contract is the fallback). A boundary is either **scriptable** (typed / JSON) or a **semantic bridge** (text / markdown); a mismatch between a script step/result and its declared contract raises a typed `contract_mismatch` fallback trigger and routes to the LLM path — it never fails the run. A `fully_scripted` claim requires every boundary to be typed or JSON, and plan validation is the binding authority. Script outcomes are reported in the same Agent Result Envelope as every other producer.
+
 ---
 
 ## Key Components
@@ -40,7 +42,8 @@ Live verification of the **whole script** exists only as an explicit, operator-a
 | Resource Cap Enforcer | Wall-time daemon-thread deadline loop (counts sandbox-compute time only), `RLIMIT_AS` memory cap; caps from `ScriptVersion` → env → safe fallbacks; breach → typed error (`sandbox_termination=True`) |
 | Script Validator | Restricted compile check, AST safety scan, secret-shape guard, `validate_or_raise`; `build_capability_contract` documents the business-logic-only script contract |
 | Script Runner | `execute_python_source` whole-script sandbox path; injected-client-only egress; humanized one-line logs; MCP envelope unwrapping; records `tokens_saved_actual`, `sandbox_termination`, `sandbox_violation_detail`; optional `tool_calls_out` sink so the live-test runner can record each `tools.call` |
-| Script-First Dispatcher | Pre-execution composition validation; command bypass (`input_data["__command"]` → plain LLM loop); **fresh ready optimized plan supersedes the base plan** (`fully_scripted` → zero-LLM; otherwise scripts-as-tools); absent/stale/failed → base-plan LLM path; lookups always fresh; lineage-based optimized-artifact detection (`source_optimized_plan_id`); the serving path binds the session `input_data` as the sandbox `initial_context` for both the whole-`python_source` and step-graph paths |
+| Script-First Dispatcher | Pre-execution composition validation; command bypass (`input_data["__command"]` → plain LLM loop); **fresh ready optimized plan supersedes the base plan** (`fully_scripted` → zero-LLM; otherwise scripts-as-tools); absent/stale/failed → base-plan LLM path; lookups always fresh; lineage-based optimized-artifact detection (`source_optimized_plan_id`); the serving path binds the session `input_data` as the sandbox `initial_context` for both the whole-`python_source` and step-graph paths; attaches per-step and final-result contracts and builds the session envelope |
+| Step contracts | `StepContract` / `BaseStep.input_contract` / `BaseStep.output_contract` declare each step's result type, data-type identity and required output keys; `ContractMismatch` is the typed script failure for a contract break and maps to the enumerated `contract_mismatch` fallback trigger |
 | Replay tool client | `ReplayToolClient` answers `tools.call` from the recorded transcript; a miss is a typed error, never a live fallback |
 | Fallback Controller | `sandbox_violation` / `resource_limit_exceeded` trigger reasons; unconditional LLM fallback; `sandbox_fields()` on fell-back records; reporting unchanged (`fell_back` + `FallbackEvent`) |
 | Verification / capture / repair | Shadow verification of sandbox-compliant candidates (`sandbox_check_passed`); generate → test → refine loop against recorded run data (`_RecordedToolReplayClient`); bounded self-improvement repair (`MAX_REPAIR_ATTEMPTS` = 2) with `RepairAttempt` records and `repaired_from` lineage; autocompile promotion gate (a candidate stays draft while a fresh optimized plan exists) |
@@ -113,7 +116,10 @@ All paths verified in the workspace.
 | Symbol / Area | Type | Description | File |
 |---|---|---|---|
 | Sandbox engine (`build_safe_globals`, guards, caps) + `build_capability_contract` + `unwrap_mcp_tool_result` | module | Globals seeded wholesale from RestrictedPython `safe_builtins`; documented guards; resource caps; fail-closed typed errors; MCP-only `SandboxToolFacade` | `backend/app/agent_runtime/scripts/sandbox.py` |
-| Composition schemas | module | `StepKind.script_segment` + `ScriptSegmentStep`; `CompositionSegment`/`WorkflowComposition`; legacy StepGraph retained | `backend/app/agent_runtime/scripts/schemas.py` |
+| Composition schemas | module | `StepKind.script_segment` + `ScriptSegmentStep`; `CompositionSegment`/`WorkflowComposition`; legacy StepGraph retained; `StepContract`, `BaseStep.input_contract`/`output_contract` | `backend/app/agent_runtime/scripts/schemas.py` |
+| `ContractMismatch` | exception | Typed script failure for a result/step contract mismatch; classified as the enumerated `contract_mismatch` fallback trigger | `backend/app/agent_runtime/scripts/runner.py` |
+| `TRIGGER_CONTRACT_MISMATCH` | constant | Enumerated fallback trigger (`contract_mismatch`); routes to the LLM path, never fails the run | `backend/app/agent_runtime/scripts/fallback.py` |
+| Step contract attachment / checks | module | `_session_contract_snapshot`, `_attach_step_contracts`, `_check_result_contract`, `_script_result_envelope`; plan step contracts win, session contract is the fallback | `backend/app/agent_runtime/scripts/dispatch.py` |
 | `ScriptValidator` | module | Restricted compile, AST scan, secret-shape guard | `backend/app/agent_runtime/scripts/compiler.py` |
 | `ScriptRunner.execute_python_source` | module | Sandboxed execution, humanized logs, envelope unwrapping, accounting fields, optional per-call sink | `backend/app/agent_runtime/scripts/runner.py` |
 | `run_session_script_first` | function | Optimized-plan preference, command bypass, always-fresh lookups, lineage detection, `initial_context` binding | `backend/app/agent_runtime/scripts/dispatch.py` |
@@ -138,7 +144,7 @@ All paths verified in the workspace.
 | Mock provider | module | `MockChatModel`, `compute_recording_key`, sinks, prompt-assertion helpers | `backend/app/services/agents/llm_mock_provider.py` |
 | Optimized plan service | module | Authored-plan persistence + association, feedback memory, `error` persistence, `mark_requires_fix`, `retire_optimized_plan` | `backend/app/services/agents/optimized_plan_service.py` |
 | Command prompts + budget | module | `optimize-and-verify` mission (replay-only, pre-authoring read order, skip-when-healthy, mandatory `error`) | `backend/app/services/agents/command_prompts.py` |
-| Optimization system tools | module | Replay-only `execute_script`; reference transcript; authoring allow-list; subject guard | `backend/app/api/v1/internal/optimization_tools.py` |
+| Optimization system tools | module | Replay-only `execute_script` with result-contract checking; reference transcript + reference result/contract; authoring allow-list; step/hand-off contract validation and the binding `fully_scripted` verdict; subject guard | `backend/app/api/v1/internal/optimization_tools.py` |
 | Registry + request-live-test tool | module | `request_live_test` registration; optimization tool schemas | `backend/app/services/agents/system_tool_registry.py` |
 | Script registry service | module | `record_fallback` → plan attribution → `requires_fix`; serving-version/plan lookups; repair bookkeeping | `backend/app/services/script_registry/service.py` |
 | DB models | module | ScriptDefinition/ScriptVersion (+ `repaired_from_id`), VerificationRun, FallbackEvent, RepairAttempt; `ScriptExecutionOutcome.partial_failure` (no writer); ScriptExecutionRecord accounting; `LLMMockRecording`; `OptimizedImplementationPlan` (+ `requires_fix`) | `backend/app/db/models/script_registry.py`, `script_execution.py`, `llm_mocking.py`, `optimized_plan.py` |
@@ -181,6 +187,7 @@ All paths verified in the workspace.
 | Dispatcher tests | backend test | Optimized-plan preference, command bypass, `initial_context` binding | `backend/tests/test_script_first_dispatcher.py` |
 | Optimized-plan / replay tests | backend test | Reference transcript, `ReplayToolClient`, replay-only `execute_script`, `mark_requires_fix`, feedback tagging | `backend/tests/test_optimized_plan.py` |
 | Script-tool execute tests | backend test | `replay_required` never builds a live client; miss/absent transcript → structured error | `backend/tests/agent_runtime/test_script_tool_execute.py` |
+| Step contract tests | backend test | Contract attachment, mismatch as the enumerated fallback trigger, fully-scripted envelope | `backend/tests/agent_runtime/test_script_step_contracts.py` |
 | CH forwarding tests | backend test | Replay contract forwarded verbatim CC→CH→AR | `backend/tests/communication_hub/test_script_forwarding.py` |
 | Live-test forwarding + runner tests | backend test | CH relay and AR approved-script run (grant pre-check, recording, cap) | `backend/tests/communication_hub/test_live_test_forwarding.py`, `backend/tests/test_optimization_live_test_runner.py` |
 | Execution-log bounds tests | backend test | Reference selection, caps, transcript window | `backend/tests/test_execution_log_bounds.py` |

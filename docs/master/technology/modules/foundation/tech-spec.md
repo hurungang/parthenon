@@ -118,7 +118,7 @@ These `Settings` fields bound conversational turns, durable pauses and optimizer
 | `conversation_llm_timeout_seconds` | 120 | Hard bound for one conversational LLM completion (applied asyncio-side and as the LangChain client request timeout) |
 | `conversation_intervention_timeout_seconds` | 240 | Conversational HITL wait; re-arms while an intervention is pending (kept below the CH turn watchdog) |
 | `conversation_sessions_default_window_days` | 7 | Default lower bound for the paginated sessions listing |
-| `conversation_turn_resume_ttl_seconds` | 900 | Platform default answerable window for a paused turn; a tenant override wins (clamped ≥ 30) |
+| `conversation_turn_resume_ttl_seconds` | 86400 | Platform default answerable window for a paused turn; a tenant override wins (clamped ≥ 30) |
 | `optimizer_live_test_decision_ttl_minutes` | 15 | How long a live-test approval stays answerable |
 | `optimizer_live_test_approved_cap` | 3 | Bounded number of approved live tests per conversation |
 | `optimizer_live_test_run_timeout_seconds` | 120 | Hard wall clock for one approved live script run |
@@ -168,7 +168,7 @@ The foundation module does not expose its own HTTP endpoints. It provides the sh
 | `Settings.conversation_llm_timeout_seconds` | field | Per-completion conversational LLM bound (default 120 s) | `backend/app/core/config.py` |
 | `Settings.conversation_intervention_timeout_seconds` | field | Conversational HITL wait (default 240 s) | `backend/app/core/config.py` |
 | `Settings.conversation_sessions_default_window_days` | field | Sessions listing default window (7 days) | `backend/app/core/config.py` |
-| `Settings.conversation_turn_resume_ttl_seconds` | field | Platform default resume window (900 s; tenant override wins) | `backend/app/core/config.py` |
+| `Settings.conversation_turn_resume_ttl_seconds` | field | Platform default resume window (86400 s / 24 hours; tenant override wins) | `backend/app/core/config.py` |
 | `Settings.optimizer_live_test_decision_ttl_minutes` / `..._approved_cap` / `..._run_timeout_seconds` / `..._operation_timeout_seconds` / `..._sweep_interval_seconds` | fields | Optimizer live-test bounds (clamped ≥ 1) | `backend/app/core/config.py` |
 | `clamp_optimizer_live_test_settings` | validator | Enforces the ≥ 1 floor on the optimizer live-test fields | `backend/app/core/config.py` |
 

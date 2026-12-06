@@ -82,6 +82,7 @@ vi.mock('../api/apiClient', () => ({
 }))
 
 import { AgentOptimizedPlanTab } from '../components/agents/AgentOptimizedPlanTab'
+import { GATE_REASON_CONFIG_CHANGED_SINCE_LAST_EXECUTION } from '../hooks/useOptimizationGate'
 
 const PLAN: OptimizedPlanView = {
   id: 'op-1',
@@ -109,6 +110,7 @@ interface GatePayload {
   optimizer_model_id?: string | null
   optimizer_model_source?: 'optimizer' | 'authoring' | null
   optimizer_model_reason_code?: string | null
+  optimization_in_flight?: boolean
 }
 
 function mockGet(plan: OptimizedPlanView | null, gate: GatePayload) {
@@ -412,5 +414,103 @@ describe('AgentOptimizedPlanTab — "Talk to optimizer" entry', () => {
     expect(
       (screen.getByTestId('talk-to-optimizer') as HTMLButtonElement).disabled,
     ).toBe(false)
+  })
+
+  // ── Gate visibility + in-flight progress on the tab ────────────────────────
+
+  it('explains on the tab why optimization is blocked (config changed since last run)', async () => {
+    mockGet(PLAN, {
+      can_optimize: false,
+      successful_executions: 14,
+      reason: 'Agent configuration changed after the last successful execution.',
+      reason_code: GATE_REASON_CONFIG_CHANGED_SINCE_LAST_EXECUTION,
+      is_conversational: false,
+      optimization_conversation_available: true,
+      optimizer_model_id: 'gpt-4o',
+    })
+
+    renderTab()
+
+    const alert = await screen.findByTestId('optimization-gate-blocked')
+    expect(alert.textContent).toContain('agents.optimizedPlan.gateBlockedTitle')
+    expect(alert.textContent).toContain(
+      'agents.optimize.gateReasons.config_changed_since_last_execution',
+    )
+    expect(alert.textContent).toContain('agents.optimizedPlan.gateBlockedConfigChangedHint')
+    expect(alert.textContent).toContain('agents.optimizedPlan.gateBlockedExecutions')
+  })
+
+  it('does not show the blocked explanation for a conversational agent', async () => {
+    mockGet(PLAN, {
+      can_optimize: false,
+      reason_code: 'conversational_agent',
+      is_conversational: true,
+      optimization_conversation_available: true,
+      optimizer_model_id: 'gpt-4o',
+    })
+
+    renderTab()
+
+    await screen.findByTestId('optimized-plan-status')
+    expect(screen.queryByTestId('optimization-gate-blocked')).toBeNull()
+  })
+
+  it('shows optimization progress on the tab while a run is in flight (even with no plan)', async () => {
+    mockGet(null, {
+      can_optimize: true,
+      optimization_in_flight: true,
+      optimization_conversation_available: true,
+      optimizer_model_id: 'gpt-4o',
+    })
+
+    renderTab()
+
+    const progress = await screen.findByTestId('optimization-in-progress')
+    expect(progress.textContent).toContain('agents.optimizedPlan.inProgressTitle')
+    expect(progress.textContent).toContain('agents.optimizedPlan.inProgressBody')
+    // The "nothing to optimize yet" copy would be misleading mid-run.
+    expect(screen.queryByTestId('optimized-plan-absent')).toBeNull()
+  })
+
+  it('re-reads the plan when the in-flight run finishes', async () => {
+    let inFlight = true
+    mockApiGet.mockImplementation(async (url: string) => {
+      if (url.endsWith('/optimization-gate')) {
+        return {
+          data: {
+            can_optimize: true,
+            successful_executions: 3,
+            optimization_in_flight: inFlight,
+            optimization_conversation_available: true,
+            optimizer_model_id: 'gpt-4o',
+          },
+        }
+      }
+      if (url.endsWith('/optimized-plan')) return { data: PLAN }
+      return { data: null }
+    })
+    testClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    })
+
+    render(tabElement(), { wrapper })
+
+    await screen.findByTestId('optimization-in-progress')
+    const planFetchesBefore = mockApiGet.mock.calls.filter((call) =>
+      String(call[0]).includes('optimized-plan'),
+    ).length
+
+    inFlight = false
+    await testClient.invalidateQueries({
+      queryKey: ['agents', 'types', 'at-1', 'optimization-gate'],
+    })
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('optimization-in-progress')).toBeNull()
+      const planFetchesAfter = mockApiGet.mock.calls.filter((call) =>
+        String(call[0]).includes('optimized-plan'),
+      ).length
+      expect(planFetchesAfter).toBeGreaterThan(planFetchesBefore)
+    })
   })
 })

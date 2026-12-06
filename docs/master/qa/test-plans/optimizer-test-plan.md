@@ -168,6 +168,31 @@ All paths verified present in the workspace (2026-11).
 | `agent-management-panel.spec.ts` | Panel CRUD unaffected by the added gated Optimize action |
 | `agent-type-scripts-tab.spec.ts` | Requires-fix alert surface from the Optimized Plan tab (rest of the suite targets a removed Scripts tab) |
 
+## Result-Type-Aware Optimization (unified-agent-io-contract, 2026-11)
+
+Scriptability is decided by the **declared result type**, not by appearance, and the optimizer reads the reference run's actual result and contract.
+
+**What to test:**
+- `get_execution_log` exposes the reference run's result payload, declared result type and resolved contract beside the existing input, schema, transcript and text log; command runs remain excluded from reference selection.
+- `generate_optimized_plan` validates every step and hand-off contract and is the only authority for `fully_scripted`; the persisted plan records the declared result type per step and per hand-off.
+- A `text`/`markdown` boundary — including a legacy `auto` agent normalised to text — rejects a `fully_scripted` claim with a message naming the boundary; all-`typed`/`json` workflows accept it.
+- Replay verification checks the produced result against the declared output contract (field-level mismatches fail; a match verifies) and remains replay-only with no live tool call.
+- Script input requirements resolve from the input contract, with the legacy schema fallback only when no data type is assigned.
+- A plan stored without per-step declared types still loads and resolves at read time.
+
+**Critical scenarios:**
+- **WHEN** a plan claims `fully_scripted` across a markdown boundary **THEN** generation rejects the claim and no such plan is persisted.
+- **WHEN** every boundary is typed/JSON **THEN** the claim is accepted and per-step types are persisted.
+- **WHEN** a legacy `auto` boundary is evaluated **THEN** it is classified as text and blocks the claim (proving the adapter runs before classification).
+- **WHEN** replay produces a result that violates the output contract **THEN** verification fails with field-level mismatches and no live call is made.
+
+**Test files (verified present):**
+- `backend/tests/test_optimization_contract_integration.py` — reference result + contract exposure, step/hand-off contract validation, fully-scripted binding authority, replay contract check
+- `backend/tests/test_script_first_dispatcher.py` — contract-mismatch fallback path feeding optimization
+- `backend/tests/test_dispatcher_script_context.py` — required input keys from the contract, legacy fallback
+- `frontend/src/__tests__/AgentOptimizedPlanTab.test.tsx` — plan surfaces unchanged (regression)
+- `frontend/src/__tests__/AgentTypeDetailsDialog.test.tsx` — plan tab regression
+
 ## Superseded / Removed Behaviour (do not test)
 
 - "Run with optimization" opt-in and its dialog; the `optimize` launch field.

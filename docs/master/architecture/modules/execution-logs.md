@@ -42,11 +42,11 @@ sequenceDiagram
     participant CC as Control Center
     participant DB as Platform DB
 
-    AR->>CH: Non-conversational delegation status event
+    AR->>CH: Delegation status event + delegated declared result type
     CH->>CC: Persist delegation_started / waiting / resumed / blocked
     CC-->>LOG: Push delegation event via NDJSON stream
-    AR->>CH: Delegatee depth check (depth > 1)
-    CH->>LOG: Push delegation_depth_blocked event
+    AR->>CH: Delegation depth check against the configured maximum
+    CH->>LOG: Push delegation_depth_blocked naming the configured limit
 ```
 
 ```mermaid
@@ -54,7 +54,7 @@ flowchart TB
     SR[Guardrail stop reason taxonomy]
     CYC[Delegation cycle detected]
     ITER[Cumulative iteration budget exceeded]
-    DEP[Delegation depth budget exceeded]
+    DEP[Delegation depth exceeds configured maximum]
     DSB[Delegated-step budget exceeded]
     TMO[Execution timeout exceeded]
     TOK[Token policy terminal stop]
@@ -69,18 +69,24 @@ flowchart TB
     SR --> DEN
 ```
 
+## Result Rendering
+
+Results are not shaped per surface: the execution log, the result repository, the exports, and the session view all **render from the Agent Result Envelope plus its declared result type**. The declared type is visible to the operator, and each result carries exactly one content type — `typed` / `json` render as structured JSON, `markdown` as markdown, `text` as text. A validation failure shows the recorded verdict with the raw output as fallback; a failed run shows the error with no payload; legacy results render with the type the backend resolves on read.
+
 ## Delegation Status Timeline
 
 The execution log viewer includes a **Delegation Status Timeline** that renders delegation lifecycle events in real time. Events are emitted by the Agent Runtime for non-conversational agent executions:
 
-- `delegation_started` — parent agent initiated delegation to a sub-agent (purple icon)
+- `delegation_started` — parent agent initiated delegation to a sub-agent (purple icon); the event carries the delegated result's **declared result type**
 - `delegation_waiting` — sub-agent is executing, parent waiting (amber icon)
 - `delegation_resumed` — sub-agent completed, parent resumed (green icon)
-- `delegation_depth_blocked` — depth guard blocked sub-agent's delegation attempt (red icon)
+- `delegation_depth_blocked` — depth guard blocked a delegation attempt because it would exceed the agent type's **configured** maximum (red icon)
 - `delegation_timeout` — sub-agent exceeded timeout (red icon)
 - `delegation_failed` — sub-agent encountered runtime error (red icon)
 
 These events are delivered through the existing NDJSON live log stream and require no manual refresh. Previously persisted events are replayed on stream reconnect.
+
+A session's log stays **single-agent scoped**: it shows that agent's own plan, tool, and reasoning events, plus a delegation card whose progress peek covers **direct children only**. A delegated agent's own onward delegation is filtered out of the parent's peek, and deeper levels are reached one hop at a time by drilling into the delegated agent's log — there is no recursive aggregation and no chain-wide query. Because chains are bounded only by the configured guardrail, trees can be deeper than one level; the per-session scoping is what keeps them readable.
 
 ## Task Intervention Dialog
 

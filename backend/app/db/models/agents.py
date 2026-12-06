@@ -739,6 +739,16 @@ class AgentType(Base):
         onupdate=func.now(),
         nullable=False,
     )
+    #: Last impacting configuration change (agent row fields, bindings, bound
+    #: SOP/skill content, role content/bindings, input/output data types and
+    #: their children). PUSH-STAMPED by ``AgentConfigChangeService`` at the
+    #: write path so plan staleness is a cheap timestamp comparison on reads —
+    #: never a traversal of the whole config surface.
+    config_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
 
     # Relationships
     identity: Mapped["AgentIdentity | None"] = relationship(
@@ -989,6 +999,18 @@ class AgentJob(Base):
         server_default=AgentTerminationCategory.none.value,
     )
     input_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    @property
+    def is_optimization(self) -> bool:
+        """True for the dedicated optimization command run (not a business run).
+
+        The marker lives in ``input_data['__command']`` (set by the optimize
+        trigger); exposing it as a property lets list/detail schemas flag
+        optimization sessions without leaking the raw mission prompt.
+        """
+        data = self.input_data
+        return isinstance(data, dict) and data.get("__command") == "optimize-and-verify"
+
     status: Mapped[AgentJobStatus] = mapped_column(
         Enum(AgentJobStatus, name="agent_job_status_enum"),
         nullable=False,

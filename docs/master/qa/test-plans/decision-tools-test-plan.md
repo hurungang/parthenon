@@ -44,6 +44,21 @@ E2E (`e2e/tests/`):
 
 Manual (per change test plan): live TypeSafe API round-trip, MCP `tools/list` per tenant, i18n coverage.
 
+## unified-agent-io-contract Update (2026-11)
+
+Decision tools consume data types as **read-only registry contracts**; the expanded definition model (canonical schema, one-level child references, list fields, source view) is inherited in the resolved tool schema.
+
+- Field mappings and generated descriptions resolve list markers and one-level child expansion from the registry rather than a stored copy.
+- Selection remains a read-only registry choice — no ad-hoc schema editing from the tool form; a cross-tenant data type is not offered.
+- Data-type deletion protection names decision tools as a dependent class, blocking the delete with a structured conflict.
+- A data-type edit is reflected in the decision-tool schema on next load without re-saving the tool.
+
+**Test files (verified present):**
+- `backend/tests/integration/test_decision_tool_data_types.py` — AgentDataType references, deletion blocking, description derivation
+- `backend/tests/test_phase6_third_party_decision_parity.py` — decision-tool schema parity against the registry contract
+- `frontend/src/__tests__/DecisionToolForm.test.tsx` — child/list schema display, read-only registry selection, cross-tenant option absent
+- `e2e/tests/system-one-decision-tools.spec.ts` — authoring journey regression
+
 ## strict-tenant-isolation Update (2026-10)
 
 Decision-tool data types resolve by strict `(tenant, name)` matching — no `tenant_id IS NULL OR tenant_id = own` fallback remains; cross-tenant name collisions never route a decision-tool query to another tenant's data type; full journey: query through Communication Hub to Control Center with the bound tenant.

@@ -19,6 +19,7 @@ import apiClient from '../../api/apiClient'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
 import { LogViewer } from '../../components/executions/LogViewer'
 import { OutputTypeResultTab } from '../../components/executions/OutputTypeResultTab'
+import { resolveEnvelopeDisplay, type EnvelopeDisplay } from '../../utils/resultEnvelope'
 import { useExecutionLogs } from '../../hooks/useExecutionLogs'
 import { useSessionExecutionLogStream } from '../../hooks/useSessionExecutionLogStream'
 import type { AgentJobStatus, AgentJob, AgentOutputType, ExecutionLogEntry, AgentOutputResponse } from '../../types'
@@ -53,6 +54,8 @@ export function SessionExecutionLogsDialog({ open, sessionId, onClose }: Props) 
   const [outputType, setOutputType] = useState<AgentOutputType | null>(null)
   const [declaredResultType, setDeclaredResultType] = useState<string | null>(null)
   const [markdownOutputData, setMarkdownOutputData] = useState<Record<string, unknown> | string | null>(null)
+  const [envelopeDisplay, setEnvelopeDisplay] = useState<EnvelopeDisplay | null>(null)
+  const [isOptimizationSession, setIsOptimizationSession] = useState(false)
   const [typedOutput, setTypedOutput] = useState<AgentOutputResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [outputLoading, setOutputLoading] = useState(false)
@@ -83,20 +86,25 @@ export function SessionExecutionLogsDialog({ open, sessionId, onClose }: Props) 
       // Envelope facts (task 3.12): declared result type recorded at
       // completion; legacy rows read null and adapt at render time.
       setDeclaredResultType(statusResponse.data.declared_result_type ?? null)
+      setIsOptimizationSession(statusResponse.data.is_optimization === true)
+      const jobOutputData = statusResponse.data.output_data ?? null
+      const envelope = resolveEnvelopeDisplay(jobOutputData, {
+        isOptimization: statusResponse.data.is_optimization === true,
+        declaredResultType: statusResponse.data.declared_result_type ?? null,
+        validationStatus: statusResponse.data.result_validation_status ?? null,
+      })
       if (statusResponse.data.output_id) {
-        console.log('[SessionExecutionLogsDialog] Setting outputId:', statusResponse.data.output_id)
         setOutputId(statusResponse.data.output_id)
+      } else if (envelope) {
+        // Unified envelope (incl. optimization runs with no business record):
+        // render the unwrapped result instead of the wrapper JSON.
+        setEnvelopeDisplay(envelope)
+        setMarkdownOutputData(envelope.outputData)
       } else if (jobOutputType === 'markdown' || jobOutputType === 'auto') {
         // Non-typed outputs: result lives in output_data on the job
-        const jobOutputData = statusResponse.data.output_data ?? null
         if (jobOutputData) {
-          console.log('[SessionExecutionLogsDialog] Markdown/auto output_data found')
           setMarkdownOutputData(jobOutputData)
-        } else {
-          console.log('[SessionExecutionLogsDialog] No output_id and no output_data in response')
         }
-      } else {
-        console.log('[SessionExecutionLogsDialog] No output_id in response')
       }
     } catch (err) {
       console.error('[SessionExecutionLogsDialog] fetchLogs error:', err)
@@ -138,6 +146,8 @@ export function SessionExecutionLogsDialog({ open, sessionId, onClose }: Props) 
       setOutputId(undefined)
       setOutputType(null)
       setMarkdownOutputData(null)
+      setEnvelopeDisplay(null)
+      setIsOptimizationSession(false)
       setSessionStatus(undefined)
       setTabValue(TAB_LOGS)
       hasAutoSwitchedRef.current = false
@@ -267,17 +277,35 @@ export function SessionExecutionLogsDialog({ open, sessionId, onClose }: Props) 
                     validationStatus={typedOutput.validation_status}
                     rawOutput={typedOutput.raw_output}
                     dataTypeName={typedOutput.data_type_name}
+                    hideScriptability={isOptimizationSession}
                   />
                 )}
-                {!outputLoading && !typedOutput && markdownOutputData && (
+                {!outputLoading && !typedOutput && (envelopeDisplay || markdownOutputData) && (
                   <OutputTypeResultTab
-                    outputType={outputType ?? 'auto'}
-                    outputData={
-                      typeof markdownOutputData === 'string'
-                        ? { result: markdownOutputData }
-                        : markdownOutputData
+                    outputType={
+                      envelopeDisplay
+                        ? envelopeDisplay.isText
+                          ? 'text'
+                          : 'typed'
+                        : (outputType ?? 'auto')
                     }
-                    declaredResultType={declaredResultType}
+                    outputData={
+                      envelopeDisplay
+                        ? envelopeDisplay.outputData
+                        : typeof markdownOutputData === 'string'
+                          ? { result: markdownOutputData }
+                          : markdownOutputData
+                    }
+                    declaredResultType={
+                      envelopeDisplay
+                        ? envelopeDisplay.declaredResultType
+                        : declaredResultType
+                    }
+                    dataTypeId={envelopeDisplay?.dataTypeId ?? undefined}
+                    dataTypeName={envelopeDisplay?.dataTypeName ?? undefined}
+                    validationStatus={envelopeDisplay?.validationStatus as never}
+                    rawOutput={envelopeDisplay?.rawOutput ?? undefined}
+                    hideScriptability={isOptimizationSession}
                   />
                 )}
                 {!outputLoading && !typedOutput && isErrorSession && (

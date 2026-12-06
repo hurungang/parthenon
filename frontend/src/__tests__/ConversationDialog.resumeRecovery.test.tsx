@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConversationDialog } from '../components/agents/ConversationDialog'
 import type { ChatMessage, ChatStatus, DelegationCycle } from '../hooks/useChatSession'
@@ -28,19 +28,33 @@ const I18N: Record<string, string> = {
   'conversations.sessions.resumeState.resolved': 'Resolved',
   'conversations.sessions.resumeState.unresumable': 'No longer resumable',
   'conversations.sessions.terminalCard.title': 'This confirmation can no longer be resumed',
+  'conversations.sessions.terminalCard.titleExpired': 'This confirmation expired',
   'conversations.sessions.terminalCard.subtitle': 'resolved without changes',
   'conversations.sessions.terminalCard.bodyExpired': 'EXPIRED-BODY Nothing was written.',
   'conversations.sessions.terminalCard.bodyLostPausePoint': 'LOST-PAUSE-POINT-BODY Nothing was written.',
   'conversations.sessions.terminalCard.bodyUnexpectedlyTerminated':
     'UNEXPECTEDLY-TERMINATED-BODY Nothing was applied.',
   'conversations.sessions.terminalCard.nextStepLabel': 'Next step',
-  'conversations.sessions.terminalCard.nextStep': 'Ask again to generate a fresh preview.',
+  'conversations.sessions.terminalCard.nextStep': 'Reevaluate to verify the current state and resume.',
+  'conversations.sessions.terminalCard.nextStepExpired': 'REEVALUATE-OR-CANCEL-NEXT-STEP',
   'conversations.sessions.terminalCard.askAgain': 'Ask again',
+  'conversations.sessions.terminalCard.reevaluate': 'Reevaluate again',
+  'conversations.sessions.terminalCard.reevaluatePrompt': 'GENERIC-REEVALUATE-PROMPT',
   'conversations.sessions.terminalCard.dismiss': 'Dismiss',
+  'conversations.sessions.terminalCard.cancelWork': 'Cancel the work',
   'conversations.sessions.terminalCard.nothingToReplay':
     'This turn ended without a decision — nothing to replay.',
   'conversations.sessions.intervention.approve': 'Approve',
   'conversations.sessions.intervention.deny': 'Deny',
+  'conversations.sessions.intervention.expiredTitle': 'This request expired',
+  'conversations.sessions.intervention.expiredBody': 'EXPIRED-AT-TIME Nothing was applied.',
+  'conversations.sessions.intervention.expiredBodyNoTime': 'EXPIRED-NO-TIME Nothing was applied.',
+  'conversations.sessions.intervention.reevaluate': 'Reevaluate again',
+  'conversations.sessions.intervention.cancelWork': 'Cancel the work',
+  'conversations.sessions.intervention.reevaluatePrompt': 'REEVALUATE-PROMPT',
+  'conversations.sessions.intervention.cancelWorkPrompt': 'CANCEL-WORK-PROMPT',
+  'conversations.sessions.intervention.expiresIn': 'EXPIRES-IN',
+  'conversations.sessions.intervention.expiresSoon': 'EXPIRES-SOON',
 }
 
 let mockChatStatus: ChatStatus | null = null
@@ -279,9 +293,12 @@ describe('ConversationDialog — no longer resumable terminal card', () => {
     expect(screen.getByTestId('conversation-dialog-terminal-card-body').textContent).toContain(
       'EXPIRED-BODY',
     )
-    expect(screen.getByTestId('conversation-dialog-terminal-card-next-step')).toBeTruthy()
-    expect(screen.getByTestId('conversation-dialog-terminal-card-ask-again')).toBeTruthy()
-    expect(screen.getByTestId('conversation-dialog-terminal-card-dismiss')).toBeTruthy()
+    expect(screen.getByTestId('conversation-dialog-terminal-card-next-step').textContent).toContain(
+      'REEVALUATE-OR-CANCEL-NEXT-STEP',
+    )
+    expect(screen.getByTestId('conversation-dialog-terminal-card-reevaluate')).toBeTruthy()
+    expect(screen.getByTestId('conversation-dialog-terminal-card-cancel-work')).toBeTruthy()
+    expect(screen.queryByTestId('conversation-dialog-terminal-card-dismiss')).toBeNull()
     // The legacy generic terminal alert is replaced by the card.
     expect(screen.queryByTestId('conversation-dialog-chat-status-terminal')).toBeNull()
     // Input re-enabled while the card is visible.
@@ -316,13 +333,13 @@ describe('ConversationDialog — no longer resumable terminal card', () => {
     expect(screen.getByTestId('conversation-dialog-terminal-card-body').textContent).toContain(
       'UNEXPECTEDLY-TERMINATED-BODY',
     )
-    expect(screen.getByTestId('conversation-dialog-terminal-card-ask-again')).toBeTruthy()
+    expect(screen.getByTestId('conversation-dialog-terminal-card-reevaluate')).toBeTruthy()
     // Input re-enabled so the operator can resend.
     const input = screen.getByPlaceholderText('Type a message…') as HTMLTextAreaElement
     expect(input.disabled).toBe(false)
   })
 
-  it('"Ask again" replays the request after an unexpectedly-terminated turn', () => {
+  it('"Reevaluate again" verifies state after an unexpectedly-terminated turn', () => {
     mockChatStatus = status('failed', {
       resumeState: 'unresumable',
       terminalReason: 'unexpectedly_terminated',
@@ -337,38 +354,44 @@ describe('ConversationDialog — no longer resumable terminal card', () => {
     ]
     renderDialog()
 
-    fireEvent.click(screen.getByTestId('conversation-dialog-terminal-card-ask-again'))
+    fireEvent.click(screen.getByTestId('conversation-dialog-terminal-card-reevaluate'))
     expect(screen.queryByTestId('conversation-dialog-terminal-card')).toBeNull()
-    expect(mockSendMessage).toHaveBeenCalledWith('create the flight-search agent')
+    expect(mockSendMessage).toHaveBeenCalledWith('GENERIC-REEVALUATE-PROMPT')
+    expect(mockSendMessage).not.toHaveBeenCalledWith('create the flight-search agent')
   })
 
-  it('dismisses the card and keeps the input enabled', () => {
+  it('cancels the work from an expired card and keeps the input enabled', async () => {
     mockChatStatus = status('timed_out', {
       resumeState: 'unresumable',
       terminalReason: 'expired',
     })
     renderDialog()
 
-    fireEvent.click(screen.getByTestId('conversation-dialog-terminal-card-dismiss'))
-    expect(screen.queryByTestId('conversation-dialog-terminal-card')).toBeNull()
+    fireEvent.click(screen.getByTestId('conversation-dialog-terminal-card-cancel-work'))
+    await waitFor(() => {
+      expect(screen.queryByTestId('conversation-dialog-terminal-card')).toBeNull()
+      expect(mockSendMessage).toHaveBeenCalledWith('CANCEL-WORK-PROMPT')
+    })
     const input = screen.getByPlaceholderText('Type a message…') as HTMLTextAreaElement
     expect(input.disabled).toBe(false)
   })
 
-  it('"Ask again" retires the card and re-enables the input', () => {
+  it('"Reevaluate again" retires the card and re-enables the input', async () => {
     mockChatStatus = status('timed_out', {
       resumeState: 'unresumable',
       terminalReason: 'expired',
     })
     renderDialog()
 
-    fireEvent.click(screen.getByTestId('conversation-dialog-terminal-card-ask-again'))
-    expect(screen.queryByTestId('conversation-dialog-terminal-card')).toBeNull()
+    fireEvent.click(screen.getByTestId('conversation-dialog-terminal-card-reevaluate'))
+    await waitFor(() => {
+      expect(screen.queryByTestId('conversation-dialog-terminal-card')).toBeNull()
+    })
     const input = screen.getByPlaceholderText('Type a message…') as HTMLTextAreaElement
     expect(input.disabled).toBe(false)
   })
 
-  it('"Ask again" replays the last user message to start a fresh turn', () => {
+  it('"Reevaluate again" asks for a fresh preview instead of replaying the old request', async () => {
     mockChatStatus = status('timed_out', {
       resumeState: 'unresumable',
       terminalReason: 'expired',
@@ -378,14 +401,16 @@ describe('ConversationDialog — no longer resumable terminal card', () => {
     ]
     renderDialog()
 
-    fireEvent.click(screen.getByTestId('conversation-dialog-terminal-card-ask-again'))
-    expect(mockSendMessage).toHaveBeenCalledWith('create the flight-search agent')
+    fireEvent.click(screen.getByTestId('conversation-dialog-terminal-card-reevaluate'))
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith('REEVALUATE-PROMPT')
+    })
   })
 })
 
-describe('ConversationDialog — terminal turn folds the confirmation read-only', () => {
-  it('renders the confirmation read-only (no actions, input enabled) when the turn is terminal', () => {
-    // A late/lingering confirmation on a turn that already ended.
+describe('ConversationDialog — terminal turn with a lingering confirmation', () => {
+  it('shows the expired terminal card (no approve) and keeps the input enabled', () => {
+    // A late/lingering confirmation on a turn that already ended by expiry.
     mockChatStatus = status('timed_out', {
       resumeState: 'unresumable',
       terminalReason: 'expired',
@@ -404,8 +429,16 @@ describe('ConversationDialog — terminal turn folds the confirmation read-only'
     // No actionable dialog / approve button on a terminal turn.
     expect(screen.queryByTestId('conversation-dialog-intervention-dialog')).toBeNull()
     expect(screen.queryByText('Approve')).toBeNull()
-    // Folded grey read-only block is shown instead.
-    expect(screen.getByTestId('conversation-dialog-intervention-closed')).toBeTruthy()
+    // The expired card carries the next actions; the generic "closed" notice
+    // must not be the only thing the operator sees.
+    expect(screen.getByTestId('conversation-dialog-terminal-card')).toBeTruthy()
+    expect(
+      screen.getByTestId('conversation-dialog-terminal-card-reevaluate'),
+    ).toBeTruthy()
+    expect(
+      screen.getByTestId('conversation-dialog-terminal-card-cancel-work'),
+    ).toBeTruthy()
+    expect(screen.queryByTestId('conversation-dialog-intervention-closed')).toBeNull()
     // Input stays enabled so the operator can ask again / retype.
     const input = screen.getByPlaceholderText('Type a message…') as HTMLTextAreaElement
     expect(input.disabled).toBe(false)
@@ -451,32 +484,29 @@ describe('ConversationDialog — a confirmation is actionable only during a live
     agent_name: 'assistant',
   }
 
-  it('folds a stale using_tool confirmation read-only and renders NO spinner', () => {
-    // Production symptom: a turn emitted `using_tool` then stopped, while a
-    // REST-fetched confirmation was still pending. The stale `using_tool` must
-    // not render a progressing bubble next to a live-looking dialog.
+  it('keeps a REST-fetched confirmation actionable even with a stale using_tool status (no spinner)', () => {
+    // A pending confirmation is answerable until it expires; a stale
+    // `using_tool` line must not hide it or render a progressing bubble.
     mockChatStatus = status('using_tool', { toolName: 'cc____invoke_management_tool' })
     mockTurnInFlight = true
     mockFetchedPendingIntervention = fetchedPending
     renderDialog()
 
-    expect(screen.queryByTestId('conversation-dialog-intervention-dialog')).toBeNull()
+    expect(screen.getByTestId('conversation-dialog-intervention-dialog')).toBeTruthy()
     expect(screen.queryByTestId('conversation-dialog-chat-status-indicator')).toBeNull()
-    expect(screen.getByTestId('conversation-dialog-intervention-closed')).toBeTruthy()
-    // Input is usable so the operator can retype / ask again.
-    const input = screen.getByPlaceholderText('Type a message…') as HTMLTextAreaElement
-    expect(input.disabled).toBe(false)
+    expect(screen.queryByTestId('conversation-dialog-intervention-closed')).toBeNull()
     expect(mockRespondToIntervention).not.toHaveBeenCalled()
   })
 
-  it('folds a stale thinking confirmation read-only and renders NO spinner', () => {
+  it('keeps a REST-fetched confirmation actionable with a stale thinking status (no spinner)', () => {
     mockChatStatus = status('thinking')
     mockTurnInFlight = true
     mockFetchedPendingIntervention = fetchedPending
     renderDialog()
 
     expect(screen.queryByTestId('conversation-dialog-chat-status-indicator')).toBeNull()
-    expect(screen.getByTestId('conversation-dialog-intervention-closed')).toBeTruthy()
+    expect(screen.getByTestId('conversation-dialog-intervention-dialog')).toBeTruthy()
+    expect(screen.queryByTestId('conversation-dialog-intervention-closed')).toBeNull()
   })
 
   it('never shows a spinner alongside a terminal turn with a lingering confirmation', () => {
@@ -489,7 +519,8 @@ describe('ConversationDialog — a confirmation is actionable only during a live
     renderDialog()
 
     expect(screen.queryByTestId('conversation-dialog-chat-status-indicator')).toBeNull()
-    expect(screen.getByTestId('conversation-dialog-intervention-closed')).toBeTruthy()
+    expect(screen.getByTestId('conversation-dialog-terminal-card')).toBeTruthy()
+    expect(screen.queryByTestId('conversation-dialog-intervention-closed')).toBeNull()
   })
 
   it('keeps a REST-fetched confirmation actionable during a live pause', () => {
@@ -509,6 +540,86 @@ describe('ConversationDialog — a confirmation is actionable only during a live
     expect(mockRespondToIntervention).toHaveBeenCalledWith('req-fetched', {
       approval_value: true,
     })
+  })
+
+  it('proactively expires a confirmation whose answerable window elapsed', async () => {
+    mockChatStatus = status('waiting_for_human', {
+      activeResumeId: 'resume-1',
+      resumeState: 'waiting_for_human',
+      pendingIntervention: true,
+    })
+    mockInterventionRequest = {
+      type: 'intervene_request',
+      request_id: 'req-expired',
+      intervention_type: 'approval',
+      reason: 'Create skill triage-inbox',
+      agent_type: 'assistant',
+      delegation_depth: 0,
+      conversation_session_id: 'conv-1',
+      expires_at: '2020-01-01T00:00:00Z',
+    }
+    renderDialog()
+
+    // The stale confirmation is replaced by the expired card; no actions from
+    // the old request are available.
+    expect(screen.getByTestId('conversation-dialog-intervention-expired')).toBeTruthy()
+    expect(screen.queryByTestId('conversation-dialog-intervention-dialog')).toBeNull()
+    expect(screen.queryByTestId('conversation-dialog-intervention-closed')).toBeNull()
+    expect(screen.queryByText('Approve')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('conversation-dialog-intervention-expired-reevaluate'))
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith('REEVALUATE-PROMPT')
+    })
+    expect(mockRespondToIntervention).not.toHaveBeenCalled()
+  })
+
+  it('offers cancel-work from an expired confirmation', async () => {
+    mockChatStatus = status('waiting_for_human', {
+      activeResumeId: 'resume-1',
+      resumeState: 'waiting_for_human',
+      pendingIntervention: true,
+    })
+    mockInterventionRequest = {
+      type: 'intervene_request',
+      request_id: 'req-expired-2',
+      intervention_type: 'approval',
+      reason: 'Create skill triage-inbox',
+      agent_type: 'assistant',
+      delegation_depth: 0,
+      conversation_session_id: 'conv-1',
+      expires_at: '2020-01-01T00:00:00Z',
+    }
+    renderDialog()
+
+    fireEvent.click(screen.getByTestId('conversation-dialog-intervention-expired-cancel'))
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith('CANCEL-WORK-PROMPT')
+    })
+  })
+
+  it('shows the remaining-time countdown on a live confirmation', () => {
+    mockChatStatus = status('waiting_for_human', {
+      activeResumeId: 'resume-1',
+      resumeState: 'waiting_for_human',
+      pendingIntervention: true,
+    })
+    mockInterventionRequest = {
+      type: 'intervene_request',
+      request_id: 'req-live-expiry',
+      intervention_type: 'approval',
+      reason: 'Create skill triage-inbox',
+      agent_type: 'assistant',
+      delegation_depth: 0,
+      conversation_session_id: 'conv-1',
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    }
+    renderDialog()
+
+    expect(screen.getByTestId('conversation-dialog-intervention-dialog')).toBeTruthy()
+    expect(
+      screen.getByTestId('intervention-expiry-countdown-req-live-expiry'),
+    ).toBeTruthy()
   })
 
   it('keeps the normal working bubble when no confirmation exists', () => {
@@ -554,13 +665,15 @@ describe('ConversationDialog — a confirmation is actionable only during a live
     ).toBe(1)
     first.unmount()
 
-    // With a stale confirmation the same line must disappear.
+    // With a live pending confirmation the same line must disappear and the
+    // confirmation stays actionable.
     mockFetchedPendingIntervention = fetchedPending
     renderDialog()
     expect(screen.getByTestId('conversation-dialog-delegation-inline-row')).toBeTruthy()
     expect(
       screen.queryAllByTestId('conversation-dialog-chat-status-indicator').length,
     ).toBe(0)
-    expect(screen.getByTestId('conversation-dialog-intervention-closed')).toBeTruthy()
+    expect(screen.getByTestId('conversation-dialog-intervention-dialog')).toBeTruthy()
+    expect(screen.queryByTestId('conversation-dialog-intervention-closed')).toBeNull()
   })
 })

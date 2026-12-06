@@ -301,6 +301,8 @@ export interface AgentJob {
   triggered_by_user_name?: string
   output_id?: string | null // FK to AgentOutput for typed outputs
   output_type?: AgentOutputType | null // Resolved from AgentType
+  /** Dedicated optimization run (optimize-and-verify command), not a business run. */
+  is_optimization?: boolean
   /** Envelope facts (task 3.12): declared result type + validation verdict. */
   declared_result_type?: DeclaredResultType | null
   result_validation_status?: ResultValidationStatus | null
@@ -658,6 +660,8 @@ export interface AgentType {
   guardrail_conversational_continuation_policy?: 'allow'
   /** True when the implementation plan predates the latest config change. */
   plan_stale?: boolean
+  /** The latest ready optimized plan predates an impacting config change. */
+  optimized_plan_stale?: boolean
   is_active: boolean
   is_system?: boolean
   created_at: string
@@ -961,7 +965,7 @@ export interface GatewayRequestResponse {
  * is a multi-line free-text string (`x-parthenon-multiline` in the canonical
  * schema).
  */
-export type DataTypeFieldType = 'string' | 'text' | 'number' | 'boolean' | 'date' | 'enum' | 'child'
+export type DataTypeFieldType = 'string' | 'text' | 'number' | 'boolean' | 'date' | 'datetime' | 'enum' | 'child'
 
 export interface EnumValueDef {
   value: string
@@ -1429,6 +1433,8 @@ export interface InterveneRequestMessage {
   agent_type?: string
   delegation_depth: number
   conversation_session_id: string
+  /** Answerable-window deadline (ISO). The card expires proactively at this instant. */
+  expires_at?: string | null
   /** Optimization live-test approval (exact operation list + expiry). */
   live_test?: LiveTestApprovalSummary | null
 }

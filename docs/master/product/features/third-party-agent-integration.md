@@ -16,7 +16,10 @@ Third-Party Agent Integration lets a third-party system use a Parthenon agent *a
 - Powers an **embeddable white-label chatbot** for conversational agent types via a publishable client: configurable name, avatar, and colors, zero Parthenon branding, and anonymous end-user chat
 - Supports **stateful conversations**: a client starts a conversation session, sends multiple messages that share the same conversation context, and ends the session — matching the platform's in-product chat experience
 - Gives conversational client sessions the same durable behaviour as in-product chat: a turn that pauses for human input remains answerable across a service restart or an instance hand-off, with identical tenant and permission scoping, and applies a confirmed action exactly once
-- Provides a **request/response flow** for typed (non-conversational) agent types: submit input → receive a validated, typed response with validation status and raw-output fallback
+- Provides a **request/response flow** for typed (non-conversational) agent types: submit input → receive the same result shape the product shows (execution status, declared result type, payload, validation status, and a raw-output fallback where applicable)
+- Describes the agent type's **resolved input contract** to the integrating party — what the agent expects, including whether structured input is required — so a submission can be built correctly before it is sent
+- Validates typed submissions against the agent's input data type **before the request is accepted**: invalid input is rejected with field-level messages and no session is created, so bad data never reaches the agent
+- Keeps identity, slug, credential classes, origin allowlist, rate limits, and the non-conversational restriction unchanged
 - Enables **server-to-server integration** with a secret client that never leaves the third party's servers; when the third party and tenant share an identity provider, the backend may optionally pass its end user's identity (dual identity, server-to-server only, validated and tenant-matched)
 - Requires every **publishable** client to declare at least one allowed serving origin (wildcards supported); requests from non-allowlisted origins are rejected
 - Enforces **per-client rate limits**, rejecting excess requests with a clear rate-limit error
@@ -28,6 +31,7 @@ Third-Party Agent Integration lets a third-party system use a Parthenon agent *a
 - **Secret Client**: A server-to-server credential for trusted backends; the third party controls input and the credential never reaches a browser.
 - **Publishable Client**: A browser-safe credential for embedding; protected by a required origin allowlist. Creating one shows a warning that it exposes the agent type's full behavior publicly — the tenant owns the decision.
 - **Input-Interface-Only Access**: A client can only start/message/end conversations or submit typed requests. Nothing more.
+- **Resolved Input Contract**: The input a bound agent type expects, described to the integrating party (including whether structured input is required), against which submissions are validated before acceptance.
 - **White-Label Theming**: Configurable name, avatar, and colors so the embedded chatbot presents as the third party's own.
 - **Dual Identity**: Optional end-user identity passthrough for secret clients, server-to-server only; never issued to or stored by the browser.
 
@@ -51,7 +55,9 @@ Third-Party Agent Integration lets a third-party system use a Parthenon agent *a
 - End users can hold multi-turn conversations through the embedded widget without any Parthenon account; the widget honors the white-label theme with no Parthenon branding
 - Conversations are stateful: start, multiple context-sharing messages, and end; failures surface as clear error turns, not endless spinners
 - A conversational client session that pauses for human input keeps its pending request answerable across a restart or instance change, and its resumption stays inside the client's tenant with the same permission scoping as any other turn
-- Typed agents follow submit-input → typed-response, with validation status and raw-output fallback; invalid submissions are rejected with a clear description of the expected input shape
+- Typed agents follow submit-input → typed-response, with validation status and raw-output fallback; invalid submissions are rejected with a clear description of the expected input shape and no session is created
+- A submission to an agent with an input data type is validated before acceptance; field-level errors name the offending field, and the same input contract the product enforces applies to third parties
+- The delivered result uses the same result shape and declared result type the product shows, so the third party sees exactly what an in-product caller sees
 
 ### Audit & SDKs
 - All client invocations (success and failure) are audited with client, agent type, operation, and outcome — never the credential value
@@ -69,7 +75,7 @@ Third-Party Agent Integration lets a third-party system use a Parthenon agent *a
 - Any change to internal (first-party) agents, skills, SOPs, or MCP servers — and no change to API keys (identity credentials)
 
 ## Dependencies & Constraints
-- Builds on existing revocable credentials, agent identities and roles, agent types, conversational sessions, and the validated typed-response model
+- Builds on existing revocable credentials, agent identities and roles, agent types, conversational sessions, and the validated result model
 - Respects platform top-priority rules: segregated backend services, agent execution only in the agent runtime, all data access through the single governed path, and no identity tokens, database credentials, or decrypted secrets reaching agents or third parties
 - All third-party traffic enters through the platform's single governed access path with centrally resolved permissions — no bypass of the permission model
 - Allowed serving origins are a branding/UX control, not an authentication boundary

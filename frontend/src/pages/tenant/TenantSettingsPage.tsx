@@ -37,7 +37,7 @@ export function TenantSettingsPage() {
   const [name, setName] = useState('')
   const [contactName, setContactName] = useState('')
   const [contactEmail, setContactEmail] = useState('')
-  const [resumeTtlMinutes, setResumeTtlMinutes] = useState('15')
+  const [resumeTtlMinutes, setResumeTtlMinutes] = useState('1440')
   const [saved, setSaved] = useState(false)
   const [initialized, setInitialized] = useState(false)
 
@@ -58,7 +58,7 @@ export function TenantSettingsPage() {
         String(
           Math.max(
             1,
-            Math.round((settings.conversation_turn_resume_ttl_seconds ?? 900) / 60),
+            Math.round((settings.conversation_turn_resume_ttl_seconds ?? 86400) / 60),
           ),
         ),
       )
@@ -77,7 +77,7 @@ export function TenantSettingsPage() {
           Math.round(
             (Number.isFinite(Number(resumeTtlMinutes)) && Number(resumeTtlMinutes) >= 1
               ? Number(resumeTtlMinutes)
-              : 15) * 60,
+              : 1440) * 60,
           ),
         ),
       }),

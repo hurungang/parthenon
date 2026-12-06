@@ -1198,9 +1198,35 @@ async def get_optimized_implementation_plan_tool(
         return SystemToolResponse(
             result={"agent_type_id": str(agent_type_id), "found": False}
         )
-    return SystemToolResponse(
-        result=_optimized_plan_result(optimized)
+
+    # Report staleness so the optimizer does NOT skip re-authoring a plan that
+    # predates a configuration change (the exact reason the plan tab shows
+    # "Outdated — re-optimize"). Without this signal a "ready" plan looks
+    # healthy and Step 1 of the mission would skip it.
+    from app.services.agents.config_change_service import AgentConfigChangeService
+
+    result = _optimized_plan_result(optimized)
+    agent_type_row = await db.get(AgentType, agent_type_id)
+    config_changed = AgentConfigChangeService.changed_after(
+        getattr(agent_type_row, "config_changed_at", None) if agent_type_row else None,
+        optimized.updated_at,
     )
+    base_plan = await db.get(AgentPlan, optimized.agent_plan_id)
+    base_regenerated = AgentConfigChangeService.changed_after(
+        AgentConfigChangeService.plan_stamp(base_plan),
+        optimized.updated_at,
+    )
+    stale = config_changed or base_regenerated
+    result["stale"] = stale
+    if stale:
+        result["stale_reason"] = (
+            "The agent configuration changed after this optimized plan was "
+            "generated"
+            if config_changed
+            else "The base implementation plan was regenerated after this "
+            "optimized plan"
+        ) + " — re-author the optimized plan instead of reusing it."
+    return SystemToolResponse(result=result)
 
 
 # ── generate_optimized_plan ──────────────────────────────────────────────────

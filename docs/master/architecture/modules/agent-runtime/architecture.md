@@ -95,27 +95,23 @@ The resume path checks pending conversational interventions *before* the job-rel
 
 An optimization-mode conversation runs the **conversational loop regardless of the agent type's input type**. For those turns the optimization mission replaces the agent's business instruction and skills and the optimization system tools are injected; the agent's granted tools remain reachable only through an approved live test, never as an unsupervised path. Replay verification against recorded reference data is the default, and a live verification is a single approved script run executed once in the sandbox under the agent's own identity, role, and tenant. Normal business runs (typed or conversational) are unchanged, and no residual mode survives the conversation.
 
-## Typed Output Handling
+## Result Envelope & Contract Validation
 
-When a non-conversational agent type has an assigned output data type (`output_data_type_id`), Agent Runtime performs a two-phase completion flow:
+Every path — LLM loop, fully-scripted run, delegated step, conversational turn, and failure — hands its raw outcome to one normalizer that produces the **Agent Result Envelope** (status, declared result type, payload, contract reference, validation status). When the run's resolved contract declares an output data type, completion is two-phase:
 
-1. **Validation phase**: Calls Control Center's internal validation endpoint with the output payload and data type ID. Control Center validates against the schema and returns validation result.
-2. **Persistence phase**: Calls Control Center's internal output persistence endpoint to persist the typed output with validation status, field values, and raw output fallback.
+1. **Validation phase** — the runtime sends the payload with its contract reference to Control Center's internal validation endpoint and receives the verdict.
+2. **Persistence phase** — it sends the envelope for persistence, recording the declared result type, validation status, field values, and raw output fallback.
 
-Structured output is enforced at the agent framework level via an output JSON schema passed during agent creation. The framework auto-promotes to provider-native JSON mode where supported.
-
-The legacy `save_result` tool is decoupled from typed output — typed output is captured at session completion by the runtime executor, not via the agent's tool call.
+Structured output is enforced at the agent framework level via an output JSON schema passed during agent creation; the framework auto-promotes to provider-native JSON mode where supported. A validation failure never blocks completion — the envelope is persisted with its recorded verdict. Typed output is captured at session completion by the runtime executor rather than through an agent tool call; a failed run yields a failed envelope with no synthesised payload. Conversational turns carry the envelope internally and in logs only, leaving the chat surface unchanged.
 
 ## Delegation Depth Guard
 
-Agent Runtime enforces a 1-level delegation depth limit for non-conversational (task) agents. A **Delegation Depth Guard** intercepts delegation tool calls (`agent____<slug>`) before dispatch:
+The **per-agent-type configured maximum delegation depth is the only depth limit** — for conversational and task agents alike. There is no platform-imposed cap and no forced single level.
 
-- **Parent agent (depth 0)** delegates → allowed
-- **Sub-agent (depth 1)** attempts to delegate → blocked; a `delegation_depth_blocked` log event is emitted
-- **Conversational agents** are exempt — they use policy-defined `max_delegation_depth` (default 3)
-- Enforced server-side at the Agent Runtime level — cannot be bypassed from the frontend
-
-Depth is tracked via `RuntimeGuardrailState.delegation_depth`, incremented when a delegation tool call proceeds. When blocked, the sub-agent receives the blocked outcome as its tool result.
+- **Depth is inherited, not reset** — a run begins its counter from the job's own recorded depth (Control Center derives it from the parent job at enqueue) carried on the internal session payload the runtime already fetches. A nested delegation is allowed while `current depth + 1` is within the configured maximum, so a chain can continue as deep as the operator configured.
+- **Configured maximum is the reported maximum** — a blocked delegation is evaluated against, and named in, the configured limit rather than a platform constant; the execution-log depth indicator reads the same configured value.
+- **Existing guardrails untouched** — cycle detection, delegated-step budget, iteration budget, timeout, and token budgets are unaffected. Agent types that never configured a value keep the platform default behaviour.
+- **Server-side only** — enforced at Agent Runtime and not bypassable from the frontend; the runtime reads the recorded depth and configured maximum from Control Center over the internal API and holds no database access.
 
 ## Termination Governance
 
@@ -147,8 +143,8 @@ flowchart LR
     DSOP --> RM
     RM --> TC
     TC -->|delegation tool call| DDG
-    DDG -->|depth ≤ 1: allow| CH
-    DDG -->|depth > 1: blocked| EVT
+    DDG -->|"within configured limit: allow"| CH
+    DDG -->|"exceeds configured limit: blocked"| EVT
     EVT --> CH
     RM -->|Guardrail exceeded| FS[Guardrail Fail-Safe Handler]
     FS --> ST[Workflow status and stop reason]

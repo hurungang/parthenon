@@ -69,6 +69,25 @@
 - Tenant-isolation sweep `KeyError: _OWN_KWARGS` for script models resolved (script definition/version/execution models registered in the sweep's own-kwargs and parent-FK maps).
 - `test_full_execution_flow` middleware failures resolved: CH control-plane routes `/internal/agent/execute|terminate|resume` now require the `service:control-center` certificate (no cert-exempt bypass). The suite still self-skips when the live services are unreachable — that is a pre-existing integration-test precondition, not a quarantine.
 
+### 9. Result-Type-Aware Step Contracts (unified-agent-io-contract, 2026-11)
+
+Scriptability follows the **declared result type** at every boundary.
+
+- `typed` and `json` boundaries are scriptable; `text` and `markdown` boundaries are semantic bridges and are never scriptable — including a legacy `auto` boundary after normalisation.
+- A `fully_scripted` claim requires **every** step and hand-off to be typed or JSON; plan validation (not the author) is the binding authority, and a rejected claim names the boundary that forced it.
+- A script step whose result does not match its declared step contract records an explicit fallback reason and routes to the LLM path; the run ends `completed` with an LLM envelope, never `failed`.
+- Replay verification checks the produced result against the declared output contract (field-level mismatch fails; match passes) and remains replay-only with no live tool call.
+- Script input requirements derive from the agent's input contract (including child lists); the legacy schema fallback applies only when no data type is assigned.
+- Script results and steps are reported inside the universal result envelope (see `agent-runtime-test-plan.md`).
+
+**Test files (verified present):**
+- `backend/tests/agent_runtime/test_script_step_contracts.py` — step contract match/mismatch and fallback
+- `backend/tests/test_optimization_contract_integration.py` — fully-scripted verdict binding, replay contract check
+- `backend/tests/test_script_first_dispatcher.py` — contract mismatch fallback, run never fails on a contract mismatch
+- `backend/tests/test_dispatcher_script_context.py` — required input keys from the input contract, legacy fallback
+- `backend/tests/api/v1/internal/test_execute_script_sandbox_segregation.py` — replay-only verification, sandbox segregation unchanged
+- `e2e/tests/agent-zero-llm-execution.spec.ts` — zero-LLM scripted run regression
+
 ## Deferred & Uncovered (accepted)
 - Semantic tool-error detection and its fallback/repair/re-optimization reactions — deferred by product decision (see §8).
 - Automated assertion of the literal self-reflection read *ordering* — prompt-enforced only.

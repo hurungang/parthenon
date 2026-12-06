@@ -87,7 +87,27 @@ async def validate_output(
         )
 
     fields = data_type.fields or []
-    result = _validation_service.validate(body.payload or {}, fields)
+
+    # Pre-fetch child data types (validation is synchronous) — tenant-scoped.
+    child_cache: dict[str, list[dict] | None] = {}
+    for f in fields:
+        if isinstance(f, dict) and f.get("type") == "child" and f.get("child_data_type_id"):
+            cid = str(f["child_data_type_id"])
+            if cid not in child_cache:
+                child_result = await db.execute(
+                    select(AgentDataType).where(
+                        AgentDataType.id == cid,
+                        AgentDataType.tenant_id == tenant_ctx.tenant_id,
+                    )
+                )
+                child_row = child_result.scalar_one_or_none()
+                child_cache[cid] = (getattr(child_row, "fields", None) or []) if child_row else None
+
+    result = _validation_service.validate(
+        body.payload or {},
+        fields,
+        child_fields_resolver=lambda cid: child_cache.get(cid),
+    )
 
     logger.info(
         "Validation result for data type %s: valid=%s errors=%d",

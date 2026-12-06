@@ -220,7 +220,7 @@
                 <div class="amp-gr-title">Loop &amp; time limits</div>
                 <div class="amp-num-wrap"><input id="amp-g-maxIter" type="number" min="1" max="1000" class="form-control" placeholder="Max iterations" oninput="AMP.onGrNum('maxIterations',this)"></div>
                 <div class="amp-num-wrap"><input id="amp-g-timeout" type="number" min="1" max="86400" class="form-control" placeholder="Timeout (s)" oninput="AMP.onGrNum('executionTimeoutSeconds',this)"></div>
-                <div class="amp-num-wrap"><input id="amp-g-depth" type="number" min="0" max="32" class="form-control" placeholder="Max delegation depth" oninput="AMP.onGrNum('maxDelegationDepth',this)"></div>
+                <div class="amp-num-wrap"><input id="amp-g-depth" type="number" min="0" class="form-control" placeholder="Max delegation depth" oninput="AMP.onGrNum('maxDelegationDepth',this)"></div>
                 <div class="amp-num-wrap"><input id="amp-g-steps" type="number" min="0" max="5000" class="form-control" placeholder="Max delegated steps" oninput="AMP.onGrNum('maxDelegatedSteps',this)"></div>
               </div>
               <div class="amp-gr-grid">
@@ -1010,20 +1010,20 @@ function renderTopology(){
   svgEl('line',{x1:48,y1:326,x2:252,y2:326,stroke:'#93C5FD','stroke-dasharray':'4 4'},nodeLayer);
   inLabel(346,'contract');
   const inchips=[
-    {it:inputIt,cat:'input',slot:'input',ph:'No input type'},
-    ...(a.kind==='typed'?[{it:outputIt,cat:'output',slot:'output',ph:'No output type'}]:[]),
+    {it:a.kind==='conversational'?null:inputIt,cat:'input',slot:'input',ph:'None',label:a.kind==='conversational'?'Conversation':null},
+    a.kind==='typed'?{it:outputIt,cat:'output',slot:'output',ph:'No output type'}:{it:null,cat:'output',slot:'output',ph:'Text — automatic',locked:true},
     {it:modelIt,cat:'model',slot:'model',ph:'No model'},
   ];
   let chipY=366;
   inchips.forEach(ch=>{
     drawNode({cx:150,cy:chipY+17,w:204,h:34,icon:CATS[ch.cat].icon,iconSize:10,pending:!!(ch.it&&pendAll),
-      label:ch.it?ch.it.name:ch.ph,lw:15,
-      sub:ch.it?(ch.cat==='model'?ch.it.provider:ch.it.slug+' · '+ch.it.kind):'click to assign',subLw:24,
-      ghost:!ch.it,fs:10,subFs:8,
+      label:(ch.label||(ch.it?ch.it.name:ch.ph)),lw:(ch.cat==='output'?18:15),
+      sub:ch.locked?'declared result type':(ch.it?(ch.cat==='model'?ch.it.provider:ch.it.slug+' · '+ch.it.kind):(ch.label?'chat input':'click to assign')),subLw:24,
+      ghost:!ch.it&&!ch.label&&!ch.locked,fs:10,subFs:8,
       fill:ch.cat==='input'?'#DCFCE7':ch.cat==='output'?'#FCE7F3':'#FED7AA',
       stroke:ch.cat==='input'?'#15803D':ch.cat==='output'?'#9D174D':'#C2410C',
-      onClick:ch.it?()=>toast(CATS[ch.cat].label+': '+ch.it.name+' — '+itemMeta(CATS[ch.cat].catKey,ch.it),'info'):()=>openPicker(ch.slot),
-      full:ch.it?(CATS[ch.cat].label+': '+ch.it.name):ch.ph,fullSub:ch.it?itemMeta(CATS[ch.cat].catKey,ch.it):''});
+      onClick:ch.locked?()=>toast('Conversational agents are always declared Text — the output type is automatic and not assignable.','info'):(ch.label?()=>toast('Conversational input is the chat turn — no typed input contract is attached.','info'):(ch.it?()=>toast(CATS[ch.cat].label+': '+ch.it.name+' — '+itemMeta(CATS[ch.cat].catKey,ch.it),'info'):()=>openPicker(ch.slot))),
+      full:ch.locked?'Output: Text — automatic':(ch.it?(CATS[ch.cat].label+': '+ch.it.name):ch.ph),fullSub:ch.it?itemMeta(CATS[ch.cat].catKey,ch.it):(ch.locked?'no data-type contract':'')});
     chipY+=46;
   });
   txt(32,40+ZH-14,'⬤ Identity & Role are part of the agent (containment — thick boundary)',{fs:8.5,fill:'#64748B'});
@@ -1213,7 +1213,7 @@ function renderSlots(){
     let body='',actions='';
 
     if(def.key==='output' && a.kind==='conversational'){
-      body='<div class="amp-slot-locked"><span>🔒</span><span><b>Not available.</b> Conversational agents do not support typed outputs (Agent Data Type rule).</span></div>';
+      body='<div class="amp-slot-locked"><span>🔒</span><span><b>Text — automatic.</b> Conversational agents do not support typed outputs — switch the input type away from conversation to assign an output data type.</span></div>';
     }else if(def.multi){
       const arr=c[def.key];
       body=arr.length?arr.map(id=>{const it=item(cat2.catKey,id);return it?slotItemRow(cat2.icon,it.name,itemMeta(cat2.catKey,it),'AMP.unassignMulti(\''+def.key+'\',\''+id+'\')'):''}).join('')

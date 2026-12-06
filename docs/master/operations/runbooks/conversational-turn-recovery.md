@@ -20,7 +20,7 @@ Log files: `backend/logs/control-center.log`, `communication-hub.log`, `agent-ru
 | Answer after the answerable window | The turn resolves `expired` with an actionable message and no dispatch. Nothing was applied |
 | Answer a turn that genuinely cannot resume | One reason-specific terminal message (saved state unavailable/already used/cancelled/superseded) — never the generic legacy timeout |
 
-Answerable window = the tenant's `conversation_turn_resume_ttl_seconds` (platform default 900 s). `conversation_intervention_timeout_seconds` (240 s) applies only to the legacy in-process fallback.
+Answerable window = the tenant's `conversation_turn_resume_ttl_seconds` (platform default 86400 s (24 hours)). `conversation_intervention_timeout_seconds` (240 s) applies only to the legacy in-process fallback.
 
 ---
 
@@ -95,7 +95,7 @@ Answerable window = the tenant's `conversation_turn_resume_ttl_seconds` (platfor
 - `agent-runtime.log`: `checkpoint load failed`, `no loadable checkpoint — marking unresumable`, `checkpoint unusable`, or `checkpoint carries no agent_type_id`.
 - Conceptually: the resume record is terminal with a reason code, and the session's activity shows a terminal state carrying the same reason — they must agree.
 
-**Resolve**: nothing was applied and the write never happened, so re-issuing the request is safe. Use "Ask again" (replays the last user request) or retype.
+**Resolve**: nothing was applied and the write never happened, so re-issuing the request is safe. For an **expired** confirmation, use "Reevaluate again" so the assistant verifies current state before raising a fresh preview (do not blindly replay the old request when earlier confirmations may already have been applied), or "Cancel the work" to abandon it. For other terminal reasons, "Reevaluate again" verifies current state and resumes the remaining work; or retype.
 
 **Prevent**
 

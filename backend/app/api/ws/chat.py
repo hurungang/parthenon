@@ -308,6 +308,40 @@ class ActiveSessionTracker:
             )
 
 
+async def _intervention_still_pending(
+    data_client: ControlCenterDataClient | None,
+    session_id: str,
+) -> bool:
+    """Is the session's intervention still actionably pending?
+
+    The in-memory flag is set when a card is delivered and cleared on
+    respond/cancel/reconnect. A confirmation that EXPIRED in Control Center never
+    sends a client event through this process, so the flag would otherwise keep
+    blocking new chat messages forever. Re-check the persisted activity: only a
+    non-terminal ``waiting_for_human`` row with a live resume id may block.
+    """
+    if data_client is None:
+        return True  # fail safe: keep the old in-memory gate
+    try:
+        activity = await data_client.get_conversation_activity(
+            uuid.UUID(str(session_id))
+        )
+    except Exception:  # noqa: BLE001 — a read failure must not unlock the gate
+        logger.warning(
+            "Could not verify pending intervention for session %s; keeping the gate",
+            session_id,
+            exc_info=True,
+        )
+        return True
+    if not activity:
+        return False
+    if activity.get("is_terminal"):
+        return False
+    if activity.get("state") != "waiting_for_human":
+        return False
+    return bool(activity.get("active_resume_id"))
+
+
 async def _send_to_live_socket(
     session_id: str,
     fallback_ws: WebSocket | None,
@@ -1219,6 +1253,10 @@ async def websocket_chat(websocket: WebSocket, session_id: str) -> None:
 
     await websocket.accept()
     subject = claims.get("sub", "unknown")
+    _ws_app = getattr(websocket, "app", None)
+    data_client: ControlCenterDataClient | None = getattr(
+        getattr(_ws_app, "state", None), "data_client", None
+    )
 
     # Bind the tenant context for this connection: WebSockets bypass the
     # HTTP tenant-resolution middleware, so all in-connection queries and
@@ -1383,12 +1421,18 @@ async def websocket_chat(websocket: WebSocket, session_id: str) -> None:
 
             # ── Block chat messages when intervention is pending ───────────
             if ActiveSessionTracker.has_pending_intervention(session_id):
-                await _send_to_live_socket(session_id, websocket, {
-                    "type": "chat_blocked",
-                    "reason": "intervention_pending",
-                    "message": "An intervention request is pending. Please respond to the intervention before sending new messages.",
-                })
-                continue
+                # Self-heal an EXPIRED confirmation: CC's reaper resolves the
+                # pause but cannot clear this process-local flag. Re-check the
+                # persisted activity so an expired card never permanently
+                # blocks the conversation.
+                if await _intervention_still_pending(data_client, session_id):
+                    await _send_to_live_socket(session_id, websocket, {
+                        "type": "chat_blocked",
+                        "reason": "intervention_pending",
+                        "message": "An intervention request is pending. Please respond to the intervention before sending new messages.",
+                    })
+                    continue
+                ActiveSessionTracker.set_intervention_active(session_id, False)
 
             # ── Process chat message ───────────────────────────────────────
             user_message: str = (

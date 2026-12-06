@@ -85,3 +85,28 @@ Pre-test: verify the Alembic migration is applied (`alembic current` / `alembic 
 | `e2e/tests/agent-clients.real-backend.spec.ts` | E2E (real backend) | `Real Backend Integration - third-party-agent-integration` — real POST with real DB insert |
 | `sdk/parthenon-python/test/test_client.py` | SDK | Python SDK request construction (submit, config) |
 | `sdk/parthenon-js/index.js` | SDK | JS SDK syntax/structure check |
+
+---
+
+## Unified Agent I/O Contract Update (unified-agent-io-contract, 2026-11)
+
+Third-party clients now see the same contract and the same result shape as the in-product surfaces.
+
+**What is tested:**
+- Client configuration returns the **resolved input contract** (identity, slug, resolved schema, structured-input-required flag) when the agent has an input data type, and states clearly that none applies when it does not.
+- A typed submission that violates the input contract is rejected with field-level errors naming the offending field and **no execution/session row is created**.
+- A valid submission enqueues exactly as before; credential classes, origin allowlist, rate limits and the non-conversational restriction are unchanged.
+- A typed session poll returns the same envelope (status, declared result type, payload format, validation status) as the in-product read path; an in-flight session still polls successfully.
+- Reads are tenant-scoped; a foreign session/identifier is not-found without revealing existence.
+
+**Critical scenarios:**
+- **WHEN** a client submits invalid structured input **THEN** field errors are returned and nothing is enqueued.
+- **WHEN** the same session is polled by the client and read in the product **THEN** both report identical status/type/payload/validation.
+- **WHEN** an agent has no input data type **THEN** the config response says no contract applies and free-prompt submissions keep working.
+
+**Test files (verified present):**
+- `backend/tests/test_integration_gateway.py` — input-contract exposure, invalid submit field errors with no session, valid submit unchanged, envelope-shaped poll, in-flight poll
+- `backend/tests/test_phase6_third_party_decision_parity.py` — input contract exposure, submit validation, envelope poll, decision-tool schema parity
+- `backend/tests/test_cross_surface_consistency.py` — third-party poll vs in-product surfaces
+- `sdk/parthenon-python/test/test_client.py` — SDK request construction remains in sync with the gateway contract
+- `e2e/tests/agent-clients.real-backend.spec.ts` — real backend credential/insert journey (regression)

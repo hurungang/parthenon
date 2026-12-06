@@ -71,7 +71,7 @@ const settings: TenantSettings = {
   is_onboarded: true,
   your_role: 'tenant_admin',
   is_root: true,
-  conversation_turn_resume_ttl_seconds: 900,
+  conversation_turn_resume_ttl_seconds: 86400,
 }
 
 const usage = {
@@ -125,7 +125,7 @@ describe('TenantSettingsPage', () => {
         name: 'Renamed',
         admin_contact_name: 'Ada',
         admin_contact_email: 'ada@acme.test',
-        conversation_turn_resume_ttl_seconds: 900,
+        conversation_turn_resume_ttl_seconds: 86400,
       })
     })
   })
@@ -136,7 +136,7 @@ describe('TenantSettingsPage', () => {
     const field = (await screen.findByLabelText(
       'tenant.settings.resumeWindow',
     )) as HTMLInputElement
-    expect(field.value).toBe('15') // 900s default rendered as 15 minutes
+    expect(field.value).toBe('1440') // 86400s default rendered as 1440 minutes
     fireEvent.change(field, { target: { value: '30' } })
     fireEvent.click(screen.getByText('app.save'))
     await waitFor(() => {
@@ -217,7 +217,7 @@ describe('TenantSettingsPage — Phase 10 alias & usage', () => {
         name: 'New Alias',
         admin_contact_name: 'Ada',
         admin_contact_email: 'ada@acme.test',
-        conversation_turn_resume_ttl_seconds: 900,
+        conversation_turn_resume_ttl_seconds: 86400,
       })
     })
     expect(await screen.findByText('tenant.settings.saved')).toBeDefined()

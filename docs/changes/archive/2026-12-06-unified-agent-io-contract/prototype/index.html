@@ -343,7 +343,7 @@ hr{display:block;height:1px;border:none;border-top:1px solid var(--border);margi
 
         <div class="table-wrap" id="dtTableWrap">
           <table>
-            <thead><tr><th>Name</th><th>Fields</th><th>Referenced by</th><th>Used by agent types</th><th>Updated</th><th style="text-align:right">Actions</th></tr></thead>
+            <thead><tr><th>Name</th><th>Fields</th><th>Referenced by</th><th>Used by agent types</th><th>Created</th><th style="text-align:right">Actions</th></tr></thead>
             <tbody id="dtBody"></tbody>
           </table>
         </div>
@@ -357,7 +357,7 @@ hr{display:block;height:1px;border:none;border-top:1px solid var(--border);margi
 
         <div class="annotate">
           <span class="a-icon">①</span>
-          <span><strong>One level of child data types.</strong> A field may reference another data type as a child, once or as a list. A data type that already references a child cannot itself be used as a child — and a data type already used as a child cannot reference one; the pickers disable those options and explain why. This keeps schemas reviewable and predictable.<br><strong>Try:</strong> Edit “Passenger” → consumer warning · Delete “Passenger” → blocked with dependents · Schema source → paste a nested child reference · Edit “Booking Confirmation” → its legacy free-text schema stays readable · switch States to Viewer, then Save → 403.</span>
+          <span><strong>One level of child data types.</strong> A field may reference another data type as a child, once or as a list, and a field may be a multi-line <span class="mono">text</span> value. A data type that already references a child cannot itself be used as a child, and one already used as a child cannot reference another; the pickers disable those options and explain why. The guided <b>Fields</b> tab and the <b>Schema source</b> tab are two views over the same definition — switching never discards content. Every field carries a name <i>and</i> a description.<br><strong>Try:</strong> Edit “Passenger” → consumer warning · Delete “Passenger” → blocked with dependents · Schema source → paste a nested child reference · Edit “Booking Confirmation” → its legacy free-text schema stays readable · switch States to Viewer, then Save → 403.</span>
         </div>
       </div>
 
@@ -386,7 +386,7 @@ hr{display:block;height:1px;border:none;border-top:1px solid var(--border);margi
         <div class="view-header">
           <div>
             <h2>Run Agent</h2>
-            <div class="view-desc">An agent with an input data type gets a structured entry form derived from that data type. Invalid input is rejected before the run starts.</div>
+            <div class="view-desc">An agent with an input data type gets a structured entry form derived from that data type; a Text agent gets a required textarea labelled by its input description. Invalid input is rejected before the run starts.</div>
           </div>
         </div>
         <div class="agent-tiles" id="agentTiles"></div>
@@ -405,7 +405,7 @@ hr{display:block;height:1px;border:none;border-top:1px solid var(--border);margi
         <div id="resultsList"></div>
         <div class="annotate">
           <span class="a-icon">④</span>
-          <span><strong>Scriptability follows the declared result type.</strong> Typed and JSON boundaries are scriptable; markdown and text boundaries are semantic steps, so the optimizer can never report the whole workflow as fully scriptable across them. A payload that fails validation still completes the run, is recorded, and shows the raw result as the fallback — exactly as today.</span>
+          <span><strong>Scriptability follows the declared result type.</strong> Only <b>typed</b> boundaries are scriptable; <b>text</b> boundaries are semantic steps, so the optimizer can never report the whole workflow as fully scriptable across them. Legacy stored <span class="mono">auto</span>, <span class="mono">markdown</span> and <span class="mono">json</span> all read as Text and inherit the semantic verdict. A payload that fails validation still completes the run, is recorded, and shows the raw result as the fallback — exactly as today.</span>
         </div>
       </div>
 
@@ -450,41 +450,49 @@ hr{display:block;height:1px;border:none;border-top:1px solid var(--border);margi
 
 <script>
 /* ═══════════ STATE ═══════════ */
-const TYPES=[['string','String'],['number','Number'],['boolean','Boolean'],['date','Date'],['enum','Enum'],['child','Child data type']];
-const TYPE_LABEL={string:'String',number:'Number',boolean:'Boolean',date:'Date',enum:'Enum',child:'Child data type'};
+const TYPES=[['string','String'],['text','Text (multi-line)'],['number','Number'],['boolean','Boolean'],['date','Date'],['enum','Enum'],['child','Child data type']];
+const TYPE_LABEL={string:'String',text:'Text (multi-line)',number:'Number',boolean:'Boolean',date:'Date',enum:'Enum',child:'Child data type'};
 const BASE={datatypes:[
   {id:'dt-passenger',name:'Passenger',slug:'passenger',description:'A traveller on a booking.',updated:'2026-11-14',fields:[
-    {name:'name',type:'string',required:true,list:false},
-    {name:'type',type:'enum',required:true,list:false,values:['adult','child','infant']},
-    {name:'bags',type:'number',required:false,list:false}]},
+    {name:'name',type:'string',required:true,list:false,desc:'Full name as printed on the travel document.'},
+    {name:'type',type:'enum',required:true,list:false,values:['adult','child','infant'],desc:'Fare category. Children and infants must travel with an adult.'},
+    {name:'bags',type:'number',required:false,list:false,desc:'Checked bags, whole number.'}]},
   {id:'dt-flight-request',name:'Flight Request',slug:'flight-request',description:'A structured search / booking request.',updated:'2026-11-19',fields:[
-    {name:'origin',type:'string',required:true,list:false},
-    {name:'destination',type:'string',required:true,list:false},
-    {name:'departure_date',type:'date',required:true,list:false},
-    {name:'passengers',type:'child',required:true,list:true,child:'dt-passenger'}]},
+    {name:'origin',type:'string',required:true,list:false,desc:'IATA origin airport code.'},
+    {name:'destination',type:'string',required:true,list:false,desc:'IATA destination airport code.'},
+    {name:'departure_date',type:'date',required:true,list:false,desc:'Earliest acceptable departure date.'},
+    {name:'passengers',type:'child',required:true,list:true,child:'dt-passenger',desc:'Every traveller on the booking.'},
+    {name:'notes',type:'text',required:false,list:false,desc:'Free-text special requests — multi-line.'}]},
   {id:'dt-booking',name:'Booking Confirmation',slug:'booking-confirmation',description:'Confirmed itinerary returned after booking.',updated:'2026-11-19',legacySchema:true,fields:[
-    {name:'pnr',type:'string',required:true,list:false},
-    {name:'status',type:'enum',required:true,list:false,values:['confirmed','waitlisted','cancelled']},
-    {name:'total_price',type:'number',required:false,list:false},
-    {name:'passengers',type:'child',required:true,list:true,child:'dt-passenger'}]},
+    {name:'pnr',type:'string',required:true,list:false,desc:'Passenger name record locator.'},
+    {name:'status',type:'enum',required:true,list:false,values:['confirmed','waitlisted','cancelled'],desc:'Booking state.'},
+    {name:'total_price',type:'number',required:false,list:false,desc:'Total fare in the booking currency.'},
+    {name:'passengers',type:'child',required:true,list:true,child:'dt-passenger',desc:'Travellers on the itinerary.'}]},
+  {id:'dt-disruption',name:'Disruption Assessment',slug:'disruption-assessment',description:'Structured assessment of a flight disruption.',updated:'2026-11-20',fields:[
+    {name:'delay_minutes',type:'number',required:true,list:false,desc:'Delay in whole minutes.'},
+    {name:'cause',type:'enum',required:true,list:false,values:['weather','technical','crew','atc'],desc:'Primary cause family.'},
+    {name:'impacted_passengers',type:'number',required:true,list:false,desc:'Passengers requiring rebooking.'},
+    {name:'confidence',type:'number',required:false,list:false,desc:'Assessment confidence 0–1.'}]},
   {id:'dt-refund-note',name:'Refund Note',slug:'refund-note',description:'Internal note recorded against a refund. Unused in this demo.',updated:'2026-11-02',fields:[
-    {name:'reason',type:'enum',required:true,list:false,values:['duplicate','voluntary','schedule_change']},
-    {name:'note',type:'string',required:false,list:false}]}
+    {name:'reason',type:'enum',required:true,list:false,values:['duplicate','voluntary','schedule_change'],desc:'Why the refund was raised.'},
+    {name:'note',type:'text',required:false,list:false,desc:'Free-text detail for the finance queue.'}]}
 ],agents:[
   {id:'at-flight',name:'Flight Request Intake',slug:'flight-request-intake',mode:'standard',model:'gpt-4.1',inputType:'typed',inputDataType:'dt-flight-request',outputType:'typed',outputDataType:'dt-booking'},
-  {id:'at-disruption',name:'Disruption Summariser',slug:'disruption-summariser',mode:'standard',model:'claude-sonnet-4',inputType:'none',inputDataType:null,outputType:'markdown',outputDataType:null},
-  {id:'at-json',name:'Disruption Assessment',slug:'disruption-assessment',mode:'standard',model:'gpt-4.1',inputType:'none',inputDataType:null,outputType:'json',outputDataType:null},
-  {id:'at-legacy',name:'Weekly Ops Narrative',slug:'weekly-ops-narrative',mode:'standard',model:'gpt-4.1-mini',inputType:'none',inputDataType:null,outputType:'text',outputDataType:null,legacy:true},
-  {id:'at-chat',name:'Booking Assistant',slug:'booking-assistant',mode:'conversational',model:'claude-sonnet-4',inputType:'conversation',inputDataType:null,outputType:'markdown',outputDataType:null}
+  {id:'at-disruption',name:'Disruption Summariser',slug:'disruption-summariser',mode:'standard',model:'claude-sonnet-4',inputType:'none',inputDataType:null,outputType:'text',outputDataType:null,legacyStored:'markdown'},
+  {id:'at-json',name:'Disruption Assessment',slug:'disruption-assessment',mode:'standard',model:'gpt-4.1',inputType:'none',inputDataType:null,outputType:'text',outputDataType:null,legacyStored:'json'},
+  {id:'at-legacy',name:'Weekly Ops Narrative',slug:'weekly-ops-narrative',mode:'standard',model:'gpt-4.1-mini',inputType:'none',inputDataType:null,outputType:'text',outputDataType:null,legacy:true,legacyStored:'auto'},
+  {id:'at-assess',name:'Disruption Assessment (structured)',slug:'disruption-assessment-structured',mode:'standard',model:'gpt-4.1',inputType:'none',inputDataType:null,outputType:'typed',outputDataType:'dt-disruption'},
+  {id:'at-brief',name:'Contract Intake',slug:'contract-intake',mode:'standard',model:'gpt-4.1',inputType:'text',inputDescription:'Describe the agreement to review — parties, effective date and the clauses you care about.',inputDataType:null,outputType:'text',outputDataType:null},
+  {id:'at-chat',name:'Booking Assistant',slug:'booking-assistant',mode:'conversational',model:'claude-sonnet-4',inputType:'conversation',inputDataType:null,outputType:'text',outputDataType:null}
 ]};
 const BASE_RESULTS=[
   {exec:'EXE-9F21',agent:'Flight Request Intake',when:'Today 09:41',status:'succeeded',resultType:'typed',dataType:'dt-booking',validation:'valid',boundary:'scriptable',meta:'LLM run · 4.2s · input validated',
     payload:{pnr:'QE7X2M',status:'confirmed',total_price:612.4,passengers:[{name:'Jordan Lee',type:'adult',bags:2},{name:'Ava Lee',type:'child',bags:1},{name:'Mia Lee',type:'infant',bags:0}]}},
-  {exec:'EXE-9E07',agent:'Disruption Summariser · delegated by “Ops Recovery”',when:'Today 09:12',status:'succeeded',resultType:'markdown',dataType:null,validation:null,boundary:'semantic',meta:'Delegated hand-off · child agent declared markdown',
+  {exec:'EXE-9E07',agent:'Disruption Summariser · delegated by “Ops Recovery”',when:'Today 09:12',status:'succeeded',resultType:'text',dataType:null,validation:null,boundary:'semantic',legacyStored:'markdown',meta:'Delegated hand-off · child declared markdown (legacy) → Text',
     payload:'## Disruption summary — QF402 (MEL → SYD)\n\n**Impact:** 2 passengers rebooked; 1 infant requires a bassinet.\n\n- QF402 delayed 2h 15m — engineering: hydraulic leak\n- Booking `QE7X2M` rebooked to QF418 at 16:40\n- Infant passenger (Mia Lee, 11 months) — bassinet confirmed at 12A\n\n**Required:** notify ground operations at gate 12 before boarding.'},
-  {exec:'EXE-9D54',agent:'Disruption Assessment',when:'Today 08:55',status:'succeeded',resultType:'json',dataType:null,validation:null,boundary:'scriptable',meta:'Fully-scripted plan · zero-LLM execution',
-    payload:{delay_minutes:135,cause:'hydraulic_leak',impacted_passengers:2,rebooking:{pnr:'QE7X2M',new_flight:'QF418',seat_map:'pending'},confidence:0.86}},
-  {exec:'EXE-9C10',agent:'Weekly Ops Narrative',when:'Yesterday 18:02',status:'succeeded',resultType:'text',dataType:null,validation:null,boundary:'semantic',meta:'Legacy agent · “auto” normalised to text on read',
+  {exec:'EXE-9D54',agent:'Disruption Assessment (structured)',when:'Today 08:55',status:'succeeded',resultType:'typed',dataType:'dt-disruption',validation:'valid',boundary:'scriptable',meta:'Fully-scripted plan · zero-LLM execution',
+    payload:{delay_minutes:135,cause:'technical',impacted_passengers:2,confidence:0.86}},
+  {exec:'EXE-9C10',agent:'Weekly Ops Narrative',when:'Yesterday 18:02',status:'succeeded',resultType:'text',dataType:null,validation:null,boundary:'semantic',legacyStored:'auto',meta:'Legacy agent · “auto” normalised to Text on read',
     payload:'MEL–SYD corridor ran 94.2% on time this week. Two engineering delays exceeded 90 minutes (QF402, QF512). Rebooking volumes were within the seasonal band; no escalations were required.'},
   {exec:'EXE-9B02',agent:'Flight Request Intake',when:'Yesterday 16:40',status:'failed',resultType:'typed',dataType:'dt-booking',validation:null,boundary:'failed',meta:'Failed run · envelope preserved in logs',
     failure:'Model provider timed out after 120s. No payload was produced; the declared contract is retained so history stays traceable.',payload:null},
@@ -495,7 +503,7 @@ const BASE_RESULTS=[
 let DB, RESULTS, S;
 
 function blankLaunch(){
-  return {agent:'at-flight',form:{origin:'',destination:'',departure_date:'',passengers:[{name:'',type:'adult',bags:''}]},errors:{},tried:false,running:false,result:null};
+  return {agent:'at-flight',form:{origin:'',destination:'',departure_date:'',notes:'',passengers:[{name:'',type:'adult',bags:''}]},brief:'',errors:{},tried:false,running:false,result:null};
 }
 function resetState(){
   DB=JSON.parse(JSON.stringify(BASE));
@@ -597,7 +605,7 @@ function fieldSchema(f){
     schema={type:'object',ref:c?c.slug:'',fields:c?c.fields.map(fieldSchema):[]};
   }else schema={type:f.type};
   if(f.list)schema={type:'array',items:schema};
-  return {name:f.name,type:schema.type,required:!!f.required,...(schema.items?{items:schema.items}:{}),...(schema.values?{values:schema.values}:{}),...(schema.ref?{ref:schema.ref,fields:schema.fields}:{})};
+  return {name:f.name,type:schema.type,required:!!f.required,description:f.desc||'',...(schema.items?{items:schema.items}:{}),...(schema.values?{values:schema.values}:{}),...(schema.ref?{ref:schema.ref,fields:schema.fields}:{})};
 }
 function toSchema(d){return {name:d.name,slug:d.slug,description:d.description,fields:(d.fields||[]).map(fieldSchema)};}
 function parseSchema(text){
@@ -615,7 +623,7 @@ function parseSchema(text){
     seen.add(key);
     const built=parseField(f,at);
     if(built.error)return built;
-    built.field.name=f.name;built.field.required=!!f.required;fields.push(built.field);
+    built.field.name=f.name;built.field.required=!!f.required;built.field.desc=f.description||'';fields.push(built.field);
   }
   return {fields,name:obj.name,slug:obj.slug,description:obj.description};
 }
@@ -631,7 +639,7 @@ function parseField(f,at){
     return {field:{name:'',type:'child',required:false,list,child:target.id}};
   }
   const t=node.type;
-  if(!['string','number','boolean','date','enum'].includes(t))return {error:at+' has unsupported type “'+(t||'(missing)')+'”. Supported: string, number, boolean, date, enum, array, child object.'};
+  if(!['string','text','number','boolean','date','enum'].includes(t))return {error:at+' has unsupported type “'+(t||'(missing)')+'”. Supported: string, text, number, boolean, date, enum, array, child object.'};
   if(t==='enum'){
     const values=Array.isArray(node.values)?node.values.map(String).filter(Boolean):[];
     if(!values.length)return {error:at+' is an enum but has no allowed values.'};
@@ -641,7 +649,7 @@ function parseField(f,at){
 }
 
 /* ═══════════ DATA TYPE EDITOR ═══════════ */
-const EDITOR_TYPES=[['string','String'],['number','Number'],['boolean','Boolean'],['date','Date'],['enum','Enum'],['child','Child data type']];
+const EDITOR_TYPES=[['string','String'],['text','Text (multi-line)'],['number','Number'],['boolean','Boolean'],['date','Date'],['enum','Enum'],['child','Child data type']];
 function openEditor(id){
   const src=id?dt(id):{name:'',slug:'',description:'',fields:[{name:'',type:'string',required:true,list:false}]};
   S.editor={id:id||null,tab:'fields',draft:JSON.parse(JSON.stringify(src)),errors:[],permDenied:false,schemaMsg:null,blocked:false,sourceDirty:false};
@@ -747,9 +755,12 @@ function fieldRow(f,i,count){
     +'<label class="chk" title="Is list (array)"><input type="checkbox"'+(f.list?' checked':'')+' onchange="edFieldList('+i+',this.checked)" aria-label="Field '+(i+1)+' is a list">List</label>'
     +'<div class="icon-btns"><button class="icon-btn" onclick="edMove('+i+',-1)" '+(i===0?'disabled':'')+' title="Move up" aria-label="Move field up">↑</button>'
     +'<button class="icon-btn" onclick="edMove('+i+',1)" '+(i===count-1?'disabled':'')+' title="Move down" aria-label="Move field down">↓</button>'
-    +'<button class="icon-btn" onclick="edRemoveField('+i+')" title="Remove field" aria-label="Remove field">×</button></div></div>'+sub+'</div>';
+    +'<button class="icon-btn" onclick="edRemoveField('+i+')" title="Remove field" aria-label="Remove field">×</button></div>'
+    +'<div class="field-sub" style="margin-top:4px"><span class="fs-label">Description</span><input class="form-control" value="'+esc(f.desc||'')+'" placeholder="Explain what this field means (shown to the model and to operators)" aria-label="Field '+(i+1)+' description" onchange="edFieldDesc('+i+',this.value)"></div>'
+    +sub+'</div>';
 }
 function edFieldName(i,v){S.editor.draft.fields[i].name=v;updateEdPreview();}
+function edFieldDesc(i,v){S.editor.draft.fields[i].desc=v;updateEdPreview();}
 function edFieldType(i,v){
   const f=S.editor.draft.fields[i];f.type=v;
   if(v==='enum'){if(!f.values)f.values=['adult','child','infant'];}
@@ -887,15 +898,22 @@ function confirmDelete(){
 
 /* ═══════════ AGENT TYPES ═══════════ */
 function resultTypeChip(a){
-  if(a.mode==='conversational')return '<span class="chip chip-purple">Markdown · automatic</span>';
-  return '<span class="chip '+({typed:'chip-green',json:'chip-blue',markdown:'chip-purple',text:'chip-gray'}[a.outputType]||'chip-gray')+'">'+({typed:'Typed',json:'JSON',markdown:'Markdown',text:'Text'}[a.outputType]||a.outputType)+'</span>';
+  if(a.mode==='conversational')return '<span class="result-type-chip t-text">Text — automatic</span>';
+  var out = a.outputType==='typed'
+    ? '<span class="result-type-chip t-typed">Typed</span>'
+    : '<span class="result-type-chip t-text">Text</span>';
+  if(a.legacyStored) out += ' <span class="result-type-chip t-legacy" title="Stored “'+a.legacyStored+'” reads as Text and is never rewritten">Legacy '+a.legacyStored+'</span>';
+  return out;
 }
 function renderAgents(){
   $('agentBody').innerHTML=DB.agents.map(a=>{
-    const inC=a.inputType==='typed'&&dt(a.inputDataType)?'<span class="chip chip-green">Typed · '+esc(dt(a.inputDataType).name)+'</span>':a.inputType==='conversation'?'<span class="chip chip-gray">Conversation</span>':'<span class="chip chip-outline">None · free prompt</span>';
+    const inC=a.inputType==='typed'&&dt(a.inputDataType)?'<span class="chip chip-green">Typed · '+esc(dt(a.inputDataType).name)+'</span>'
+      :a.inputType==='conversation'?'<span class="chip chip-purple">Conversation</span>'
+      :a.inputType==='text'?'<span class="chip chip-gray" title="'+esc(a.inputDescription||'')+'">Text · required description</span>'
+      :'<span class="chip chip-outline">None · free prompt</span>';
     const outDT=a.outputType==='typed'&&dt(a.outputDataType)?esc(dt(a.outputDataType).name):'<span class="text-secondary">—</span>';
     return '<tr><td><div class="row-title">'+esc(a.name)+'</div><div class="row-sub mono">'+esc(a.slug)+(a.legacy?' · legacy':'')+'</div></td>'
-      +'<td>'+(a.mode==='conversational'?'<span class="chip chip-purple">Conversational</span>':'<span class="chip chip-gray">Non-conversational</span>')+'</td>'
+      +'<td>'+(a.mode==='conversational'?'<span class="chip chip-purple">Conversational</span>':'<span class="chip chip-gray">Non-conversational</span>'+(a.legacyStored?' <span class="chip chip-yellow">legacy '+a.legacyStored+'</span>':''))+'</td>'
       +'<td>'+inC+'</td><td>'+resultTypeChip(a)+'</td><td>'+outDT+'</td>'
       +'<td><div class="actions-cell"><button class="btn btn-xs btn-secondary" onclick="openAgent(\''+a.id+'\')">Open definition</button></div></td></tr>';
   }).join('');
@@ -914,45 +932,48 @@ function renderAgentDialog(){
   let h='';
   if(st.permDenied)h+='<div class="alert alert-error" role="alert"><span style="font-size:15px">🔒</span><div><strong>403 Forbidden — permission denied.</strong><br>You need <span class="mono">agent:update</span> on agent types. Nothing was saved.</div></div>';
   if(st.errors.length)h+='<div class="alert alert-error" role="alert"><span style="font-size:15px">⚠️</span><div><strong>Contract is incomplete.</strong><ul style="margin:6px 0 0 18px">'+st.errors.map(e=>'<li>'+e+'</li>').join('')+'</ul></div></div>';
+  if(d.legacyStored)h+='<div class="alert alert-info"><span style="font-size:15px">🕘</span><div><strong>Legacy stored result type “'+esc(d.legacyStored)+'”.</strong> It reads as <b>Text</b> and is never rewritten. Saving an explicit type confirms the migration; “auto” is no longer selectable.</div></div>';
   h+='<div class="form-row"><div class="form-group"><label for="agName">Name<span class="req">*</span></label><input class="form-control" id="agName" value="'+esc(d.name)+'" oninput="agMeta(\'name\',this.value)" placeholder="e.g. Flight Request Intake"></div>'
     +'<div class="form-group"><label for="agModel">Model</label><select class="form-control" id="agModel" onchange="agMeta(\'model\',this.value)">'
     +['gpt-4.1','gpt-4.1-mini','claude-sonnet-4'].map(m=>'<option'+(d.model===m?' selected':'')+'>'+m+'</option>').join('')+'</select></div></div>';
   h+='<div class="form-group"><label>Mode</label><div class="seg" role="group" aria-label="Agent mode">'
     +'<button class="'+(conv?'':'active')+'" onclick="agMode(\'standard\')">Non-conversational</button>'
     +'<button class="'+(conv?'active':'')+'" onclick="agMode(\'conversational\')">Conversational</button></div>'
-    +'<div class="form-hint">'+(conv?'Conversational agents carry the unified envelope internally and in logs; the chat surface is unchanged.':'Non-conversational agents can be given typed input and output contracts.')+'</div></div>';
+    +'<div class="form-hint">'+(conv?'Conversational agents carry the unified envelope internally and in logs; the chat surface is unchanged.':'Non-conversational agents can be given typed or text input and output contracts.')+'</div></div>';
 
-  /* INPUT */
+  /* INPUT — None / Conversational / Typed (data type) / Text */
   h+='<div class="contract-box'+(conv?' disabled':'')+'"><h4>Input<span class="chip chip-gray">contract</span></h4>';
-  const inOpts=[['none','No input · free prompt'],['typed','Typed · structured fields'],['conversation','Conversation turn']];
+  const inOpts=[['none','None (no input)'],['typed','Typed (data type)'],['text','Text'],['conversation','Conversational']];
   h+='<div class="radio-row">'+inOpts.map(([v,l])=>{
     const dis=conv?v!=='conversation':v==='conversation';
     const why=conv?(v!=='conversation'?'Conversational agents keep the chat input':'')
       :(v==='conversation'?'Only a conversational agent takes chat turns — switch Mode to enable this':'');
-    return '<label class="radio-card'+(d.inputType===v?' active':'')+(dis?' disabled':'')+'"'+(why?' title="'+why+'"':'')+'><input type="radio" name="inType"'+(d.inputType===v?' checked':'')+(dis?' disabled':'')+' onchange="agInputType(\''+v+'\')">'+l+'</label>';
+    return '<label class="radio-card'+(d.inputType===v?' active':'')+(dis?' disabled':'')+'"'+(why?' title="'+why+'"':'')+'><input type="radio" name="inType" value="'+v+'"'+(d.inputType===v?' checked':'')+(dis?' disabled':'')+' onchange="agInputType(\''+v+'\')">'+l+'</label>';
   }).join('')+'</div>';
-  if(!conv)h+='<div class="cb-note">Conversation turns are available only on conversational agents; non-conversational agents take no input or a typed contract.</div>';
-  if(conv)h+='<div class="cb-note">Conversational input is the chat turn — typed input entry does not apply here (out of scope for this epic).</div>';
+  if(conv)h+='<div class="cb-note">Conversational input is the chat turn — typed and text input entry do not apply.</div>';
   if(d.inputType==='typed'){
     h+='<div class="form-group" style="margin-top:10px"><label for="agInDT">Input data type<span class="req">*</span></label><select class="form-control" id="agInDT" onchange="agDataType(\'input\',this.value)"><option value="">Select a data type…</option>'
       +DB.datatypes.map(x=>'<option value="'+x.id+'"'+(d.inputDataType===x.id?' selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select>'
-      +'<div class="form-hint">Assigning an input data type makes structured input mandatory for this agent. The registry is the single definition.</div></div>';
+      +'<div class="form-hint">Runs receive a structured record matching this data type. Assigning one makes structured input mandatory for this agent.</div></div>';
     if(!d.inputDataType)h+='<div class="inline-err">Typed input requires a data type. The configuration cannot be saved until one is selected.</div>';
     h+=previewBlock('input',d.inputDataType);
   }
+  if(d.inputType==='text'){
+    h+='<div class="form-group" style="margin-top:10px"><label for="agInDesc">Input description<span class="req">*</span></label>'
+      +'<textarea class="form-control" id="agInDesc" rows="2" oninput="agInputDesc(this.value)" placeholder="Shown to operators on the launch form — describe what to provide.">'+esc(d.inputDescription||'')+'</textarea>'
+      +'<div class="form-hint">Required. The launch form shows a required textarea labelled by this description and submits <span class="mono">{ text: … }</span>.</div></div>';
+    if(!(d.inputDescription||'').trim())h+='<div class="inline-err">The Text input requires an input description.</div>';
+  }
   h+='</div>';
 
-  /* OUTPUT */
+  /* OUTPUT — conversational agents collapse the output section entirely */
   if(conv){
-    h+='<div class="contract-box"><h4>Result / output<span class="chip chip-gray">declared type</span></h4>'
-      +'<div class="cb-note"><strong>Markdown — automatic.</strong> A conversational turn is always declared as <b>markdown</b>. There is no result-type setting and no data-type contract, so a chat agent cannot be configured with an incompatible output contract. Turns are semantic steps and are never scriptable.</div>'
-      +'<div class="contract-meta"><span class="chip chip-purple">Declared result type: Markdown (automatic)</span><span class="chip chip-yellow">Semantic step · not fully scriptable</span></div>'
-      +'</div>';
+    h+='<div class="alert alert-info"><span style="font-size:15px">💬</span><div><strong>Text — automatic.</strong> Conversational turns always answer in Markdown. There is no result-type setting and no data-type contract, so a chat agent cannot carry an incompatible contract. Turns are semantic steps and are never scriptable.</div></div>';
   } else {
     h+='<div class="contract-box"><h4>Result / output<span class="chip chip-gray">declared type</span></h4>';
-    const outOpts=[['typed','Typed'],['json','JSON'],['markdown','Markdown'],['text','Text']];
+    const outOpts=[['typed','Typed (data type)'],['text','Text']];
     h+='<div class="radio-row">'+outOpts.map(([v,l])=>{
-      return '<label class="radio-card'+(d.outputType===v?' active':'')+'"><input type="radio" name="outType"'+(d.outputType===v?' checked':'')+' onchange="agOutputType(\''+v+'\')">'+l+'</label>';
+      return '<label class="radio-card'+(d.outputType===v?' active':'')+'"><input type="radio" name="outType" value="'+v+'"'+(d.outputType===v?' checked':'')+' onchange="agOutputType(\''+v+'\')">'+l+'</label>';
     }).join('')+'</div>';
     h+='<div class="form-group" style="margin-top:10px"><label for="agOutDT">Output data type</label>'
       +'<select class="form-control" id="agOutDT" onchange="agDataType(\'output\',this.value)"'+(d.outputType!=='typed'?' disabled aria-describedby="agOutDTHint"':'')+'>'
@@ -961,9 +982,9 @@ function renderAgentDialog(){
       +'<div class="form-hint" id="agOutDTHint">'+(d.outputType==='typed'?'Typed results are validated against this data type. A validation failure still completes the run and shows the raw payload.':'A data type can only be attached when the result type is <b>Typed</b>. The platform prevents silent conversion, so this selector stays disabled.')+'</div></div>';
     if(d.outputType==='typed'&&!d.outputDataType)h+='<div class="inline-err">Result type “Typed” requires an output data type.</div>';
     if(d.outputType==='typed')h+=previewBlock('output',d.outputDataType);
-    h+='<div class="contract-meta"><span class="chip '+({typed:'chip-green',json:'chip-blue',markdown:'chip-purple',text:'chip-gray'}[d.outputType])+'">Declared result type: '+({typed:'Typed',json:'JSON',markdown:'Markdown',text:'Text'}[d.outputType])+'</span>'
-      +'<span class="chip '+(['typed','json'].includes(d.outputType)?'chip-green':'chip-yellow')+'">'+(['typed','json'].includes(d.outputType)?'Scriptable boundary':'Semantic step · not fully scriptable')+'</span></div>';
-    if(d.outputType==='markdown')h+='<div class="cb-note">Delegation records this type with the hand-off, so a parent step and the optimizer can tell this result is free text. A workflow containing this boundary is never reported as fully scriptable.</div>';
+    h+='<div class="contract-meta"><span class="result-type-chip '+(d.outputType==='typed'?'t-typed':'t-text')+'">Declared result type: '+(d.outputType==='typed'?'Typed':'Text')+'</span>'
+      +'<span class="chip '+(d.outputType==='typed'?'chip-green':'chip-yellow')+'">'+(d.outputType==='typed'?'Scriptable boundary':'Semantic step · rendered as Markdown')+'</span></div>';
+    if(d.outputType==='text')h+='<div class="cb-note">Delegation records this type with the hand-off, so a parent step and the optimizer can tell this result is free text. A workflow containing this boundary is never reported as fully scriptable.</div>';
     h+='</div>';
   }
   $('agentBodyDlg').innerHTML=h;
@@ -985,23 +1006,29 @@ function previewBlock(side,id){
 function schemaTableHTML(d){
   let rows='';
   d.fields.forEach(f=>{
-    rows+='<tr><td class="st-name">'+esc(f.name)+(f.required?'<span class="req">*</span>':'')+'</td><td class="st-type">'+esc(fieldTypeText(f))+'</td></tr>';
+    rows+='<tr><td class="st-name">'+esc(f.name)+(f.required?'<span class="req">*</span>':'')+'</td><td class="st-type">'+esc(fieldTypeText(f))+'</td><td class="st-desc">'+esc(f.desc||'')+'</td></tr>';
     if(f.type==='child'&&dt(f.child)){
       dt(f.child).fields.forEach(cf=>{
-        rows+='<tr class="st-sub"><td class="st-name">↳ '+esc(cf.name)+(cf.required?'<span class="req">*</span>':'')+'</td><td class="st-type">'+esc(fieldTypeText(cf))+'</td></tr>';
+        rows+='<tr class="st-sub"><td class="st-name">↳ '+esc(cf.name)+(cf.required?'<span class="req">*</span>':'')+'</td><td class="st-type">'+esc(fieldTypeText(cf))+'</td><td class="st-desc">'+esc(cf.desc||'')+'</td></tr>';
       });
     }
   });
-  return '<table class="schema-table"><tbody>'+rows+'</tbody></table><div class="schema-cap">'+d.fields.length+' field'+(d.fields.length===1?'':'s')+' · '+esc(d.slug)+'</div>';
+  return '<table class="schema-table"><tbody><tr class="st-head"><td>Field</td><td>Type</td><td>Description</td></tr>'+rows+'</tbody></table><div class="schema-cap">'+d.fields.length+' field'+(d.fields.length===1?'':'s')+' · '+esc(d.slug)+'</div>';
 }
 function agMeta(k,v){S.agentDlg.draft[k]=v;}
+function agInputDesc(v){S.agentDlg.draft.inputDescription=v;S.agentDlg.errors=[];}
 function agMode(m){
   const d=S.agentDlg.draft;d.mode=m;
-  if(m==='conversational'){d.inputType='conversation';d.inputDataType=null;d.outputType='markdown';d.outputDataType=null;}
+  if(m==='conversational'){d.inputType='conversation';d.inputDataType=null;d.inputDescription='';d.outputType='text';d.outputDataType=null;}
   else if(d.inputType==='conversation')d.inputType='none';
   S.agentDlg.errors=[];renderAgentDialog();
 }
-function agInputType(v){const d=S.agentDlg.draft;d.inputType=v;if(v!=='typed')d.inputDataType=null;S.agentDlg.errors=[];renderAgentDialog();}
+function agInputType(v){
+  const d=S.agentDlg.draft;d.inputType=v;
+  if(v!=='typed')d.inputDataType=null;
+  if(v!=='text')d.inputDescription='';
+  S.agentDlg.errors=[];renderAgentDialog();
+}
 function agOutputType(v){
   const d=S.agentDlg.draft,hadDT=!!d.outputDataType;d.outputType=v;
   if(v!=='typed'&&d.outputDataType){d.outputDataType=null;toast('Data type detached — only a Typed result can carry one.','warning');}
@@ -1016,10 +1043,11 @@ function agDataType(side,id){
 function agTogglePreview(side){S.agentDlg.preview[side]=!S.agentDlg.preview[side];renderAgentDialog();}
 function saveAgent(){
   const st=S.agentDlg,d=st.draft,errs=[];
-  if(d.mode==='conversational'){d.inputType='conversation';d.inputDataType=null;d.outputType='markdown';d.outputDataType=null;}
+  if(d.mode==='conversational'){d.inputType='conversation';d.inputDataType=null;d.inputDescription='';d.outputType='text';d.outputDataType=null;}
   if(!d.name.trim())errs.push('An agent type name is required.');
   if(d.mode!=='conversational'&&d.inputType==='conversation')errs.push('Conversation turns are only available on conversational agents.');
   if(d.inputType==='typed'&&!d.inputDataType)errs.push('Typed input requires an input data type.');
+  if(d.inputType==='text'&&!(d.inputDescription||'').trim())errs.push('The Text input requires an input description.');
   if(d.outputType==='typed'&&!d.outputDataType)errs.push('Result type “Typed” requires an output data type.');
   if(d.outputType!=='typed'&&d.outputDataType)errs.push('A data type cannot be attached to a non-typed output.');
   st.errors=errs;
@@ -1034,15 +1062,17 @@ function saveAgent(){
 /* ═══════════ LAUNCH / STRUCTURED INPUT ═══════════ */
 function renderLaunch(){
   const L=S.launch;
-  $('agentTiles').innerHTML=DB.agents.filter(a=>['at-flight','at-legacy','at-chat'].includes(a.id)).map(a=>{
-    const inC=a.inputType==='typed'&&dt(a.inputDataType)?'Typed input · '+dt(a.inputDataType).name:a.inputType==='conversation'?'Conversation':'Free prompt';
+  $('agentTiles').innerHTML=DB.agents.filter(a=>['at-flight','at-brief','at-assess','at-legacy','at-chat'].includes(a.id)).map(a=>{
+    const inC=a.inputType==='typed'&&dt(a.inputDataType)?'Typed input · '+dt(a.inputDataType).name:a.inputType==='text'?'Text input · required description':a.inputType==='conversation'?'Conversation':'Free prompt';
     return '<button class="agent-tile'+(L.agent===a.id?' active':'')+'" onclick="pickAgent(\''+a.id+'\')">'
       +'<div class="at-name">'+(a.mode==='conversational'?'💬':'🤖')+' '+esc(a.name)+'</div>'
       +'<div class="at-meta">'+esc(inC)+'</div>'
       +'<div class="at-chips">'+resultTypeChip(a)+'</div></button>';
   }).join('');
   if(L.agent==='at-flight')$('launchBody').innerHTML=structuredForm();
+  else if(L.agent==='at-brief')$('launchBody').innerHTML=textInputForm();
   else if(L.agent==='at-legacy')$('launchBody').innerHTML=freePromptForm();
+  else if(L.agent==='at-assess')$('launchBody').innerHTML=freePromptForm(agent('at-assess'));
   else $('launchBody').innerHTML=conversationForm();
   if(L.result)$('launchBody').insertAdjacentHTML('afterbegin','<div class="section-title">Result</div>'+resultCard(L.result));
 }
@@ -1051,14 +1081,14 @@ function structuredForm(){
   const L=S.launch,f=L.form,e=L.errors,contract=dt('dt-flight-request');
   const sum=Object.keys(e).length;
   let h='<div class="card form-card"><div class="card-header"><h3>Flight Request Intake</h3><span class="chip chip-green">Input: '+esc(contract.name)+'</span></div><div class="card-body">';
-  h+='<div class="alert alert-info" style="margin-bottom:14px"><span style="font-size:15px">📐</span><div><strong>Structured entry.</strong> This form is generated from the <span class="mono">flight-request</span> data type. Passengers are repeatable rows of the child <span class="mono">passenger</span> type — no comma-separated string.</div></div>';
+  h+='<div class="alert alert-info" style="margin-bottom:14px"><span style="font-size:15px">📐</span><div><strong>Structured entry.</strong> This form is generated from the <span class="mono">flight-request</span> data type. Passengers are repeatable rows of the child <span class="mono">passenger</span> type — no comma-separated string. Every field shows its name and its description.</div></div>';
   if(L.tried&&sum)h+='<div class="alert alert-error" role="alert"><span style="font-size:15px">⚠️</span><div><strong>'+sum+' problem'+(sum===1?'':'s')+' must be fixed.</strong> The run was not started and nothing was sent to the agent.</div></div>';
-  h+='<div class="form-row"><div class="form-group"><label for="lf-origin">Origin<span class="req">*</span></label><input class="form-control'+(e.origin?' invalid':'')+'" id="lf-origin" value="'+esc(f.origin)+'" placeholder="MEL" maxlength="3" onchange="lfSet(\'origin\',this.value)" aria-describedby="lf-origin-err"><div class="field-error'+(e.origin?' visible':'')+'" id="lf-origin-err">'+esc(e.origin||'')+'</div></div>'
-    +'<div class="form-group"><label for="lf-dest">Destination<span class="req">*</span></label><input class="form-control'+(e.destination?' invalid':'')+'" id="lf-dest" value="'+esc(f.destination)+'" placeholder="SYD" maxlength="3" onchange="lfSet(\'destination\',this.value)" aria-describedby="lf-dest-err"><div class="field-error'+(e.destination?' visible':'')+'" id="lf-dest-err">'+esc(e.destination||'')+'</div></div></div>';
-  h+='<div class="form-group" style="max-width:260px"><label for="lf-date">Departure date<span class="req">*</span></label><input type="date" class="form-control'+(e.departure_date?' invalid':'')+'" id="lf-date" value="'+esc(f.departure_date)+'" min="2026-11-21" onchange="lfSet(\'departure_date\',this.value)" aria-describedby="lf-date-err"><div class="field-error'+(e.departure_date?' visible':'')+'" id="lf-date-err">'+esc(e.departure_date||'')+'</div></div>';
-  h+='<div class="form-group"><div class="field-label">Passengers<span class="req">*</span> <span class="text-xs text-secondary">· list of '+esc(dt('dt-passenger').name)+'</span></div>';
+  h+='<div class="form-row"><div class="form-group"><label for="lf-origin">origin<span class="req">*</span></label><div class="form-hint" style="margin:0 0 4px">IATA origin airport code.</div><input class="form-control'+(e.origin?' invalid':'')+'" id="lf-origin" value="'+esc(f.origin)+'" placeholder="MEL" maxlength="3" onchange="lfSet(\'origin\',this.value)" aria-describedby="lf-origin-err"><div class="field-error'+(e.origin?' visible':'')+'" id="lf-origin-err">'+esc(e.origin||'')+'</div></div>'
+    +'<div class="form-group"><label for="lf-dest">destination<span class="req">*</span></label><div class="form-hint" style="margin:0 0 4px">IATA destination airport code.</div><input class="form-control'+(e.destination?' invalid':'')+'" id="lf-dest" value="'+esc(f.destination)+'" placeholder="SYD" maxlength="3" onchange="lfSet(\'destination\',this.value)" aria-describedby="lf-dest-err"><div class="field-error'+(e.destination?' visible':'')+'" id="lf-dest-err">'+esc(e.destination||'')+'</div></div></div>';
+  h+='<div class="form-group" style="max-width:300px"><label for="lf-date">departure_date<span class="req">*</span></label><div class="form-hint" style="margin:0 0 4px">Earliest acceptable departure date.</div><input type="date" class="form-control'+(e.departure_date?' invalid':'')+'" id="lf-date" value="'+esc(f.departure_date)+'" min="2026-11-21" onchange="lfSet(\'departure_date\',this.value)" aria-describedby="lf-date-err"><div class="field-error'+(e.departure_date?' visible':'')+'" id="lf-date-err">'+esc(e.departure_date||'')+'</div></div>';
+  h+='<div class="form-group"><div class="field-label">passengers<span class="req">*</span> <span class="text-xs text-secondary">· list of '+esc(dt('dt-passenger').name)+'</span></div><div class="form-hint" style="margin:-2px 0 6px">Every traveller on the booking. Children and infants must travel with an adult.</div>';
   if(e.passengers)h+='<div class="inline-err">'+esc(e.passengers)+'</div>';
-  h+='<div class="pax-box"><div class="pax-head"><div>Name</div><div>Type</div><div>Bags</div><div></div></div>';
+  h+='<div class="pax-box"><div class="pax-head"><div>name *</div><div>type *</div><div>bags</div><div></div></div>';
   f.passengers.forEach((p,i)=>{
     h+='<div class="pax-row"><div><input class="form-control'+(e['p'+i+'_name']?' invalid':'')+'" value="'+esc(p.name)+'" placeholder="Full name" aria-label="Passenger '+(i+1)+' name" onchange="lfPax('+i+',\'name\',this.value)">'
       +(e['p'+i+'_name']?'<div class="field-error visible">'+esc(e['p'+i+'_name'])+'</div>':'')+'</div>'
@@ -1069,36 +1099,50 @@ function structuredForm(){
   });
   h+='<button class="btn btn-xs btn-secondary add-row" onclick="lfAddPax()">+ Add passenger</button></div>'
     +'<div class="form-hint">Enum fields offer only their allowed values. Dates, numbers and booleans use type-appropriate controls. At least one adult is required.</div></div>';
+  h+='<div class="form-group"><label for="lf-notes">notes <span class="text-xs text-secondary">· optional · multi-line text</span></label><div class="form-hint" style="margin:0 0 4px">Free-text special requests — multi-line.</div><textarea class="form-control" id="lf-notes" rows="3" placeholder="Bassinet requested; wheelchair assistance at the gate." onchange="lfSet(\'notes\',this.value)">'+esc(f.notes||'')+'</textarea></div>';
   h+='<div class="flex gap-2 items-center" style="margin-top:16px;flex-wrap:wrap">'
     +'<button class="btn btn-primary" onclick="submitFlight()"'+(L.running?' disabled':'')+'>'+(L.running?'<span class="spinner" style="width:14px;height:14px;border-width:2px"></span> Running…':'▶ Run agent')+'</button>'
     +'<button class="btn btn-secondary" onclick="fillSample()">Fill sample (MEL → SYD)</button>'
     +'<button class="btn btn-secondary" onclick="clearFlight()">Clear</button></div>';
   return h+'</div></div>';
 }
-function freePromptForm(){
-  const L=S.launch,a=agent('at-legacy');
+function textInputForm(){
+  const L=S.launch,a=agent('at-brief'),e=L.errors,txt=L.brief||'';
+  return '<div class="card form-card"><div class="card-header"><h3>'+esc(a.name)+'</h3><span class="chip chip-gray">Input: Text · required</span></div><div class="card-body">'
+    +'<div class="alert alert-info"><span style="font-size:15px">📝</span><div><strong>Text input.</strong> The agent declares a required <span class="mono">input_description</span>, so the launch form shows a required textarea labelled by it and submits <span class="mono">{ text: … }</span>.</div></div>'
+    +(L.tried&&e.text?'<div class="alert alert-error"><span style="font-size:15px">⚠️</span><div>'+esc(e.text)+'</div></div>':'')
+    +'<div class="form-group"><label for="lf-brief">'+esc(a.inputDescription)+'<span class="req">*</span></label>'
+    +'<textarea class="form-control'+(e.text?' invalid':'')+'" id="lf-brief" rows="5" onchange="lfBrief(this.value)" placeholder="Supplier agreement with Acme Co — 24-month term from 1 Jan 2027; focus on indemnity and termination.">'+esc(txt)+'</textarea>'
+    +'<div class="field-error'+(e.text?' visible':'')+'">'+esc(e.text||'')+'</div></div>'
+    +'<div class="flex gap-2"><button class="btn btn-primary" onclick="submitBrief()">▶ Run agent</button><span class="text-xs text-secondary" style="align-self:center">Result type: Text · rendered as Markdown</span></div>'
+    +'</div></div>';
+}
+function freePromptForm(a){
+  a = a || agent('at-legacy');
+  const legacy = !!a.legacyStored;
   return '<div class="card form-card"><div class="card-header"><h3>'+esc(a.name)+'</h3><span class="chip chip-gray">No input contract · free prompt</span></div><div class="card-body">'
     +'<div class="alert alert-info"><span style="font-size:15px">ℹ️</span><div><strong>Unchanged for agents with no input data type.</strong> The single free-prompt field is kept as today. The result still arrives in the unified envelope with a declared result type.</div></div>'
-    +'<div class="form-group"><label for="lf-prompt">Prompt</label><textarea class="form-control" id="lf-prompt" rows="4" placeholder="Summarise this week’s MEL–SYD operational performance for the ops stand-up.">'+esc(L.freePrompt||'')+'</textarea></div>'
-    +'<div class="flex gap-2"><button class="btn btn-primary" onclick="submitFree()">▶ Run agent</button><span class="text-xs text-secondary" style="align-self:center">Legacy agent · result type normalised from “auto” to Text</span></div>'
+    +'<div class="form-group"><label for="lf-prompt">Prompt</label><textarea class="form-control" id="lf-prompt" rows="4" placeholder="Summarise this week’s MEL–SYD operational performance for the ops stand-up.">'+esc(S.launch.freePrompt||'')+'</textarea></div>'
+    +'<div class="flex gap-2"><button class="btn btn-primary" onclick="submitFree(\''+a.id+'\')">▶ Run agent</button><span class="text-xs text-secondary" style="align-self:center">'+esc(a.name)+' · declared result type '+(a.outputType==='typed'?'Typed':'Text')+(legacy?' (legacy “'+a.legacyStored+'” → Text)':'')+'</span></div>'
     +'</div></div>';
 }
 function conversationForm(){
   return '<div class="card form-card"><div class="card-header"><h3>Booking Assistant</h3><span class="chip chip-purple">Conversational</span></div><div class="card-body">'
-    +'<div class="alert alert-info"><span style="font-size:15px">💬</span><div><strong>Conversation UX is unchanged.</strong> A failed turn carries the envelope internally and in logs; the chat error surface the user sees does not change. Conversational turns are always declared markdown — there is no result-type setting and no data-type contract.</div></div>'
+    +'<div class="alert alert-info"><span style="font-size:15px">💬</span><div><strong>Conversation UX is unchanged.</strong> A failed turn carries the envelope internally and in logs; the chat error surface the user sees does not change. Conversational turns are always declared <b>Text</b> (rendered as Markdown) — there is no result-type setting and no data-type contract.</div></div>'
     +'<div class="pax-box" style="background:#fff"><div class="md"><p><b>You:</b> Can you check whether booking QE7X2M can be moved to the 16:40?</p><p><b>Booking Assistant:</b> QF418 at 16:40 has 3 seats in the same fare class. Moving all three passengers keeps the infant bassinet. Shall I rebook?</p></div></div>'
     +'<button class="btn btn-secondary" style="margin-top:12px" onclick="toast(\'Conversation surface is unchanged in this prototype.\',\'info\')">Open chat session</button></div></div>';
 }
 function lfSet(k,v){S.launch.form[k]=v;if(S.launch.tried)revalidateFlight();}
+function lfBrief(v){S.launch.brief=v;if(S.launch.tried){S.launch.errors=v.trim()?{}:{text:'This input is required. Describe what the agent should work on.'};renderLaunch();}}
 function lfPax(i,k,v){S.launch.form.passengers[i][k]=v;if(S.launch.tried)revalidateFlight();}
 function lfAddPax(){S.launch.form.passengers.push({name:'',type:'adult',bags:''});renderLaunch();}
 function lfRemovePax(i){if(S.launch.form.passengers.length===1)return;S.launch.form.passengers.splice(i,1);if(S.launch.tried)revalidateFlight();else renderLaunch();}
 function fillSample(){
-  S.launch.form={origin:'MEL',destination:'SYD',departure_date:'2026-12-04',passengers:[
+  S.launch.form={origin:'MEL',destination:'SYD',departure_date:'2026-12-04',notes:'Bassinet requested for the infant.',passengers:[
     {name:'Jordan Lee',type:'adult',bags:'2'},{name:'Ava Lee',type:'child',bags:'1'},{name:'Mia Lee',type:'infant',bags:'0'}]};
   S.launch.errors={};S.launch.tried=false;renderLaunch();toast('Sample request filled. Try removing every adult to see the domain rule.','info');
 }
-function clearFlight(){S.launch.form={origin:'',destination:'',departure_date:'',passengers:[{name:'',type:'adult',bags:''}]};S.launch.errors={};S.launch.tried=false;renderLaunch();}
+function clearFlight(){S.launch.form={origin:'',destination:'',departure_date:'',notes:'',passengers:[{name:'',type:'adult',bags:''}]};S.launch.errors={};S.launch.tried=false;renderLaunch();}
 function validateFlight(f){
   const e={},today='2026-11-21';
   if(!f.origin.trim())e.origin='Origin is required.';
@@ -1134,29 +1178,39 @@ function submitFlight(){
     toast('Run completed — one envelope, declared result type Typed.','success');
   },900);
 }
-function submitFree(){
-  S.launch.result={exec:'EXE-9F51',agent:'Weekly Ops Narrative',when:'just now',status:'succeeded',resultType:'text',dataType:null,validation:null,boundary:'semantic',meta:'Legacy agent · free prompt · result type Text',
-    payload:'MEL–SYD ran 94.2% on time. Two engineering delays exceeded 90 minutes. Rebooking volumes were within the seasonal band; no escalations were required.'};
-  renderLaunch();toast('Result delivered with a declared Text result type.','info');
+function submitBrief(){
+  S.launch.tried=true;
+  if(!(S.launch.brief||'').trim()){S.launch.errors={text:'This input is required. Describe what the agent should work on.'};renderLaunch();toast('Invalid input — the run was not started.','error');return;}
+  S.launch.errors={};
+  S.launch.result={exec:'EXE-9F60',agent:'Contract Intake',when:'just now',status:'succeeded',resultType:'text',dataType:null,validation:null,boundary:'semantic',meta:'LLM run · text input · declared Text',
+    payload:'## Contract review brief\n\n**Agreement:** '+S.launch.brief.slice(0,80)+'\n\n- Indemnity cap is below the standard playbook.\n- Termination for convenience requires 60 days notice.\n- Governing law clause is present and consistent.\n\n**Recommendation:** request a redline on indemnity before signature.'};
+  renderLaunch();toast('Result delivered with a declared Text result type.','success');
+}
+function submitFree(id){
+  const a=agent(id||'at-legacy');
+  S.launch.result={exec:'EXE-9F51',agent:a.name,when:'just now',status:'succeeded',resultType:a.outputType==='typed'?'typed':'text',dataType:a.outputType==='typed'?a.outputDataType:null,validation:a.outputType==='typed'?'valid':null,boundary:a.outputType==='typed'?'scriptable':'semantic',legacyStored:a.legacyStored,meta:'Free prompt · result type '+(a.outputType==='typed'?'Typed':'Text'),
+    payload:a.outputType==='typed'?{delay_minutes:95,cause:'weather',impacted_passengers:1,confidence:0.91}:'MEL–SYD ran 94.2% on time. Two engineering delays exceeded 90 minutes. Rebooking volumes were within the seasonal band; no escalations were required.'};
+  renderLaunch();toast('Result delivered with a declared '+(a.outputType==='typed'?'Typed':'Text')+' result type.','info');
 }
 
 /* ═══════════ RESULTS ═══════════ */
 function renderResults(){
   $('resultsList').innerHTML=RESULTS.map(r=>resultCard(r)).join('');
 }
-const TYPE_CHIP={typed:'chip-green',json:'chip-blue',markdown:'chip-purple',text:'chip-gray'};
-const TYPE_NAME={typed:'Typed',json:'JSON',markdown:'Markdown',text:'Text'};
+const TYPE_CHIP={typed:'chip-green',text:'chip-gray'};
+const TYPE_NAME={typed:'Typed',text:'Text'};
 function resultCard(r){
   const d=r.dataType?dt(r.dataType):null;
   let h='<div class="result-card"><div class="result-head"><div class="rh-main"><div class="rh-id">'+esc(r.exec)+'</div><div class="rh-agent">'+esc(r.agent)+' · '+esc(r.when)+'</div></div><div class="rh-chips">'
     +'<span class="chip '+(r.status==='succeeded'?'chip-green':'chip-red')+'"><span class="dot '+(r.status==='succeeded'?'dot-green':'dot-red')+'"></span>'+esc(r.status)+'</span>'
-    +'<span class="chip '+TYPE_CHIP[r.resultType]+'">'+TYPE_NAME[r.resultType]+'</span>'
+    +'<span class="result-type-chip '+(r.resultType==='typed'?'t-typed':'t-text')+'">'+TYPE_NAME[r.resultType]+'</span>'
+    +(r.legacyStored?'<span class="result-type-chip t-legacy">Legacy '+esc(r.legacyStored)+'</span>':'')
     +'<span class="chip chip-outline">'+esc(r.meta)+'</span></div></div><div class="result-body">';
   h+='<div class="env-grid">'
     +'<div class="env-cell"><span class="k">Execution status</span><span class="v">'+esc(r.status)+'</span></div>'
     +'<div class="env-cell"><span class="k">Result type</span><span class="v">'+esc(r.resultType)+'</span></div>'
     +'<div class="env-cell"><span class="k">Data type</span><span class="v">'+(d?esc(d.slug):'—')+'</span></div>'
-    +'<div class="env-cell"><span class="k">Validation</span><span class="v"'+(r.validation==='invalid'?' style="color:var(--error)"':'')+'>'+esc(r.validation||'—')+'</span></div></div>';
+    +'<div class="env-cell"><span class="k">Validation</span><span class="v"'+(r.validation==='invalid'?' style="color:var(--error)"':'')+'>'+esc(r.validation||'not_applicable')+'</span></div></div>';
   if(r.status==='failed'){
     h+='<div class="alert alert-error" style="margin-bottom:12px"><span style="font-size:15px">✖</span><div><strong>Execution failed — the envelope is still returned.</strong><br>'+esc(r.failure)+'</div></div>';
     h+='<div class="script-hint fail"><span>⛔</span><div><b>No payload.</b> Status and the declared contract are preserved so the boundary stays traceable in the execution log, repository and exports. Nothing is reinterpreted.</div></div>';
@@ -1165,29 +1219,30 @@ function resultCard(r){
     h+='<pre class="code code-light" style="white-space:pre-wrap;max-height:none">'+esc(r.raw||'')+'</pre>';
     h+='<div class="script-hint sem"><span>🔀</span><div><b>Recorded, not coerced.</b> Nothing was rewritten or revalidated: the payload is kept as raw text beside its contract, so the operator can see exactly what the agent returned.</div></div>';
   }else if(r.resultType==='typed'){
-    h+=renderTyped(r.payload);
+    h+=renderTyped(r.payload,d);
     h+='<div class="script-hint ok"><span>✅</span><div><b>Typed boundary — scriptable.</b> The payload was validated against <span class="mono">'+esc(d?d.slug:'contract')+'</span> and is JSON in every surface (repository, delegation, third-party delivery).</div></div>';
-  }else if(r.resultType==='markdown'){
-    h+='<div class="md">'+renderMd(r.payload)+'</div>';
-    h+='<div class="script-hint sem"><span>🔀</span><div><b>Semantic step — not scriptable.</b> This delegated result arrived with a declared result type of <b>Markdown</b>. A model must interpret the hand-off, so the workflow cannot be reported as fully scriptable. The optimizer is given this result and its contract, not an assumption.</div></div>';
-  }else if(r.resultType==='json'){
-    h+='<pre class="code">'+jsonHtml(r.payload)+'</pre>';
-    h+='<div class="script-hint ok"><span>✅</span><div><b>JSON boundary — scriptable.</b> Every step in this workflow declared Typed or JSON, so optimization may report it as fully scriptable.</div></div>';
   }else{
-    h+='<div class="code code-light" style="white-space:pre-wrap;max-height:none">'+esc(r.payload)+'</div>';
-    h+='<div class="script-hint sem"><span>🔀</span><div><b>Text boundary — semantic step.</b> This legacy agent’s <span class="mono">auto</span> value is normalised to <span class="mono">text</span> on read. Historical results are not rewritten or revalidated.</div></div>';
+    h+='<div class="md">'+renderMd(r.payload)+'</div>';
+    h+='<div class="script-hint sem"><span>🔀</span><div><b>Text boundary — semantic step.</b> '+(r.legacyStored?'This stored <span class="mono">'+esc(r.legacyStored)+'</span> value reads as <span class="mono">text</span> and is not rewritten; the payload renders as Markdown.':'A model must interpret this hand-off, so the workflow cannot be reported as fully scriptable.')+' The optimizer is given this result and its contract, not an assumption.</div></div>';
   }
   return h+'</div></div>';
 }
-function renderTyped(obj){
+
+function renderTyped(obj,d){
+  const fieldDesc=name=>{
+    const f=d?d.fields.find(x=>x.name===name):null;
+    return f&&f.desc?'<div class="text-xs" style="font-weight:400;color:#94A3B8;margin-top:2px">'+esc(f.desc)+'</div>':'';
+  };
   let h='<div class="kv">';
   Object.entries(obj).forEach(([k,v])=>{
     if(Array.isArray(v)){
       const keys=v.length?Object.keys(v[0]):[];
-      h+='<div class="kv-row"><div class="kv-k">'+esc(k)+'<div class="text-xs" style="font-weight:400;color:#94A3B8">list</div></div><div class="kv-v"><table class="kv-table"><thead><tr>'+keys.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'
+      const child=d?d.fields.find(x=>x.name===k&&x.type==='child'):null;
+      const childDt=child&&child.child?dt(child.child):null;
+      h+='<div class="kv-row"><div class="kv-k">'+esc(k)+'<div class="text-xs" style="font-weight:400;color:#94A3B8">list'+(childDt?' of '+esc(childDt.name):'')+'</div>'+fieldDesc(k)+'</div><div class="kv-v"><table class="kv-table"><thead><tr>'+keys.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'
         +v.map(row=>'<tr>'+keys.map(x=>'<td>'+esc(row[x])+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></div>';
     }else{
-      h+='<div class="kv-row"><div class="kv-k">'+esc(k)+'</div><div class="kv-v">'+esc(v)+'</div></div>';
+      h+='<div class="kv-row"><div class="kv-k">'+esc(k)+fieldDesc(k)+'</div><div class="kv-v">'+esc(v)+'</div></div>';
     }
   });
   return h+'</div>';

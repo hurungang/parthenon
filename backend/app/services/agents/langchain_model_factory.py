@@ -136,6 +136,7 @@ class LangChainModelFactory:
         base_url: str | None = None,
         max_tokens: int = 4096,
         output_json_schema: dict[str, Any] | None = None,
+        disable_thinking: bool = False,
     ) -> BaseChatModel:
         """Create and return a LangChain ChatModel for the given provider.
 
@@ -217,6 +218,7 @@ class LangChainModelFactory:
             base_url=base_url,
             max_tokens=max_tokens,
             output_json_schema=output_json_schema,
+            disable_thinking=disable_thinking,
         )
         return llm
 

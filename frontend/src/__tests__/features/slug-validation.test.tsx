@@ -55,7 +55,7 @@ describe('Slug Validation', () => {
     mockSyncState.variables = undefined
   })
 
-  it('agent type name rejects uppercase characters', () => {
+  it('agent type name rejects uppercase characters', async () => {
     render(
       <AgentTypeForm
         values={{ ...defaultAgentTypeFormValues, name: 'Invalid-Agent' }}
@@ -64,12 +64,12 @@ describe('Slug Validation', () => {
       { wrapper },
     )
 
-    const nameInput = screen.getByLabelText(/app\.name/i)
+    const nameInput = await screen.findByLabelText(/app\.name/i)
     expect(nameInput).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByText('agents.types.slugNameHelper')).toBeDefined()
   })
 
-  it('agent type name rejects spaces', () => {
+  it('agent type name rejects spaces', async () => {
     render(
       <AgentTypeForm
         values={{ ...defaultAgentTypeFormValues, name: 'invalid agent' }}
@@ -78,12 +78,12 @@ describe('Slug Validation', () => {
       { wrapper },
     )
 
-    const nameInput = screen.getByLabelText(/app\.name/i)
+    const nameInput = await screen.findByLabelText(/app\.name/i)
     expect(nameInput).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByText('agents.types.slugNameHelper')).toBeDefined()
   })
 
-  it('agent type name accepts lowercase alphanumeric hyphen values', () => {
+  it('agent type name accepts lowercase alphanumeric hyphen values', async () => {
     render(
       <AgentTypeForm
         values={{ ...defaultAgentTypeFormValues, name: 'research-agent-01' }}
@@ -92,12 +92,12 @@ describe('Slug Validation', () => {
       { wrapper },
     )
 
-    const nameInput = screen.getByLabelText(/app\.name/i)
+    const nameInput = await screen.findByLabelText(/app\.name/i)
     expect(nameInput).toHaveAttribute('aria-invalid', 'false')
     expect(screen.getByText('agents.types.slugNameHint')).toBeDefined()
   })
 
-  it('agent type slug validation matches the backend pattern', () => {
+  it('agent type slug validation matches the backend pattern', async () => {
     render(
       <AgentTypeForm
         values={{ ...defaultAgentTypeFormValues, name: 'agent_name' }}
@@ -106,7 +106,7 @@ describe('Slug Validation', () => {
       { wrapper },
     )
 
-    const nameInput = screen.getByLabelText(/app\.name/i)
+    const nameInput = await screen.findByLabelText(/app\.name/i)
     expect(nameInput).toHaveAttribute('aria-invalid', 'true')
 
     render(
@@ -117,7 +117,12 @@ describe('Slug Validation', () => {
       { wrapper },
     )
 
-    expect(screen.getAllByLabelText(/app\.name/i)[1]).toHaveAttribute('aria-invalid', 'false')
+    const both = await waitFor(() => {
+      const inputs = screen.getAllByLabelText(/app\.name/i)
+      expect(inputs).toHaveLength(2)
+      return inputs
+    })
+    expect(both[1]).toHaveAttribute('aria-invalid', 'false')
   })
 
   it('mcp server slug validates the slug pattern', async () => {

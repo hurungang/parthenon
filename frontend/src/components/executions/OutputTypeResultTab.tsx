@@ -36,6 +36,12 @@ interface OutputTypeResultTabProps {
   rawOutput?: string | null
   /** Data type display name (for badge) */
   dataTypeName?: string | null
+  /**
+   * Hide the scriptability hint. Command runs (e.g. optimize-and-verify) are
+   * NOT workflow boundaries — showing "Semantic step — not scriptable" on
+   * their status report contradicts the agent's fully-scripted contract.
+   */
+  hideScriptability?: boolean
 }
 
 // ── Badge config ──────────────────────────────────────────────────────────────
@@ -193,6 +199,7 @@ export function OutputTypeResultTab({
   validationStatus,
   rawOutput,
   dataTypeName,
+  hideScriptability = false,
 }: OutputTypeResultTabProps) {
   const { t } = useTranslation()
   const [schemaOpen, setSchemaOpen] = useState(false)
@@ -318,18 +325,21 @@ export function OutputTypeResultTab({
           }}
         />
         {/* Scriptability hint (task 5.12): typed/json boundaries are
-            scriptable; text/markdown crossings need a semantic step. */}
-        <Chip
-          label={t(scriptabilityKey, {
-            defaultValue: scriptabilityKey.endsWith('scriptableBoundary')
-              ? 'Scriptable boundary'
-              : 'Semantic step — not scriptable',
-          })}
-          size="small"
-          variant="outlined"
-          data-testid="scriptability-hint"
-          sx={{ fontSize: 11, fontWeight: 500 }}
-        />
+            scriptable; text/markdown crossings need a semantic step. A
+            command run is not a workflow boundary, so it opts out. */}
+        {!hideScriptability && (
+          <Chip
+            label={t(scriptabilityKey, {
+              defaultValue: scriptabilityKey.endsWith('scriptableBoundary')
+                ? 'Scriptable boundary'
+                : 'Semantic step — not scriptable',
+            })}
+            size="small"
+            variant="outlined"
+            data-testid="scriptability-hint"
+            sx={{ fontSize: 11, fontWeight: 500 }}
+          />
+        )}
         {effectiveType === 'typed' && outputSchema && !effectiveSchema && (
           <Chip
             label={t('executions.resultTab.validated', { defaultValue: 'Validated ✓' })}

@@ -63,6 +63,7 @@ const FIELD_TYPE_OPTIONS: DataTypeFieldType[] = [
   'number',
   'boolean',
   'date',
+  'datetime',
   'enum',
   'child',
 ]

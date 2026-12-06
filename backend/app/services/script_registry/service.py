@@ -1110,23 +1110,23 @@ class ScriptRegistryService:
             and optimized.updated_at <= base_plan.updated_at
         ):
             return None
-        # Config staleness: the agent configuration (instructions, bindings,
-        # data types) changed after the base plan was generated → the whole
-        # composition is retired; the dispatcher serves nothing and the run
-        # takes the plain LLM path.
-        from app.services.agents.plan_generation_service import (
-            PlanGenerationService,
+        # Config staleness: PUSH-STAMPED ``config_changed_at`` is set by the
+        # write paths when any impacting configuration surface changes, so the
+        # check is an O(1) timestamp comparison. The whole composition is
+        # retired; the dispatcher serves nothing and the run takes the plain
+        # LLM path.
+        from app.services.agents.config_change_service import (
+            AgentConfigChangeService,
         )
 
         agent_type_row = await db.get(AgentType, agent_type_id)
-        if agent_type_row is not None and base_plan.agent_config_hash:
-            current_signature = (
-                await PlanGenerationService.compute_config_signature(
-                    db, agent_type_row
-                )
-            )
-            if base_plan.agent_config_hash != current_signature:
-                return None
+        config_changed_at = (
+            getattr(agent_type_row, "config_changed_at", None)
+            if agent_type_row is not None
+            else None
+        )
+        if AgentConfigChangeService.plan_is_stale(base_plan, config_changed_at):
+            return None
         return {
             "optimized_plan_id": optimized.id,
             "status": optimized.status.value,
@@ -1200,19 +1200,21 @@ class ScriptRegistryService:
         Runtime exposes each entry as a tool the agent LLM can invoke, and
         the AR script-execution endpoint resolves the payload by name.
 
-        Config staleness gate: when the agent configuration (instructions,
-        bindings, data types) changed after the implementation plan was
-        generated, NO script is invocable — the whole script chain (plan →
-        optimized plan → scripts) is retired until the operator regenerates
-        it. Scripts compiled from a stale composition must never be
-        advertised to the model.
+        Config staleness gate: PUSH-STAMPED ``config_changed_at`` is set by the
+        write paths when any impacting configuration surface changes, so this
+        is an O(1) timestamp comparison. When the agent configuration changed
+        after the implementation plan was generated, NO script is invocable —
+        the whole script chain (plan → optimized plan → scripts) is retired
+        until the operator regenerates it. Scripts compiled from a stale
+        composition must never be advertised to the model.
         """
-        from app.services.agents.plan_generation_service import (
-            PlanGenerationService,
-        )
-
         agent_type_row = await db.get(AgentType, agent_type_id)
-        if agent_type_row is not None:
+        config_changed_at = (
+            getattr(agent_type_row, "config_changed_at", None)
+            if agent_type_row is not None
+            else None
+        )
+        if config_changed_at is not None:
             plan = (
                 await db.execute(
                     select(AgentPlan).where(
@@ -1221,13 +1223,14 @@ class ScriptRegistryService:
                     )
                 )
             ).scalar_one_or_none()
-            if plan is not None and plan.agent_config_hash:
-                current_signature = (
-                    await PlanGenerationService.compute_config_signature(
-                        db, agent_type_row
-                    )
+            if plan is not None:
+                from app.services.agents.config_change_service import (
+                    AgentConfigChangeService,
                 )
-                if plan.agent_config_hash != current_signature:
+
+                if AgentConfigChangeService.plan_is_stale(
+                    plan, config_changed_at
+                ):
                     return []
 
         result = await db.execute(

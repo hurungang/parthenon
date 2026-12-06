@@ -33,7 +33,7 @@ The status model is persisted-authoritative: `activity_state` on connect and `st
 | Heartbeat self-heal | `thinking_heartbeat` restores a visible indicator if the bubble was blanked while the turn is still in flight |
 | Terminal rendering | `finished` clears silently; failures show the warning alert with the server `message`; guardrail stops map to actionable copy |
 | Resume vocabulary | waiting / resumed / resolved / no longer resumable; a live pause stays actionable, a dead one folds into a grey read-only block and re-enables input |
-| `ResumeTerminalCard` | Reason-keyed terminal card (expired / resumed elsewhere / checkpoint lost / unexpectedly terminated) with "Ask again" (re-sends the last user request) and dismiss |
+| `ResumeTerminalCard` | Reason-keyed terminal card (expired / resumed elsewhere / checkpoint lost / unexpectedly terminated) with "Reevaluate again" (verifies current state and resumes/re-raises) and dismiss |
 | Reconnect | Unexpected close mid-turn auto-reconnects with the SAME session id (max 5 attempts, `intentionalCloseRef` guard) and bumps `recoveryEpoch` so consumers re-fetch `/resume` |
 
 ## Interventions
@@ -88,7 +88,7 @@ Opened from the agent type's Optimized Plan tab. It is the same conversation dia
 | `ChatRole` / `ChatMessage` / `DelegationSnippetLine` | types | Chat rendering models | `frontend/src/hooks/useChatSession.ts` |
 | `useConversationSessions` / `useConversationSessionsPage` | hooks | Sessions queries (legacy + paginated) | `frontend/src/hooks/useConversationSessions.ts` |
 | `useConversationIntervention` | hook | Intervention fetch/respond/cancel | `frontend/src/hooks/useConversationIntervention.ts` |
-| `ResumeTerminalCard` | component | Reason-keyed terminal card with "Ask again" | `frontend/src/components/conversations/ResumeTerminalCard.tsx` |
+| `ResumeTerminalCard` | component | Reason-keyed terminal card with "Reevaluate again" | `frontend/src/components/conversations/ResumeTerminalCard.tsx` |
 
 ### Interventions
 

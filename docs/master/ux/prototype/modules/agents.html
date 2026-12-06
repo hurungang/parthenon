@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Agents — Agent Types, Roles & Identities</title>
 <link rel="stylesheet" href="../shared/styles.css">
+<style>
+#view-agents .table-wrap{overflow-x:auto}
+#view-agents table th,#view-agents table td{padding:8px 10px}
+#view-agents .actions-cell{gap:3px}
+#view-agents .actions-cell .btn-xs{padding:3px 7px}
+#view-agents .actions-cell .btn-icon-sm{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center}
+</style>
 </head>
 <body data-page="agents" data-default-view="agents">
 
@@ -136,7 +143,7 @@
 <div id="view-agents" class="view">
   <div class="view-header">
     <div><h2>Agent Types</h2><div class="view-desc">Configure, test, and deploy agent types</div></div>
-    <button class="btn btn-primary" onclick="openModal('modal-agent-type')">+ Create Agent Type</button>
+    <button class="btn btn-primary" onclick="openModal('modal-agent-type');setTimeout(function(){toggleAgentTypeFields();},0)">+ Create Agent Type</button>
   </div>
   <div class="tabs">
     <div class="tab active" onclick="switchTab(this,'agent-types-panel')">📋 Agent Types</div>
@@ -146,70 +153,87 @@
   <div id="agent-types-panel" class="tab-panel active">
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Name</th><th>Type</th><th>Identity</th><th>Model</th><th>Max</th><th>Active</th><th>Skills / SOP</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Name</th><th>Input Type</th><th>Output Type</th><th>Model</th><th>Status</th><th>Role</th><th>Identity</th><th>Actions</th></tr></thead>
         <tbody>
           <tr>
             <td><strong>pr-reviewer</strong></td>
-            <td><span class="chip chip-blue">sop-agent</span></td>
-            <td><span class="font-mono text-sm">agent-pr-reviewer@parthenon</span></td>
+            <td><span class="chip chip-gray">text</span></td>
+            <td><span class="result-type-chip t-text">Text</span></td>
             <td><span class="chip chip-gray">gpt-4o</span></td>
-            <td>3</td><td><strong>1</strong></td>
-            <td><span class="chip chip-purple">pr-review-workflow</span></td>
-            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="runAgentType('pr-reviewer')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" disabled onclick="optimizeAgentType('pr-reviewer')" title="No successful execution yet — Optimization requires at least one successful execution of this agent. Run it successfully first so the optimizer has a real reference execution.">✨ Optimize</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('pr-reviewer')" title="Optimized Plan — compiled workflow scripts">🧩 Plan</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
+            <td><span class="chip chip-green">Active</span></td>
+            <td>Developer</td>
+            <td><span class="font-mono text-sm" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">agent-pr-reviewer@parthenon</span></td>
+            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="openLaunch('pr-reviewer')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" disabled onclick="optimizeAgentType('pr-reviewer')" title="No successful execution yet — Optimization requires at least one successful execution of this agent. Run it successfully first so the optimizer has a real reference execution." aria-label="Optimize">✨</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('pr-reviewer')" title="Optimized Plan — compiled workflow scripts">🧩</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
           </tr>
           <tr>
             <td><strong>report-generator</strong></td>
-            <td><span class="chip chip-blue">sop-agent</span></td>
-            <td><span class="font-mono text-sm">agent-reporter@parthenon</span></td>
+            <td><span class="chip chip-gray">none</span></td>
+            <td><span class="result-type-chip t-text">Text</span></td>
             <td><span class="chip chip-gray">claude-3-5-sonnet</span></td>
-            <td>2</td><td><strong>2</strong></td>
-            <td><span class="chip chip-purple">daily-report-gen</span></td>
-            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="runAgentType('report-generator')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" onclick="optimizeAgentType('report-generator')" title="Author and verify an optimized plan for this agent">✨ Optimize</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('report-generator')" title="Optimized Plan — compiled workflow scripts">🧩 Plan</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
+            <td><span class="chip chip-green">Active</span></td>
+            <td>Operations</td>
+            <td><span class="font-mono text-sm" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">agent-reporter@parthenon</span></td>
+            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="openLaunch('report-generator')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" onclick="optimizeAgentType('report-generator')" title="Author and verify an optimized plan for this agent" aria-label="Optimize">✨</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('report-generator')" title="Optimized Plan — compiled workflow scripts">🧩</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
           </tr>
           <tr>
             <td><strong>data-analyst</strong></td>
-            <td><span class="chip chip-green">skillful-agent</span></td>
-            <td><span class="font-mono text-sm">agent-analyst@parthenon</span></td>
+            <td><span class="chip chip-blue">typed</span><div class="text-xs text-secondary" style="margin-top:2px">ContractReviewRequest</div></td>
+            <td><span class="result-type-chip t-typed">ComplianceReport</span></td>
             <td><span class="chip chip-gray">gpt-4o-mini</span></td>
-            <td>5</td><td><strong>3</strong></td>
-            <td><span class="chip chip-blue">read-analyze-file</span> <span class="chip chip-blue">db-report</span></td>
-            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="runAgentType('data-analyst')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" onclick="optimizeAgentType('data-analyst')" title="Author and verify an optimized plan for this agent">✨ Optimize</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('data-analyst')" title="Optimized Plan — compiled workflow scripts">🧩 Plan</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
+            <td><span class="chip chip-green">Active</span></td>
+            <td>Data Analyst</td>
+            <td><span class="font-mono text-sm" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">agent-analyst@parthenon</span></td>
+            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="openLaunch('data-analyst')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" onclick="optimizeAgentType('data-analyst')" title="Author and verify an optimized plan for this agent" aria-label="Optimize">✨</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('data-analyst')" title="Optimized Plan — compiled workflow scripts">🧩</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
           </tr>
           <tr>
             <td><strong>file-manager</strong></td>
-            <td><span class="chip chip-green">skillful-agent</span></td>
-            <td><span class="font-mono text-sm">agent-files@parthenon</span></td>
+            <td><span class="chip chip-gray">none</span></td>
+            <td><span class="result-type-chip t-text">Text</span></td>
             <td><span class="chip chip-gray">claude-3-haiku</span></td>
-            <td>4</td><td><strong style="color:var(--text-secondary)">0</strong></td>
-            <td><span class="chip chip-blue">file-organizer</span> <span class="chip chip-blue">read-analyze-file</span></td>
-            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="runAgentType('file-manager')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" onclick="optimizeAgentType('file-manager')" title="Author and verify an optimized plan for this agent">✨ Optimize</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('file-manager')" title="Optimized Plan — compiled workflow scripts">🧩 Plan</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
+            <td><span class="chip chip-gray">Inactive</span></td>
+            <td>Operations</td>
+            <td><span class="font-mono text-sm" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">agent-files@parthenon</span></td>
+            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="openLaunch('file-manager')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" onclick="optimizeAgentType('file-manager')" title="Author and verify an optimized plan for this agent" aria-label="Optimize">✨</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('file-manager')" title="Optimized Plan — compiled workflow scripts">🧩</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
           </tr>
           <tr>
             <td><strong>incident-bot</strong></td>
-            <td><span class="chip chip-blue">sop-agent</span></td>
-            <td><span class="font-mono text-sm">agent-incident@parthenon</span></td>
+            <td><span class="chip chip-gray">text</span></td>
+            <td><span class="result-type-chip t-typed">IncidentReport</span></td>
             <td><span class="chip chip-gray">gpt-4o</span></td>
-            <td>2</td><td><strong>1</strong></td>
-            <td><span class="chip chip-purple">incident-response</span></td>
-            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="runAgentType('incident-bot')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" disabled onclick="optimizeAgentType('incident-bot')" title="No successful execution yet — Optimization requires at least one successful execution of this agent.">✨ Optimize</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('incident-bot')" title="Optimized Plan — compiled workflow scripts">🧩 Plan</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
+            <td><span class="chip chip-green">Active</span></td>
+            <td>Operations</td>
+            <td><span class="font-mono text-sm" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">agent-incident@parthenon</span></td>
+            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="openLaunch('incident-bot')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" disabled onclick="optimizeAgentType('incident-bot')" title="No successful execution yet — Optimization requires at least one successful execution of this agent." aria-label="Optimize">✨</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('incident-bot')" title="Optimized Plan — compiled workflow scripts">🧩</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
           </tr>
           <tr>
             <td><strong>ledger-auditor</strong></td>
-            <td><span class="chip chip-blue">sop-agent</span></td>
-            <td><span class="font-mono text-sm">agent-ledger@parthenon</span></td>
+            <td><span class="chip chip-blue">typed</span><div class="text-xs text-secondary" style="margin-top:2px">ContractReviewRequest</div></td>
+            <td><span class="result-type-chip t-typed">ComplianceReport</span></td>
             <td><span class="chip chip-gray">gpt-4o</span></td>
-            <td>2</td><td><strong>0</strong></td>
-            <td><span class="chip chip-purple">ledger-reconcile</span></td>
-            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="runAgentType('ledger-auditor')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" onclick="optimizeAgentType('ledger-auditor')" title="Author and verify an optimized plan for this agent">✨ Optimize</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('ledger-auditor')" title="Optimized Plan — failed run with persisted reason">🧩 Plan</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
+            <td><span class="chip chip-green">Active</span></td>
+            <td>Data Analyst</td>
+            <td><span class="font-mono text-sm" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">agent-ledger@parthenon</span></td>
+            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="openLaunch('ledger-auditor')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" onclick="optimizeAgentType('ledger-auditor')" title="Author and verify an optimized plan for this agent" aria-label="Optimize">✨</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('ledger-auditor')" title="Optimized Plan — failed run with persisted reason">🧩</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
           </tr>
           <tr>
             <td><strong>contract-analyst</strong></td>
-            <td><span class="chip chip-blue">sop-agent</span></td>
-            <td><span class="font-mono text-sm">agent-contracts@parthenon</span></td>
+            <td><span class="chip chip-blue">typed</span><div class="text-xs text-secondary" style="margin-top:2px">ContractReviewRequest</div></td>
+            <td><span class="result-type-chip t-typed">ComplianceReport</span> <span class="result-type-chip t-legacy" title="Legacy auto reads as text; this row was migrated to an explicit typed result">Legacy auto</span></td>
             <td><span class="chip chip-gray">claude-3-5-sonnet</span></td>
-            <td>2</td><td><strong>1</strong></td>
-            <td><span class="chip chip-purple">contract-extract</span></td>
-            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="runAgentType('contract-analyst')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" onclick="optimizeAgentType('contract-analyst')" title="Author and verify an optimized plan for this agent">✨ Optimize</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('contract-analyst')" title="Optimized Plan — retired plan (nothing to retire)">🧩 Plan</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
+            <td><span class="chip chip-green">Active</span></td>
+            <td>Developer</td>
+            <td><span class="font-mono text-sm" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">agent-contracts@parthenon</span></td>
+            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="openLaunch('contract-analyst')" title="Run this agent normally — a run is never converted into optimization">▶ Run</button><button class="btn btn-xs btn-secondary" onclick="optimizeAgentType('contract-analyst')" title="Author and verify an optimized plan for this agent" aria-label="Optimize">✨</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('contract-analyst')" title="Optimized Plan — retired plan (nothing to retire)">🧩</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
+          </tr>
+          <tr>
+            <td><strong>ops-assistant</strong></td>
+            <td><span class="chip chip-purple">conversation</span></td>
+            <td><span class="result-type-chip t-text">Text — automatic</span></td>
+            <td><span class="chip chip-gray">claude-3-5-sonnet</span></td>
+            <td><span class="chip chip-green">Active</span></td>
+            <td>Operations</td>
+            <td><span class="font-mono text-sm" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">agent-ops@parthenon</span></td>
+            <td class="actions-cell"><button class="btn btn-xs btn-primary" onclick="nav(null,'chat')" title="Start a chat session — conversational input only">💬 Chat</button><button class="btn btn-xs btn-secondary" disabled title="Conversational agents have no implementation plan — use Talk to optimizer in the plan dialog" aria-label="Optimize">✨</button><button class="btn btn-xs btn-secondary" onclick="openOptimizedPlan('ops-assistant')" title="Optimized Plan — conversational agent">🧩</button><button class="btn-icon-sm">✏️</button><button class="btn-icon-sm">🗑️</button></td>
           </tr>
         </tbody>
       </table>
@@ -493,43 +517,102 @@
           <div class="form-hint">Use lowercase letters, numbers, and hyphens only.</div>
         </div>
         <div class="form-group">
-          <label>Input Type</label>
-          <select class="form-control" id="agent-input-type-select" onchange="toggleAgentTypeFields()">
-            <option value="none">none</option>
-            <option value="typed">typed</option>
-            <option value="conversation">conversation</option>
-          </select>
-        </div>
-      </div>
-      <div class="form-group">
-        <label>Identity</label>
-        <input class="form-control" placeholder="agent-myname@parthenon">
-      </div>
-      <div class="form-group">
-        <label>Role</label>
-        <select class="form-control">
-          <option>Developer</option>
-          <option>Data Analyst</option>
-          <option>Operations</option>
-        </select>
-      </div>
-      <div class="form-row">
-        <div class="form-group">
           <label>Model</label>
           <select class="form-control">
             <option>gpt-4o</option><option>gpt-4o-mini</option>
             <option>claude-3-5-sonnet</option><option>claude-3-haiku</option><option>gemini-1.5-pro</option>
           </select>
         </div>
+      </div>
+      <div class="form-row">
         <div class="form-group">
-          <label>Output Type</label>
-          <select class="form-control" id="agent-output-type-select" onchange="toggleAgentOutputTypeFields()">
-            <option value="auto">auto</option>
-            <option value="typed">typed</option>
-            <option value="markdown">markdown</option>
+          <label>Identity</label>
+          <input class="form-control" placeholder="agent-myname@parthenon">
+        </div>
+        <div class="form-group">
+          <label>Role</label>
+          <select class="form-control">
+            <option>Developer</option>
+            <option>Data Analyst</option>
+            <option>Operations</option>
           </select>
         </div>
       </div>
+
+      <!-- ═══ INPUT / OUTPUT CONTRACT (unified-agent-io-contract) ═══ -->
+      <div class="section-title" style="margin-top:4px">Input / Output</div>
+
+      <div class="form-group" id="agent-input-type-field">
+        <label>Input Type</label>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:2px">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-weight:400"><input type="radio" name="agent-input-type" value="none" checked onchange="toggleAgentTypeFields()"> None (no input)</label>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-weight:400"><input type="radio" name="agent-input-type" value="conversation" onchange="toggleAgentTypeFields()"> Conversational</label>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-weight:400"><input type="radio" name="agent-input-type" value="typed" onchange="toggleAgentTypeFields()"> Typed (data type)</label>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-weight:400"><input type="radio" name="agent-input-type" value="text" onchange="toggleAgentTypeFields()"> Text</label>
+        </div>
+        <div class="form-hint">A conversational agent takes chat turns only and is always declared Text. Typed input makes structured entry mandatory at launch.</div>
+      </div>
+
+      <div id="at-conversation-note" class="alert alert-info" style="display:none;margin-bottom:12px">
+        <div><strong>Text — automatic.</strong> Conversational turns always answer in Markdown; no result type is configurable and no data-type contract is attached.</div>
+      </div>
+
+      <div class="form-group" id="at-input-desc-field" style="display:none">
+        <label>Input description <span class="field-req-col" style="display:inline;color:var(--error)">*</span></label>
+        <textarea class="form-control" rows="2" placeholder="Shown to operators on the launch form — describe what to provide."></textarea>
+        <div class="form-hint">Required when the input type is Text. The launch form shows a required textarea labelled by this description and submits <span class="font-mono">{ text: … }</span>.</div>
+      </div>
+
+      <div class="form-group" id="at-input-dt-field" style="display:none">
+        <label>Input data type <span style="color:var(--error)">*</span></label>
+        <select class="form-control" id="at-input-dt" onchange="atUpdateContractPreview()">
+          <option value="">Select a data type…</option>
+          <option value="ContractReviewRequest" selected>ContractReviewRequest (5 fields)</option>
+          <option value="IncidentReport">IncidentReport (5 fields)</option>
+          <option value="EnrichmentResult">EnrichmentResult (4 fields)</option>
+          <option value="ComplianceReport">ComplianceReport (4 fields)</option>
+        </select>
+        <div class="form-hint">Runs receive a structured record matching this data type. Assigning one makes structured input mandatory for this agent.</div>
+      </div>
+
+      <div id="at-result-type-field">
+        <div class="form-group">
+          <label>Result Type</label>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:2px">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-weight:400"><input type="radio" name="agent-result-type" value="typed" onchange="toggleAgentOutputTypeFields()"> Typed (data type)</label>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-weight:400"><input type="radio" name="agent-result-type" value="text" checked onchange="toggleAgentOutputTypeFields()"> Text</label>
+          </div>
+          <div class="form-hint">Declares what every run of this agent returns. Typed is scriptable; Text is semantic (rendered as Markdown).</div>
+        </div>
+
+        <div id="at-output-dt-field" style="display:none">
+          <div class="form-group">
+            <label>Output data type <span style="color:var(--error)">*</span></label>
+            <select class="form-control" id="at-output-dt" onchange="atUpdateContractPreview()">
+              <option value="">Select a data type…</option>
+              <option value="ComplianceReport" selected>ComplianceReport (4 fields)</option>
+              <option value="IncidentReport">IncidentReport (5 fields)</option>
+              <option value="EnrichmentResult">EnrichmentResult (4 fields)</option>
+              <option value="ContractReviewRequest">ContractReviewRequest (5 fields)</option>
+            </select>
+            <div class="form-hint">Typed results are validated against this data type. A validation failure still completes the run and shows the raw payload. A data type cannot be attached to Text.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Read-only contract preview (both sides, updates on selection change) -->
+      <div class="form-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <label style="margin:0">Contract preview <span class="text-secondary" style="font-weight:400">(read-only)</span></label>
+          <span class="text-xs text-secondary">Resolved from the data type registry — edit there, never here.</span>
+        </div>
+        <div id="at-contract-preview" class="card" style="margin-top:6px;box-shadow:none">
+          <div class="card-body" style="padding:10px 12px">
+            <div class="text-sm text-secondary">Select a data type to preview its fields, allowed values, child references and list markers.</div>
+          </div>
+        </div>
+      </div>
+
       <div id="agent-sop-field">
         <div class="form-group">
           <label>Default SOP</label>
@@ -537,36 +620,6 @@
             <option>pr-review-workflow</option><option>daily-report-gen</option>
             <option>incident-response</option><option>data-pipeline-audit</option>
           </select>
-        </div>
-      </div>
-      <div id="agent-input-schema-field" style="display:none">
-        <div class="form-group">
-          <label>Input Schema (JSON)</label>
-          <textarea class="form-control" rows="3" placeholder='{"type":"object","properties":{"query":{"type":"string"}}}'></textarea>
-        </div>
-      </div>
-      <div id="agent-output-schema-field" style="display:none">
-        <div class="form-group">
-          <label>Output Schema (JSON)</label>
-          <textarea class="form-control" rows="3" placeholder='{"type":"object","properties":{"result":{"type":"string"}}}'></textarea>
-        </div>
-      </div>
-
-      <!-- Output Data Type (NEW — enhance-agent-output-system) -->
-      <div id="agent-output-data-type-field" style="display:none">
-        <div class="form-group">
-          <label>Output Data Type <span class="text-secondary" style="font-weight:400">(optional)</span></label>
-          <select class="form-control" id="agent-output-data-type-select" onchange="var v=this.value;var b=document.getElementById('atSelectedDtBadge');var n=document.getElementById('atSelectedDtName');if(b&&n){if(v){n.textContent=v;b.style.display=''}else b.style.display='none'}">
-            <option value="">— None — no data type assigned</option>
-            <option value="IncidentReport">IncidentReport (5 fields)</option>
-            <option value="EnrichmentResult">EnrichmentResult (4 fields)</option>
-            <option value="ComplianceReport">ComplianceReport (4 fields)</option>
-          </select>
-          <div class="form-hint">Assign a data type to validate and structure this agent's outputs. Leave blank for untyped raw JSON output.</div>
-          <div style="margin-top:8px;display:none" id="atSelectedDtBadge">
-            <span class="dt-badge dt-badge-typed">📐 <span id="atSelectedDtName">IncidentReport</span></span>
-            <span style="font-size:11px;color:var(--text-secondary);margin-left:6px">Schema validation will be applied at execution time</span>
-          </div>
         </div>
       </div>
 
@@ -647,7 +700,7 @@
         <div class="form-row">
           <div class="form-group">
             <label>Max Delegation Depth</label>
-            <input class="form-control" type="number" value="3" min="0" max="32">
+            <input class="form-control" type="number" value="3" min="0">
           </div>
           <div class="form-group">
             <label>Max Delegated Steps</label>
@@ -712,13 +765,13 @@
   <div class="modal modal-lg" style="max-width:960px;">
     <div class="modal-header" style="justify-content:flex-start; gap:16px;">
       <h3>Agent Type: pr-reviewer</h3>
-      <button class="btn btn-primary btn-sm" style="margin-left:auto;">Run Agent</button>
+      <button class="btn btn-primary btn-sm" style="margin-left:auto;" onclick="openLaunch('pr-reviewer')">Run Agent</button>
       <button class="modal-close" onclick="closeModal('agentTypeDetailsModal')">×</button>
     </div>
     <div class="tabs" style="margin-bottom:0; padding:0 24px;">
       <div class="tab active" onclick="atdTab(this,'atd-details-panel')">Details</div>
-      <div class="tab" onclick="atdTab(this,'atd-topo-panel');UT.ensure()">Topology</div>
-      <div class="tab" onclick="atdTab(this,'atd-plan-panel')">Plan Preview</div>
+      <div class="tab" onclick="atdTab(this,'atd-topo-panel');UT.ensure()">Agent Topology</div>
+      <div class="tab" onclick="atdTab(this,'atd-plan-panel')">Implementation Plan</div>
       <div class="tab" onclick="atdTab(this,'atd-logs-panel')">Execution Logs</div>
       <div class="tab" onclick="atdTab(this,'atd-clients-panel');acRenderAtdClients()">Clients</div>
     </div>
@@ -741,10 +794,11 @@
           <div><div class="summary-key">Default SOP</div><div class="summary-value">github-pr-workflow</div></div>
         </div>
         <div class="form-row">
-          <div><div class="summary-key">Input Type</div><div class="summary-value">typed · AnalysisRequest</div></div>
-          <div><div class="summary-key">Output Type</div><div class="summary-value">Auto</div></div>
+          <div><div class="summary-key">Input Type</div><div class="summary-value" style="font-weight:400"><span class="chip chip-gray">text</span> <span class="chip chip-blue">PR review brief</span></div></div>
+          <div><div class="summary-key">Result Type</div><div class="summary-value" style="font-weight:400"><span class="result-type-chip t-text">Text</span> <span class="chip chip-gray">PR review narrative</span></div></div>
         </div>
-        <div class="ut-note"><span>★</span><span><b>Unified topology:</b> the topology tab is the <b>same PanelTopologyCanvas</b> used in the Agent Management Panel — contract slots are labelled like this editor dialog ("None" / "Conversation" / "Auto" as solid nodes; only genuinely unfilled slots stay dashed placeholders).</span></div>
+        <div class="ut-note"><span>★</span><span><b>Unified contract:</b> the result type is explicit (<b>Typed</b> or <b>Text</b>) and is never inferred from a legacy schema. Legacy stored <span class="font-mono">auto</span> / <span class="font-mono">markdown</span> / <span class="font-mono">json</span> read as <b>Text</b> and are never rewritten. Conversational agents carry no selector — their output is always <b>Text — automatic</b> and rendered as Markdown.</span></div>
+        <div class="ut-note"><span>ℹ</span><span><b>Unified topology:</b> the topology tab is the <b>same PanelTopologyCanvas</b> used in the Agent Management Panel — contract slots are labelled like this dialog ("None" / "Conversation" / "Text" / "Text — automatic" as solid nodes; only genuinely unfilled slots stay dashed placeholders).</span></div>
       </div>
 
       <!-- Topology tab — unified PanelTopologyCanvas (all agent types) -->
@@ -1068,6 +1122,30 @@
       <pre id="opt-script-source" style="background:#F1F5F9;border:1px solid var(--border);border-radius:4px;padding:12px;font-family:'SF Mono','Roboto Mono',monospace;font-size:12px;white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:420px;line-height:1.6"></pre>
     </div>
     <div class="modal-actions"><button class="btn btn-secondary" onclick="closeModal('modal-opt-script')">Close</button></div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     LAUNCH / STRUCTURED INPUT (unified-agent-io-contract)
+     A typed agent gets a form generated from its input data type; a text
+     agent gets a required textarea labelled by input_description; agents with
+     no input contract keep the free prompt. Invalid input never starts a run.
+     ═══════════════════════════════════════════════════════════════════ -->
+<div class="modal-overlay" id="modal-agent-launch" onclick="closeModalIfOverlay(event,'modal-agent-launch')">
+  <div class="modal modal-lg" style="max-width:780px">
+    <div class="modal-header">
+      <div>
+        <h3 id="launch-title">Launch Agent</h3>
+        <div class="text-xs text-secondary" id="launch-sub">Input and contract are resolved from the agent type.</div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-agent-launch')">×</button>
+    </div>
+    <div class="modal-body" id="launch-body"></div>
+    <div class="modal-footer">
+      <span class="text-xs text-secondary" style="margin-right:auto" id="launch-hint"></span>
+      <button class="btn btn-secondary" onclick="closeModal('modal-agent-launch')">Cancel</button>
+      <button class="btn btn-primary" id="launch-run-btn" onclick="launchSubmit()">▶ Run agent</button>
+    </div>
   </div>
 </div>
 
@@ -1765,6 +1843,403 @@ function optcDeny() {
   optcBubble('Understood — nothing ran. What is missing is confirmation against the real integration; ask me again when you can watch the run.');
   mcpToast('Denied — nothing ran live. Replay-only remains in force.', 'info');
 }
+</script>
+<script>
+/* ═══════════════════════════════════════════════════════════════════════════
+   UNIFIED I/O CONTRACT — Create-dialog preview + Launch (structured input)
+   Mirrors frontend/src/components/agents/ContractSchemaPreview.tsx,
+   StructuredInputForm.tsx and AgentJobLaunchDialog.tsx using the prototype's
+   shorthand. Result-type vocabulary is typed / text; text renders as markdown.
+   ═══════════════════════════════════════════════════════════════════════════ */
+var AT_DATATYPES = {
+  ContractReviewRequest: { fields: [
+    { name: 'contract_title', type: 'string', required: true, desc: 'Commercial name of the agreement under review.' },
+    { name: 'effective_date', type: 'date', required: true, desc: 'Date the agreement takes effect.' },
+    { name: 'governing_law', type: 'enum', required: true, values: ['NSW', 'VIC', 'QLD', 'Federal'], desc: 'Jurisdiction whose law governs the contract.' },
+    { name: 'parties', type: 'child', child: 'ContractParty', list: true, required: true, desc: 'Every party named in the agreement.' },
+    { name: 'instructions', type: 'text', required: false, desc: 'Free-text focus areas for the reviewer (multi-line).' },
+    { name: 'urgent', type: 'boolean', required: false, desc: 'Escalate the review to the on-call legal queue.' }
+  ]},
+  ContractParty: { fields: [
+    { name: 'name', type: 'string', required: true, desc: 'Registered legal name of the party.' },
+    { name: 'role', type: 'enum', required: true, values: ['buyer', 'seller', 'guarantor'], desc: 'Role this party plays in the agreement.' },
+    { name: 'jurisdiction', type: 'string', required: false, desc: 'Incorporation jurisdiction (ISO or free text).' }
+  ]},
+  IncidentReport: { fields: [
+    { name: 'priority', type: 'enum', required: true, values: ['high', 'medium', 'low'], desc: 'Triage priority.' },
+    { name: 'incident_date', type: 'date', required: true, desc: 'When the incident started.' },
+    { name: 'summary', type: 'string', required: true, desc: 'Short human-readable description.' },
+    { name: 'resolved', type: 'boolean', required: true, desc: 'Whether service has been restored.' },
+    { name: 'category', type: 'enum', required: false, values: ['infrastructure', 'security', 'application', 'network'], desc: 'Owning category.' }
+  ]},
+  EnrichmentResult: { fields: [
+    { name: 'source_field', type: 'string', required: true, desc: 'Field that was enriched.' },
+    { name: 'enriched_value', type: 'string', required: true, desc: 'Resolved value.' },
+    { name: 'confidence', type: 'number', required: true, desc: 'Model confidence 0–1.' },
+    { name: 'processed_at', type: 'date', required: true, desc: 'When enrichment ran.' }
+  ]},
+  ComplianceReport: { fields: [
+    { name: 'check_name', type: 'string', required: true, desc: 'Name of the compliance check.' },
+    { name: 'status', type: 'enum', required: true, values: ['pass', 'fail', 'warning'], desc: 'Outcome of the check.' },
+    { name: 'details', type: 'string', required: false, desc: 'Narrative detail for auditors.' },
+    { name: 'checked_at', type: 'date', required: true, desc: 'Date the check completed.' }
+  ]}
+};
+
+/* Sample agent contracts used by the launch surface (master sample data). */
+var AT_AGENTS = {
+  'pr-reviewer': { name: 'pr-reviewer', inputType: 'text', inputDescription: 'Describe the pull request to review — repository, PR number and what to focus on.', resultType: 'text', resultDataType: 'PR review narrative' },
+  'report-generator': { name: 'report-generator', inputType: 'none', resultType: 'text', resultDataType: 'Weekly report' },
+  'data-analyst': { name: 'data-analyst', inputType: 'typed', inputDt: 'ContractReviewRequest', resultType: 'typed', outputDt: 'ComplianceReport' },
+  'file-manager': { name: 'file-manager', inputType: 'none', resultType: 'text', resultDataType: 'File operation summary' },
+  'incident-bot': { name: 'incident-bot', inputType: 'text', inputDescription: 'Describe the incident — service, symptoms, when it started and who is affected.', resultType: 'typed', outputDt: 'IncidentReport' },
+  'ledger-auditor': { name: 'ledger-auditor', inputType: 'typed', inputDt: 'ContractReviewRequest', resultType: 'typed', outputDt: 'ComplianceReport' },
+  'contract-analyst': { name: 'contract-analyst', inputType: 'typed', inputDt: 'ContractReviewRequest', resultType: 'typed', outputDt: 'ComplianceReport' },
+  'ops-assistant': { name: 'ops-assistant', inputType: 'conversation', resultType: 'text', conversational: true }
+};
+
+function atEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+function atTypeLabel(f) {
+  var base = f.type === 'child' ? (f.child || 'Child data type') : (f.type === 'text' ? 'Text (multi-line)' : f.type.charAt(0).toUpperCase() + f.type.slice(1));
+  if (f.type === 'enum' && f.values) base += ' (' + f.values.join(' / ') + ')';
+  return (f.list ? 'List of ' : '') + base;
+}
+
+function atSchemaTable(dtName) {
+  var d = AT_DATATYPES[dtName];
+  if (!d) return '<div class="text-sm text-secondary">This data type is no longer available in the registry.</div>';
+  var rows = '';
+  d.fields.forEach(function (f) {
+    rows += '<tr><td class="st-name">' + atEsc(f.name) + (f.required ? ' *' : '') + '</td><td class="st-type">' + atEsc(atTypeLabel(f)) + '</td><td class="st-desc">' + atEsc(f.desc || '') + '</td></tr>';
+    if (f.type === 'child' && AT_DATATYPES[f.child]) {
+      AT_DATATYPES[f.child].fields.forEach(function (cf) {
+        rows += '<tr class="st-sub"><td class="st-name">↳ ' + atEsc(cf.name) + (cf.required ? ' *' : '') + '</td><td class="st-type">' + atEsc(atTypeLabel(cf)) + '</td><td class="st-desc">' + atEsc(cf.desc || '') + '</td></tr>';
+      });
+    }
+  });
+  return '<table class="schema-table"><tbody><tr class="st-head"><td>Field</td><td>Type</td><td>Description</td></tr>' + rows + '</tbody></table>' +
+    '<div class="schema-cap">' + d.fields.length + ' fields · one level of child references · ' + atEsc(dtName) + '</div>';
+}
+
+/* ── Create-dialog read-only contract preview ── */
+var AT_PREVIEW_OPEN = { input: true, output: true };
+function atUpdateContractPreview() {
+  var host = document.getElementById('at-contract-preview');
+  if (!host) return;
+  var inputType = agentInputTypeValue();
+  var resultType = agentResultTypeValue();
+  var conversation = inputType === 'conversation';
+  var inSel = document.getElementById('at-input-dt');
+  var outSel = document.getElementById('at-output-dt');
+  var inDt = inSel ? inSel.value : '';
+  var outDt = outSel ? outSel.value : '';
+  var html = '';
+
+  function side(title, body) {
+    return '<div style="margin-bottom:10px"><div class="text-xs" style="font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);margin-bottom:4px">' + title + '</div>' + body + '</div>';
+  }
+  if (inputType === 'typed') html += side('Input contract', inDt ? atSchemaTable(inDt) : '<div class="text-sm" style="color:var(--error)">Typed input requires a data type.</div>');
+  else if (inputType === 'text') html += side('Input contract', '<div class="text-sm">Text input — a required textarea labelled by the input description. The submitted payload is <span class="font-mono">{ text: … }</span>.</div>');
+  else if (conversation) html += side('Input contract', '<div class="text-sm">Conversation turn — the chat surface. No typed input, no data-type contract.</div>');
+  else html += side('Input contract', '<div class="text-sm">None — free prompt. Reading a structured input contract is not implied.</div>');
+
+  if (conversation) html += side('Result contract', '<div class="text-sm"><span class="result-type-chip t-text">Text — automatic</span>Conversational output always renders as Markdown; there is no selector and no data-type contract, so the optimizer always treats the turn as a semantic step.</div>');
+  else if (resultType === 'typed') html += side('Result contract', outDt ? atSchemaTable(outDt) : '<div class="text-sm" style="color:var(--error)">Typed result requires an output data type.</div>');
+  else html += side('Result contract', '<div class="text-sm"><span class="result-type-chip t-text">Text</span>Free text declared explicitly and rendered as Markdown. Text boundaries are semantic — a workflow containing one is never reported as fully scriptable.</div>');
+
+  host.querySelector('.card-body').innerHTML = html;
+
+  // Inline preview under each selector (eye button toggles it)
+  var inPrev = document.getElementById('at-input-preview');
+  if (inPrev) inPrev.innerHTML = (AT_PREVIEW_OPEN.input && inDt) ? atSchemaTable(inDt) : '';
+  var outPrev = document.getElementById('at-output-preview');
+  if (outPrev) outPrev.innerHTML = (AT_PREVIEW_OPEN.output && outDt) ? atSchemaTable(outDt) : '';
+}
+function atTogglePreview(side) {
+  AT_PREVIEW_OPEN[side] = !AT_PREVIEW_OPEN[side];
+  atUpdateContractPreview();
+}
+
+/* ── Launch (structured input) ── */
+var LAUNCH = null;
+
+function openLaunch(slug) {
+  var a = AT_AGENTS[slug];
+  if (!a) return;
+  LAUNCH = { slug: slug, agent: a, values: {}, errors: {}, tried: false, result: null };
+  if (a.inputType === 'typed') seedStructuredValues(a.inputDt);
+  document.getElementById('launch-title').textContent = 'Launch Agent — ' + a.name;
+  document.getElementById('launch-sub').textContent = launchSubtitle(a);
+  var btn = document.getElementById('launch-run-btn');
+  btn.style.display = a.inputType === 'conversation' ? 'none' : '';
+  btn.disabled = false;
+  btn.textContent = '▶ Run agent';
+  document.getElementById('launch-hint').textContent = a.inputType === 'conversation' ? 'Conversation UX is unchanged.' : 'Invalid input is rejected before the run starts.';
+  launchRender();
+  openModal('modal-agent-launch');
+}
+
+function launchSubtitle(a) {
+  if (a.conversational) return 'Conversational agent · output Text — automatic';
+  if (a.inputType === 'typed') return 'Structured input · ' + a.inputDt + '  →  ' + (a.resultType === 'typed' ? a.outputDt : 'Text');
+  if (a.inputType === 'text') return 'Text input · required description  →  ' + (a.resultType === 'typed' ? a.outputDt : 'Text');
+  return 'No input contract · free prompt  →  ' + (a.resultType === 'typed' ? a.outputDt : 'Text');
+}
+
+function seedStructuredValues(dtName) {
+  var d = AT_DATATYPES[dtName];
+  if (!d) return;
+  d.fields.forEach(function (f) {
+    if (f.list) LAUNCH.values[f.name] = f.type === 'child' ? [seedRecord(f.child)] : [];
+    else if (f.type === 'boolean') LAUNCH.values[f.name] = false;
+    else if (f.type === 'enum') LAUNCH.values[f.name] = (f.values || [])[0] || '';
+    else if (f.type === 'number') LAUNCH.values[f.name] = '';
+    else LAUNCH.values[f.name] = '';
+  });
+}
+function seedRecord(dtName) {
+  var d = AT_DATATYPES[dtName]; var rec = {};
+  if (!d) return rec;
+  d.fields.forEach(function (f) {
+    if (f.type === 'boolean') rec[f.name] = false;
+    else if (f.type === 'enum') rec[f.name] = (f.values || [])[0] || '';
+    else rec[f.name] = '';
+  });
+  return rec;
+}
+
+function launchRender() {
+  var host = document.getElementById('launch-body');
+  if (!LAUNCH) return;
+  var a = LAUNCH.agent;
+  if (LAUNCH.result) { host.innerHTML = launchResultHtml(); return; }
+  var html = '';
+  if (a.conversational) {
+    html += '<div class="alert alert-info"><div><strong>Conversation UX is unchanged.</strong> A failed turn carries the envelope internally and in logs only; the chat error surface stays as it is. Turns are always declared <b>Text</b> and rendered as Markdown — no result selector, no data-type contract.</div></div>' +
+      '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn btn-primary" onclick="closeModal(\'modal-agent-launch\');nav(null,\'chat\')">Open chat session</button></div>';
+    host.innerHTML = html; return;
+  }
+  html += '<div class="alert alert-info" style="margin-bottom:14px"><div><strong>Contract resolved from the agent type.</strong> ' +
+    (a.inputType === 'typed' ? 'The form is generated from <span class="font-mono">' + atEsc(a.inputDt) + '</span>; lists are repeatable rows and child records are nested groups.' :
+      a.inputType === 'text' ? 'The textarea is labelled by the input description; submitting sends <span class="font-mono">{ text: … }</span>.' :
+        'No input data type — the free prompt is unchanged.') +
+    '</div></div>';
+
+  if (LAUNCH.tried && Object.keys(LAUNCH.errors).length) {
+    html += '<div class="alert alert-error" role="alert"><div><strong>' + Object.keys(LAUNCH.errors).length + ' problem(s) must be fixed.</strong> The run was not started and nothing was sent to the agent.</div></div>';
+  }
+  if (a.inputType === 'typed') html += renderStructuredForm(a.inputDt);
+  else if (a.inputType === 'text') html += renderTextInput(a);
+  else html += renderFreePrompt(a);
+  host.innerHTML = html;
+}
+
+function errFor(key) {
+  return LAUNCH.errors[key] ? '<div class="inline-form-error">' + atEsc(LAUNCH.errors[key]) + '</div>' : '';
+}
+function fieldChrome(f, key, control) {
+  return '<div style="margin-bottom:12px">' +
+    '<div class="si-field-label">' + atEsc(f.name) + (f.required ? ' <span style="color:var(--error)">*</span>' : '') + '</div>' +
+    (f.desc ? '<div class="si-field-desc">' + atEsc(f.desc) + '</div>' : '') +
+    control + errFor(key) + '</div>';
+}
+
+function renderPrimitive(f, key, value, path) {
+  var v = value == null ? '' : value;
+  if (f.type === 'enum') {
+    var opts = (f.values || []).map(function (x) { return '<option value="' + atEsc(x) + '"' + (String(v) === x ? ' selected' : '') + '>' + atEsc(x) + '</option>'; }).join('');
+    return '<select class="form-control" onchange="launchSet(\'' + key + '\',this.value)">' + opts + '</select>';
+  }
+  if (f.type === 'boolean') return '<label style="display:inline-flex;align-items:center;gap:6px;font-weight:400"><input type="checkbox"' + (v ? ' checked' : '') + ' onchange="launchSet(\'' + key + '\',this.checked)"> ' + (f.name === 'urgent' ? 'Yes, escalate' : 'Yes') + '</label>';
+  if (f.type === 'date') return '<input type="date" class="form-control" value="' + atEsc(v) + '" onchange="launchSet(\'' + key + '\',this.value)">';
+  if (f.type === 'number') return '<input type="number" class="form-control" value="' + atEsc(v) + '" onchange="launchSet(\'' + key + '\',this.value)">';
+  if (f.type === 'text') return '<textarea class="form-control" rows="3" onchange="launchSet(\'' + key + '\',this.value)">' + atEsc(v) + '</textarea>';
+  return '<input class="form-control" value="' + atEsc(v) + '" onchange="launchSet(\'' + key + '\',this.value)">';
+}
+
+function renderStructuredForm(dtName) {
+  var d = AT_DATATYPES[dtName]; if (!d) return '';
+  var html = '';
+  d.fields.forEach(function (f) {
+    if (f.list && f.type === 'child') {
+      var rows = LAUNCH.values[f.name] || [];
+      var child = AT_DATATYPES[f.child];
+      var head = child.fields.map(function (cf) { return '<div>' + atEsc(cf.name) + (cf.required ? ' *' : '') + '</div>'; }).join('') + '<div></div>';
+      var rowHtml = '';
+      rows.forEach(function (row, i) {
+        rowHtml += '<div class="si-list-row" style="grid-template-columns:repeat(' + child.fields.length + ',minmax(0,1fr)) 30px">';
+        child.fields.forEach(function (cf) {
+          var ctrl = renderPrimitive(cf, f.name + '.' + i + '.' + cf.name, row[cf.name], f.name + '[' + i + ']');
+          rowHtml += '<div>' + ctrl + errFor(f.name + '.' + i + '.' + cf.name) + '</div>';
+        });
+        rowHtml += '<button type="button" class="btn-icon-sm" title="Remove row" onclick="launchRemoveRow(\'' + f.name + '\',' + i + ')"' + (rows.length === 1 ? ' disabled' : '') + '>✕</button></div>';
+      });
+      html += '<div style="margin-bottom:14px">' +
+        '<div class="si-field-label">' + atEsc(f.name) + ' <span class="text-xs text-secondary">· list of ' + atEsc(f.child) + '</span>' + (f.required ? ' <span style="color:var(--error)">*</span>' : '') + '</div>' +
+        (f.desc ? '<div class="si-field-desc">' + atEsc(f.desc) + '</div>' : '') +
+        '<div class="si-list-box"><div class="si-list-head" style="grid-template-columns:repeat(' + child.fields.length + ',minmax(0,1fr)) 30px">' + head + '</div>' + rowHtml +
+        '<button type="button" class="btn btn-secondary btn-sm" onclick="launchAddRow(\'' + f.name + '\')">+ Add row</button></div>' + errFor(f.name) + '</div>';
+    } else if (f.list) {
+      html += fieldChrome(f, f.name, '<input class="form-control" placeholder="comma-separated values" onchange="launchSet(\'' + f.name + '\',this.value.split(\',\').map(function(s){return s.trim()}).filter(Boolean))">');
+    } else if (f.type === 'child') {
+      var child2 = AT_DATATYPES[f.child];
+      var rec = LAUNCH.values[f.name] || {};
+      var inner = '';
+      if (child2) child2.fields.forEach(function (cf) {
+        inner += '<div><div class="text-xs text-secondary" style="margin-bottom:2px">' + atEsc(cf.name) + (cf.required ? ' *' : '') + '</div>' +
+          renderPrimitive(cf, f.name + '.' + cf.name, rec[cf.name]) + errFor(f.name + '.' + cf.name) + '</div>';
+      });
+      html += fieldChrome(f, f.name, '<div class="si-child-box" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">' + inner + '</div>');
+    } else {
+      html += fieldChrome(f, f.name, renderPrimitive(f, f.name, LAUNCH.values[f.name]));
+    }
+  });
+  return html;
+}
+
+function renderTextInput(a) {
+  return '<div style="margin-bottom:12px"><div class="si-field-label">' + atEsc(a.inputDescription || 'Input') + ' <span style="color:var(--error)">*</span></div>' +
+    '<div class="si-field-desc">Required free-text input. Submitting sends <span class="font-mono">{ text: … }</span>.</div>' +
+    '<textarea class="form-control" rows="5" id="launch-text" onchange="launchSet(\'text\',this.value)">' + atEsc(LAUNCH.values.text || '') + '</textarea>' + errFor('text') + '</div>';
+}
+function renderFreePrompt(a) {
+  return '<div style="margin-bottom:12px"><div class="si-field-label">Prompt</div>' +
+    '<div class="si-field-desc">No input contract — the free prompt is unchanged for existing agents.</div>' +
+    '<textarea class="form-control" rows="4" id="launch-free" placeholder="Summarise this week’s operational performance for the ops stand-up." onchange="launchSet(\'prompt\',this.value)">' + atEsc(LAUNCH.values.prompt || '') + '</textarea></div>';
+}
+
+function launchSet(key, value) {
+  var parts = key.split('.');
+  if (parts.length === 3) {
+    var list = LAUNCH.values[parts[0]] || [];
+    var row = list[Number(parts[1])] || {};
+    row[parts[2]] = value;
+    list[Number(parts[1])] = row;
+    LAUNCH.values[parts[0]] = list;
+  } else if (parts.length === 2) {
+    LAUNCH.values[parts[0]] = LAUNCH.values[parts[0]] || {};
+    LAUNCH.values[parts[0]][parts[1]] = value;
+  } else {
+    LAUNCH.values[key] = value;
+  }
+  if (LAUNCH.tried) { launchValidate(); launchRender(); }
+}
+function launchAddRow(field) {
+  var f = null;
+  var d = AT_DATATYPES[LAUNCH.agent.inputDt];
+  if (d) d.fields.forEach(function (x) { if (x.name === field) f = x; });
+  if (!f) return;
+  (LAUNCH.values[field] = LAUNCH.values[field] || []).push(seedRecord(f.child));
+  launchRender();
+}
+function launchRemoveRow(field, i) {
+  var rows = LAUNCH.values[field] || [];
+  if (rows.length <= 1) return;
+  rows.splice(i, 1); launchRender();
+}
+
+function launchValidate() {
+  LAUNCH.errors = {};
+  var a = LAUNCH.agent;
+  if (a.inputType === 'text') {
+    if (!String(LAUNCH.values.text || '').trim()) LAUNCH.errors.text = 'This input is required. Describe what the agent should work on.';
+    return;
+  }
+  if (a.inputType !== 'typed') return;
+  var d = AT_DATATYPES[a.inputDt];
+  if (!d) return;
+  d.fields.forEach(function (f) {
+    var v = LAUNCH.values[f.name];
+    var empty = v === undefined || v === null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
+    if (f.required && empty) { LAUNCH.errors[f.name] = f.name + ' is required.'; return; }
+    if (f.required && f.type === 'boolean' && v !== true) LAUNCH.errors[f.name] = f.name + ' must be acknowledged.';
+    if (f.list && f.type === 'child' && Array.isArray(v)) {
+      var child = AT_DATATYPES[f.child];
+      v.forEach(function (row, i) {
+        child.fields.forEach(function (cf) {
+          if (cf.required && (row[cf.name] === undefined || String(row[cf.name]).trim() === '')) {
+            LAUNCH.errors[f.name + '.' + i + '.' + cf.name] = cf.name + ' is required.';
+          }
+        });
+      });
+      if (f.name === 'parties' && !v.some(function (r) { return r.role === 'buyer'; })) {
+        LAUNCH.errors[f.name] = 'At least one party must be the buyer.';
+      }
+    }
+  });
+}
+
+function launchSubmit() {
+  var a = LAUNCH.agent;
+  LAUNCH.tried = true;
+  launchValidate();
+  if (Object.keys(LAUNCH.errors).length) {
+    launchRender();
+    document.getElementById('launch-hint').textContent = 'Fix the highlighted fields — no run was started.';
+    return;
+  }
+  var btn = document.getElementById('launch-run-btn');
+  btn.disabled = true; btn.textContent = 'Running…';
+  setTimeout(function () {
+    LAUNCH.result = a.resultType === 'typed' ? {
+      status: 'completed', resultType: 'typed', dataType: a.outputDt, validation: 'valid',
+      payload: a.outputDt === 'IncidentReport'
+        ? { priority: 'high', incident_date: '2026-12-06', summary: String(LAUNCH.values.text || '').slice(0, 90) || 'Payments API returning 502s for all tenants.', resolved: false, category: 'infrastructure' }
+        : { check_name: 'Contract review — ' + (LAUNCH.values.contract_title || 'Supplier agreement'), status: 'warning', details: 'Two clauses deviate from the standard playbook (indemnity cap, governing law).', checked_at: LAUNCH.values.effective_date || '2026-12-06' },
+      producer: 'llm'
+    } : {
+      status: 'completed', resultType: 'text', validation: 'not_applicable',
+      payload: a.name === 'pr-reviewer'
+        ? '## PR review — structured verdict\n\n**Requested:** ' + (LAUNCH.values.text || 'review the open pull request') + '\n\n- No blocking defects found in the diff.\n- One follow-up: add a regression test for the new retry branch.\n- Suggested reviewer: @platform-team\n\n**Recommendation:** approve with a non-blocking comment.'
+        : 'Weekly summary compiled. Two engineering delays exceeded 90 minutes; rebooking volumes stayed within the seasonal band. No escalations were required.',
+      producer: 'llm'
+    };
+    btn.disabled = false; btn.textContent = '▶ Run again';
+    document.getElementById('launch-hint').textContent = 'Completed — one envelope, declared result type ' + (a.resultType === 'typed' ? 'Typed' : 'Text') + '.';
+    launchRender();
+    mcpToast('Run completed — the result carries its declared type in the same envelope shape.', 'success');
+  }, 900);
+}
+
+function launchResultHtml() {
+  var r = LAUNCH.result, a = LAUNCH.agent;
+  var typeChip = r.resultType === 'typed'
+    ? '<span class="result-type-chip t-typed">' + atEsc(r.dataType) + '</span>'
+    : '<span class="result-type-chip t-text">Text</span>';
+  var html = '<div class="env-strip">' +
+    '<div class="env-cell"><span class="k">Status</span><span class="v">' + atEsc(r.status) + '</span></div>' +
+    '<div class="env-cell"><span class="k">Result type</span><span class="v">' + atEsc(r.resultType) + '</span></div>' +
+    '<div class="env-cell"><span class="k">Contract</span><span class="v">' + atEsc(r.dataType || 'none') + '</span></div>' +
+    '<div class="env-cell"><span class="k">Validation</span><span class="v">' + atEsc(r.validation) + '</span></div></div>';
+  html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' + typeChip +
+    '<span class="text-sm text-secondary">— ' + (r.resultType === 'typed' ? 'validated against the output data type' : 'rendered as Markdown') + '</span></div>';
+  if (r.resultType === 'typed') {
+    Object.keys(r.payload).forEach(function (k) {
+      var v = r.payload[k];
+      html += '<div class="typed-field"><div class="typed-field-label">' + atEsc(k.replace(/_/g, ' ')) + '</div><div class="typed-field-value">' + atEsc(v) + '</div></div>';
+    });
+    html += '<div class="alert alert-success" style="margin-top:14px"><div><strong>Typed boundary — scriptable.</strong> The payload is JSON in every surface (execution log, repository, delegation, third-party delivery).</div></div>';
+  } else {
+    html += '<div class="card" style="box-shadow:none"><div class="card-body" style="font-size:13px;line-height:1.65">';
+    r.payload.split('\n').forEach(function (line) {
+      if (/^##\s+/.test(line)) html += '<h4 style="font-size:14px;margin:0 0 8px">' + atEsc(line.replace(/^##\s+/, '')) + '</h4>';
+      else if (/^\s*[-*]\s+/.test(line)) html += '<div style="margin:2px 0 2px 14px">• ' + atEsc(line.replace(/^\s*[-*]\s+/, '')) + '</div>';
+      else if (line.trim()) html += '<p style="margin:0 0 8px">' + atEsc(line).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>') + '</p>';
+    });
+    html += '</div></div>';
+    html += '<div class="alert alert-warning" style="margin-top:14px"><div><strong>Semantic step — not scriptable.</strong> This boundary is declared Text, so a model must interpret the hand-off and the workflow can never be reported as fully scriptable.</div></div>';
+  }
+  return html;
+}
+
+window.atUpdateContractPreview = atUpdateContractPreview;
+window.atTogglePreview = atTogglePreview;
+window.openLaunch = openLaunch;
+window.launchSet = launchSet;
+window.launchAddRow = launchAddRow;
+window.launchRemoveRow = launchRemoveRow;
+window.launchSubmit = launchSubmit;
 </script>
 <script src="../shared/page-init.js"></script>
 </body>

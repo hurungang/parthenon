@@ -158,3 +158,23 @@ Center-specific deltas are:
 **Test file references:** see [control-center-assistant-test-plan.md](control-center-assistant-test-plan.md)
 (coverage areas 1–15) and, for cross-cutting pieces, `mcp-hub-test-plan.md`,
 `conversation-sessions-test-plan.md`, `skills-sop-test-plan.md`, and `identity-test-plan.md`.
+
+---
+
+## unified-agent-io-contract Update (2026-11)
+
+Control Center is the **only contract resolver and result writer**: it resolves the declared result type and data-type contract, persists the envelope, and serves every read surface.
+
+- Session completion/failure/termination persists the envelope facts (declared result type + validation status alongside the payload); the late-completion guard and payload-only legacy callers still behave as before.
+- Internal context endpoints serve a read-only contract snapshot (one-level child expansion, list markers, no secrets) and fail closed (401) without the signed tenant headers.
+- Read paths return envelope fields as first-class data, with a backward-compatible adapter normalising historical rows on read (no rewrite, no revalidation).
+- Agent-type create/update enforces the contract invariants (typed ⇄ data type, conversational carries neither, `auto` rejected on new/edited saves) identically to the assistant-managed path.
+- Control Center remains the sole database owner; Agent Runtime and the Communication Hub gain no data access.
+
+**Test files (verified present):**
+- `backend/tests/api/v1/internal/test_session_envelope_persistence.py` — envelope persistence, termination guard, legacy callers
+- `backend/tests/api/v1/internal/test_result_envelope_read_paths.py` — read paths + legacy read adapter
+- `backend/tests/api/v1/internal/test_agent_context_contract_snapshot.py` — snapshot resolution, deprecated aliases, no secrets
+- `backend/tests/api/v1/internal/test_session_status_string_output.py` — raw string script result still completes (regression)
+- `backend/tests/test_agent_io_contract.py` — resolution matrix and invariants
+- `backend/tests/test_service_segregation_structure.py` — CC-only datastore access

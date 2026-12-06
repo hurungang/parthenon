@@ -41,6 +41,7 @@ from app.agent_runtime.scripts.runner import (
     ScriptRunner,
 )
 from app.agent_runtime.scripts.sandbox import SandboxError
+from app.agent_runtime.typed_output import persist_typed_output_from_envelope
 from app.agent_runtime.scripts.schemas import StepContract, StepGraph
 from app.schemas.result_envelope import (
     EnvelopeProducer,
@@ -349,15 +350,22 @@ def _script_result_envelope(
         },
         **producer_kwargs,
     )
+    # Scripts return ``{'result': <value>}`` (the documented sandbox shape).
+    # The envelope records the BUSINESS value — not the wrapper — so typed
+    # validation, the AgentOutput field map and the Result tab all see the
+    # actual result (the contract check already unwraps it the same way).
+    script_result = result
+    if isinstance(result, dict) and set(result.keys()) == {"result"}:
+        script_result = result["result"]
     # Without a snapshot the payload itself decides (dict/list → json,
     # string → text); with a snapshot the declared type is authoritative.
     result_type: Any = snapshot.declared_result_type if snapshot else (
-        "json" if isinstance(result, (dict, list)) else "text"
+        "json" if isinstance(script_result, (dict, list)) else "text"
     )
     return build_result_envelope(
         status=EnvelopeStatus.completed,
         result_type=result_type,
-        result=result,
+        result=script_result,
         snapshot=snapshot,
         producer=producer,
     )
@@ -965,6 +973,16 @@ async def _run_script_path(
         plan_id=plan_id,
         telemetry=outcome.telemetry,
     )
+    # Typed output: create/link the AgentOutput exactly like the LLM path, so
+    # the Result tab has structured fields. Command runs skip business
+    # validation (their final message is an operator status report).
+    await persist_typed_output_from_envelope(
+        envelope=envelope,
+        session_id=session_id,
+        agent_type_id=agent_type_id,
+        data_client=data_client,
+        is_command=bool((input_data or {}).get("__command")),
+    )
     await data_client.mark_session_completed(session_id, envelope)
     logger.info(
         "Session %s completed via script %s, tokens_saved≈%d",
@@ -1083,6 +1101,16 @@ async def _run_sandboxed_script_path(
         script_version_id=serving.script_version_id,
         plan_id=plan_id,
         telemetry=telemetry,
+    )
+    # Typed output: create/link the AgentOutput exactly like the LLM path, so
+    # the Result tab has structured fields. Command runs skip business
+    # validation (their final message is an operator status report).
+    await persist_typed_output_from_envelope(
+        envelope=envelope,
+        session_id=session_id,
+        agent_type_id=agent_type_id,
+        data_client=data_client,
+        is_command=bool((input_data or {}).get("__command")),
     )
     await data_client.mark_session_completed(session_id, envelope)
     logger.info(

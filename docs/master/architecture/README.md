@@ -10,7 +10,7 @@ integration detail; they never repeat the system-level narrative.
 
 | Document | Covers |
 |---|---|
-| [System Overview](system-overview.md) | End-to-end topology, service boundaries, startup validation, multi-tenancy, authentication paths, permission authorization, conversational turn ownership, decision pathways, token expiry alerting |
+| [System Overview](system-overview.md) | End-to-end topology, service boundaries, startup validation, agent I/O contract and result envelope, multi-tenancy, authentication paths, permission authorization, conversational turn ownership, decision pathways, token expiry alerting |
 
 ## Platform Modules
 

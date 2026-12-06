@@ -30,6 +30,7 @@ Agent Management enables organizations to define, configure, and govern AI agent
 - Agent Types table includes columns for "Role" and "Identity", displaying the actual role and identity names for each agent type
 - Supports both traditional and passthrough session types for MCP servers; passthrough enables direct agent identity propagation without explicit session selection
 - Provides a distinct guardrail profile view for every Agent Type, including iteration, delegation depth, delegated-step, timeout, and token-budget policies
+- Presents **Max Delegation Depth** as the sole delegation depth limit for every agent type: the value entered is honoured exactly, is never silently reduced by the platform, and accepts any non-negative depth with no platform-imposed maximum
 - Allows authorized administrators to edit and save each Agent Type guardrail profile from the same governance workspace
 - Presents token-budget values in k-token units with a default presentation value of 1000k for consistency across Agent Types
 - Keeps guardrail editing compact by default so governance updates remain efficient in high-volume administration workflows
@@ -59,7 +60,9 @@ The Agent Management Panel is a unified management module in the **Agents group*
 ### What the panel provides
 - **Single panel for the full agent lifecycle**: create, inspect, and edit an agent from one place
 - **Header actions**: create a new agent and delete an agent (with confirmation); the agent list refreshes automatically after both
-- **Right-hand property bar as the single editing surface**: ALL editing of an existing agent happens here — a Properties section (name, description, system instruction, execution guardrails) plus equipment slots for role, identity, skills, SOPs, input type, output data type, and model
+- **Right-hand property bar as the single editing surface**: ALL editing of an existing agent happens here — a Properties section (name, description, system instruction, execution guardrails) plus equipment slots for role, identity, skills, SOPs, input type, input contract, declared result type, output data type, and model
+- **Contract preview inside the agent type dialog**: the selected input and output data type schemas are previewed read-only without leaving the dialog — the same fields, types, allowed values, and child/list structure the registry shows — and the preview updates immediately when a different data type is chosen, so the contract can be confirmed before saving
+- **Structured input entry at launch**: for a non-conversational agent with an input data type, the launch surface presents a form derived from that data type — child data types as nested groups, list fields as repeatable rows with add/remove, enums offering only their allowed values, and type-appropriate controls for dates, numbers, and booleans — with every field's name and description shown. An agent whose input is declared as free text instead presents a single required text box labelled by the input's description. Agents with no input contract, and conversational agents, keep today's free-prompt entry unchanged
 - **Inline create-and-assign**: missing roles, identities (sign-in/provisioning), skills, SOPs, data types, and model configurations can be created directly from the panel using the exact same dialogs as their source modules — no duplicated forms, and no change to the standalone module pages
 - **Searchable, paginated resource picker**: "Assign existing" opens a searchable, paginated selection dialog (single or multi-select per slot) with currently equipped resources pre-selected and an inline "Create new" action
 - **Draft-until-save model**: every edit is held as a draft and summarized in a pending-changes tray with Save and Discard actions; a confirmation protects unsaved changes when switching agents or navigating away
@@ -77,6 +80,10 @@ The Agent Management Panel is a unified management module in the **Agents group*
 - Administrator can delete an agent with confirmation; it disappears from the list immediately, related counts update, and a new agent can be created with the same name afterwards
 - Inline-created resources become immediately assignable in their slot without leaving the panel and behave identically (same fields, validation, error handling) to the source-module dialogs
 - Validation errors are surfaced clearly (required fields, invalid names, binding conflicts); permission errors are shown gracefully inside dialogs and slots rather than failing silently
+- The selected input and output data type schemas can be previewed read-only inside the agent type dialog, updating when the selection changes, with no editing path and no extra navigation
+- For an agent with an input data type, the launch form is derived from that data type: nested groups, repeatable rows, allowed-value choices, and type-appropriate controls; required fields are indicated and enforced, and an incomplete form shows field-level messages and starts no run
+- For an agent whose input is declared as free text, the launch form shows a single required text box labelled by the input description, and an empty submission is blocked
+- Agents with no input contract, and conversational agents, keep free-prompt entry unchanged
 - The Communication Hub appears as a connected node in the topology, both in the management panel and in the agent type details dialog preview — which show the identical, unified topology view
 
 ## Optimization Surface (Optimize Action & Optimized Plan Tab)
@@ -107,7 +114,9 @@ Running an agent and optimizing it are separate acts in the agent surface:
 - **Dialog-Based Details**: Agent type details, plan preview, and execution logs are accessible in a single, tabbed dialog
 - **Column Visibility**: Role and identity columns are visible in the agent types table, with clickable names for direct navigation
 - **Agent Identity as OIDC Principal**: All agent identities must be supported as first-class OIDC principals. The MCP Demo App provides a reference implementation for this requirement.
-- **Guardrail Profile**: A per-Agent-Type policy definition for cycle prevention, execution boundaries, delegation boundaries, timeout, and token-budget behavior
+- **Guardrail Profile**: A per-Agent-Type policy definition for cycle prevention, execution boundaries, delegation boundaries, timeout, and token-budget behavior. Its Max Delegation Depth is the sole delegation depth limit for that agent type
+- **Declared Result Type**: The explicit statement of what an agent returns — typed (validated against an assigned data type) or text — visible wherever a result is shown
+- **Input Contract**: The registry data type assigned to a non-conversational agent type, which makes structured input mandatory and is validated before a run starts
 - **Optimize Action**: A dedicated, preconditioned action separate from Run that authors and verifies an agent's optimized plan; it never runs as part of a normal execution
 - **Optimization Conversation**: A conversation channel on the agent itself, opened from the Optimized Plan tab, in which the optimizer works under the agent's own identity and permissions, asks the operator questions, and may request one approved live run of the script under test
 - **Requires-Fix Alert**: An operator alert on the Optimized Plan tab for a plan that a later execution had to fall back from, carrying the automatically recorded failure feedback
@@ -141,6 +150,9 @@ Running an agent and optimizing it are separate acts in the agent surface:
 - "Active instances" feature works: clicking agent type row shows current executions for that type
 - After closing any dialog, parent table refreshes automatically to show updated data
 - Authorized administrators can open, edit, and save a distinct guardrail profile for each Agent Type
+- Each Agent Type's Max Delegation Depth accepts any non-negative value and is honoured exactly as that agent type's only delegation depth limit, with no platform-imposed ceiling and no silent reduction
+- The selected input and output data type schemas are previewable read-only inside the agent type dialog and the preview follows the current selection
+- For a non-conversational agent with an input contract, launching presents structured entry derived from the data type (nested groups, repeatable rows, allowed-value choices) and invalid input is rejected with field-level messages before the run starts
 - Guardrail token budgets are shown in k-token units with 1000k as the default presentation value
 - Guardrail editing remains compact by default and is easy to scan across large Agent Type portfolios
 - After closing any create/edit/delete or guardrail dialog, parent tables refresh automatically to show updated policy values without manual page reload

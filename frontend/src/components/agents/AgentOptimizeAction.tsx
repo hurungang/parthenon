@@ -26,6 +26,13 @@ export interface AgentOptimizeActionProps {
    * hidden from the first render for conversational agents.
    */
   isConversational?: boolean
+  /**
+   * Dense list rows: do NOT read the optimization gate up front. A list page
+   * renders one action per row, so eager gate reads would fire one request
+   * per row (plus polling). Clicking still works — the backend re-checks the
+   * gate and a structured 412 is surfaced as a snackbar.
+   */
+  deferGate?: boolean
   /** Called with the created optimization session id on success. */
   onTriggered?: (sessionId: string) => void
 }
@@ -44,12 +51,23 @@ export function AgentOptimizeAction({
   variant = 'icon',
   disabled = false,
   isConversational = false,
+  deferGate = false,
   onTriggered,
 }: AgentOptimizeActionProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const { data: gate, isError: gateError } = useOptimizationGate(agentTypeId)
+  // Deferred list rows read the gate on first hover/focus, not on mount: a
+  // list page renders one action per row, so eager reads + polling would fire
+  // a request storm. Until it loads the action is enabled — clicking is always
+  // safe because the backend re-checks and returns a structured 412.
+  const [gateRequested, setGateRequested] = useState(false)
+  const gateEnabled = !isConversational && (!deferGate || gateRequested)
+  const { data: gate, isError: gateError } = useOptimizationGate(
+    agentTypeId,
+    gateEnabled,
+  )
+  const gatePending = deferGate && !gateRequested
 
   const optimizeMutation = useMutation({
     mutationFn: async () => {
@@ -65,16 +83,21 @@ export function AgentOptimizeAction({
     return null
   }
 
-  const canOptimize = gate?.can_optimize === true
-  const isDisabled = disabled || !canOptimize || optimizeMutation.isPending
-  const tooltip = gateError
-    ? t('agents.optimize.gateUnmetFallback')
-    : gate === undefined
-      ? t('agents.optimize.gateChecking')
-      : canOptimize
-        ? t('agents.optimize.actionTooltip')
-        : (localizeOptimizationGateReason(t, gate.reason_code, gate.reason) ??
-          t('agents.optimize.gateUnmetFallback'))
+  const canOptimize = gatePending ? true : gate?.can_optimize === true
+  const inFlight = !gatePending && gate?.optimization_in_flight === true
+  const isDisabled = disabled || !canOptimize || inFlight || optimizeMutation.isPending
+  const tooltip = gatePending
+    ? t('agents.optimize.actionTooltip')
+    : gateError
+      ? t('agents.optimize.gateUnmetFallback')
+      : gate === undefined
+        ? t('agents.optimize.gateChecking')
+        : inFlight
+          ? t('agents.optimize.actionTooltipRunning')
+          : canOptimize
+            ? t('agents.optimize.actionTooltip')
+            : (localizeOptimizationGateReason(t, gate.reason_code, gate.reason) ??
+              t('agents.optimize.gateUnmetFallback'))
 
   const label = t('agents.optimize.action')
 
@@ -104,8 +127,13 @@ export function AgentOptimizeAction({
     <>
       <Tooltip title={tooltip}>
         {/* Disabled buttons do not emit hover events — the span keeps the
-            explanatory tooltip reachable while the action is gated. */}
-        <span style={{ display: 'inline-flex' }}>
+            explanatory tooltip reachable while the action is gated. It also
+            triggers the deferred gate read for dense list rows. */}
+        <span
+          style={{ display: 'inline-flex' }}
+          onMouseEnter={deferGate ? () => setGateRequested(true) : undefined}
+          onFocus={deferGate ? () => setGateRequested(true) : undefined}
+        >
           {variant === 'button' ? (
             <Button
               variant="outlined"

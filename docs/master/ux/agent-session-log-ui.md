@@ -27,12 +27,38 @@ The agent session log UI presents agent execution logs in a clear, accessible fo
   there is no blank window between the agent's message and the intervention request.
 - A paused turn that can no longer be resumed shows one reason-specific terminal card
   (`expired`, pause point lost, stopped unexpectedly) with what happened, what was not written, a
-  next step and **Ask again** / **Dismiss** — never a generic timeout message.
+  next step and **Reevaluate again** / **Dismiss** — never a generic timeout message.
 
 ## Out of Scope
 - Backend log capture or storage changes
 - Export formats (CSV, PDF, etc.)
 - Changes to agent execution logic
+
+## Result Envelope and Declared Result Type (as shipped)
+
+- The result tab renders from the **Agent Result Envelope**, never from an inferred shape: status,
+  **declared result type**, payload, validation status and contract metadata.
+- The declared type is always visible: **Typed** (with the data-type name) or **Text**. Legacy
+  stored `auto` / `markdown` / `json` read as **Text** (text renders as Markdown); a legacy `auto`
+  row carries a **Legacy auto** marker and is never rewritten.
+- Typed payloads render structurally; a **validation error** still completes the run, shows the
+  recorded verdict and the **raw result as fallback**; a **failed** run shows the error with **no
+  payload**; historical results render with the type resolved at read time.
+- The same status, declared type and payload format appear in the execution log, result repository,
+  agent outputs, delegation hand-off and third-party delivery.
+
+## Delegation Depth and Log Scoping (as shipped)
+
+- The guardrail summary shows **Delegation depth current / limit**, where the limit is the agent
+  type's **configured** maximum — never a fixed platform value. The same maximum is shown on the
+  configuration screen, so configuration and observed behaviour cannot disagree.
+- An agent's log shows its **own execution** plus the **lifecycle of its direct delegations** only.
+  The delegation card's peek is direct-child scoped and excludes the child's own delegation events;
+  deeper activity is reached one hop at a time through **View Execution Logs**.
+- A delegation that would exceed the configured maximum is recorded as
+  `delegation_depth_blocked`, naming the target, current depth, next depth and configured maximum.
+  It is **policy enforcement, not a functional failure**, and no child log exists because the
+  delegation never started.
 
 ## Constraints
 - Must preserve access to full raw logs for technical users

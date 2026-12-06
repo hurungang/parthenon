@@ -205,6 +205,11 @@ Covers frontend UI tests for agent navigation structure, `AgentTypeDetailsDialog
 - [e2e/tests/agent-management.spec.ts](../../../../e2e/tests/agent-management.spec.ts) — guardrail controls visible in create/edit dialog flows
 - [e2e/tests/agent-navigation.spec.ts](../../../../e2e/tests/agent-navigation.spec.ts) — details dialog guardrail section visibility and values
 
+**Depth ceiling removed (remove-delegation-depth-cap):**
+- Max Delegation Depth accepts a typed value above the former 32 ceiling in both the Agent Type form and the Agent Properties panel, submits it unchanged through draft composition, and advertises no `max`; the non-negative minimum remains.
+- Other guardrail inputs (iterations, delegated steps, timeout, token budgets) keep their constraints and defaults.
+- Test files: `frontend/src/__tests__/delegationDepthInputs.test.tsx` (form + panel inputs, depth 40), `frontend/src/__tests__/agentTypeToDraftComposition.test.ts` (depth 40 carried unchanged), `e2e/tests/delegation-depth-scoping.spec.ts` (create dialog + properties panel journeys).
+
 ---
 
 ### 10. Agent Type Form Default SOP Behavior (ai-assisted-workflow-authoring-for-sop-and-skill)
@@ -324,6 +329,34 @@ Covers frontend UI tests for agent navigation structure, `AgentTypeDetailsDialog
 
 ---
 
+### 14. Unified Agent I/O Contract — Agent Type Contract UI & Structured Launch (unified-agent-io-contract)
+
+**What is tested:**
+- Result type is an explicit choice (`text` / `markdown` / `json` / `typed`); `typed` enables and requires the output data type slot; selecting a non-typed result type clears/disables the output data type instead of silently converting.
+- The input slot is a **data type** selection (replacing the free-text input schema) and is offered only for non-conversational agent types.
+- Conversational agents show a fixed "Markdown — automatic" result type with no result-type or data-type selector.
+- A legacy `auto` row opens as `text` (task) or `markdown` (conversational) with a legacy note; `auto` is not offered for new or edited saves; saving with an explicit value leaves other stored fields untouched.
+- In-dialog contract preview: input and output schemas are previewed read-only inside the agent type dialog with the same fields, types, allowed values, required/list markers and one-level child expansion as the registry; changing the selection updates it immediately with no navigation.
+- Structured input entry at launch: an input contract yields a form with nested child groups, repeatable list rows (add/remove), enum/date/number/boolean controls; required-field and modelled-rule violations block submission and start no run; agents without a contract and conversational agents keep the existing entry.
+- Rejection messages name the field to fix and are identical on form, REST and assistant-managed paths.
+
+**Acceptance criteria:**
+- `typed` without an output data type cannot be saved; a data type cannot be attached to a non-typed result type.
+- Conversational agent types expose no result-type or data-type selector and cannot be saved with any other type.
+- Preview fidelity and refresh match the registry; preview is read-only.
+- Invalid structured input starts no execution; a valid one submits N separate child records, not a delimited string.
+
+**Test files:**
+- [frontend/src/__tests__/AgentTypeForm.test.tsx](../../../../frontend/src/__tests__/AgentTypeForm.test.tsx) — result-type radios, typed↔data-type invariants, conversational fixed markdown, legacy `auto`, inline errors
+- [frontend/src/__tests__/AgentTypeDetailsDialog.test.tsx](../../../../frontend/src/__tests__/AgentTypeDetailsDialog.test.tsx) — in-dialog contract preview and refresh-on-selection-change
+- [frontend/src/__tests__/StructuredInputForm.test.tsx](../../../../frontend/src/__tests__/StructuredInputForm.test.tsx) — derived form, passenger-style child rows, typed controls, required/adult rule, large lists
+- [frontend/src/__tests__/AgentSessionLaunchDialog.test.tsx](../../../../frontend/src/__tests__/AgentSessionLaunchDialog.test.tsx) — structured form vs free prompt vs conversational entry; invalid submit blocked
+- [frontend/src/__tests__/AgentManagementPage.test.tsx](../../../../frontend/src/__tests__/AgentManagementPage.test.tsx) — list-level result-type/data-type display and save path
+- [e2e/tests/unified-io-contract.spec.ts](../../../../e2e/tests/unified-io-contract.spec.ts) — agent contract form, legacy `auto` reads, conversational exception, structured launch journey
+- [e2e/tests/agent-management.spec.ts](../../../../e2e/tests/agent-management.spec.ts) — create/edit regression
+
+---
+
 | Scenario | Why Manual |
 |---|---|
 | Sidebar nav group header highlight when child route is active (visual) | CSS active-state styling requires visual confirmation; automated assertions cover presence, not visual weight |
@@ -362,6 +395,8 @@ Covers frontend UI tests for agent navigation structure, `AgentTypeDetailsDialog
 | unify-agent-topology-diagram | Added unified topology canvas in agent preview coverage (Section 13): preview renders the same `PanelTopologyCanvas` as the panel via a pure agent-type → draft mapping; zoom/fullscreen/node-click parity; conversation-topology path removed; panel regression and out-of-scope `AgentPlanContent` consumers guarded | 2026-10-27 |
 | control-center-chatbot | Agent Types list marks `is_system` types (System badge, Edit/Delete disabled) for the seeded assistant; topology pending-load states — every loading entity renders a spinner + localized "Loading…" instead of a raw id, while resolved-missing and deliberate `None`/`Auto`/conversation slots keep their existing fallbacks | 2026-11-02 |
 | separate-optimization-from-execution | Plan Preview is explicit-only: empty state + Generate plan, blocked-with-reason + System Config shortcut, stale banner (offers regeneration only), `412` reason with the last good plan kept, no plan affordances for conversational agents, gated Optimize in the footer | 2026-11 |
+| remove-delegation-depth-cap | Max Delegation Depth input accepts values above the former 32 ceiling in the form and properties panel (no `max` advertised), submits unchanged | 2026-11 |
+| unified-agent-io-contract | Explicit result type + input data type slot, conversational fixed markdown, legacy `auto` reads, in-dialog contract preview, structured input launch | 2026-11 |
 
 ## control-center-chatbot Update (2026-11)
 

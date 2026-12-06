@@ -1,0 +1,33 @@
+Approve the 3 remaining writes to finish the best-flight booking agent (data type → role grant → agent type).
+
+Approve these 3 operations, executed in this order?
+
+**Create Data Type: airline-best-flight-booking-output**
+| Field | Value |
+| name | airline-best-flight-booking-output |
+| slug | airline-best-flight-booking-output |
+| description | Typed output of the airline best-flight booking agent: the selection strategy chosen by the decision tool, the booked flight (number, departure and arrival times, fare per passenger), the PNR, amount due and payment link |
+| fields | message (string, required); status (enum: booked, paid, no_flights, invalid_request — required); best_flight_strategy (enum: lowest_fare, shortest_journey, family_friendly, best_value_balance); pnr; flight_number; origin; destination; departure; arrival; passenger_count (number); fare (number); amount_due (number); payment_link |
+
+**Update Agent Role: airline-agents**
+| Field | Value |
+| role_id | 765cbb75-24ec-4851-a53c-25285604ec8d — airline-agents |
+| skill_ids | book-best-flight-for-group (cae5c5c8-b421-4bf7-957c-27d52a85f6b3) (add) |
+| sop_ids | unchanged (no SOP) |
+| mcp_session_mappings | unchanged — mcp-demo → session default (passthrough) already mapped |
+
+**Create Agent Type: airline-best-flight-booking-agent**
+| Field | Value |
+| name | airline-best-flight-booking-agent |
+| identity_id | 49bb6057-1dcc-4f93-b3b3-1b269d4c7bbe — test_agent@ai_agents |
+| role_id | 765cbb75-24ec-4851-a53c-25285604ec8d — airline-agents |
+| model_id | deepseek-v4-flash (enabled in model config "deepseek") |
+| is_active | true |
+| input_type | typed |
+| input_data_type_id | 26e93368-41f3-4d67-a934-5e3de48b4100 — airline-quick-booking-agent Input (origin, destination, departure_date, passengers) |
+| output_type | typed |
+| output_data_type_id | airline-best-flight-booking-output (from step 1) |
+| skill_ids | book-best-flight-for-group (cae5c5c8-b421-4bf7-957c-27d52a85f6b3) (add) |
+| sop_ids | (none) |
+| guardrails | max_iterations 10, delegation_depth 3, delegated_steps 20, timeout 300s, token_budget 1000000, enforcement observe, fallback observe_and_log, conv token visibility enabled, continuation allow |
+| system_instruction | Airline best-flight booking assistant: validates IATA codes, never asks questions on typed input, uses the book-best-flight-for-group skill, lets the best-flight-strategy-picker decision tool choose the strategy, books the single best flight for the whole group, fills the typed output; never invents flights/fares/PNRs/links |

@@ -63,7 +63,7 @@ Guardrail policy behavior and stop-classification view. Add as a dedicated panel
 - **Guardrail Stops by Reason** — `guardrail_stop_total` split by `reason` and `execution_mode`.
 - **Cycle Blocks** — `guardrail_cycle_block_total` trend with agent-type breakdown.
 - **Iteration and Timeout Limit Hits** — `guardrail_iteration_limit_hit_total` and `guardrail_timeout_limit_hit_total` overlay.
-- **Delegation Budget Exhaustion** — `guardrail_delegation_budget_hit_total` split by `limit_type` (`depth`, `delegated_steps`).
+- **Delegation Budget Exhaustion** — `guardrail_delegation_budget_hit_total` split by `limit_type` (`depth`, `delegated_steps`); for `depth`, annotate the configured maximum per agent type and treat a single-agent-type rise as a configuration review trigger.
 - **Conversational Token Visibility** — `guardrail_conversational_token_usage_snapshot_total` with active conversational session count.
 - **Conversational Threshold Continuation** — `guardrail_conversational_token_threshold_reached_total` trend (should not map to hard-stop outcomes).
 - **Non-Conversational Token Budget Stops** — `guardrail_token_budget_hit_total` split by provider/model.

@@ -43,6 +43,7 @@ class InterveneRequestStore:
         conversation_session_id: uuid.UUID | None = None,
         delegation_depth: int = 0,
         idempotency_key: str | None = None,
+        expires_at: datetime | None = None,
     ) -> InterveneRequest:
         """Create a new intervene request for an agent session.
 
@@ -86,6 +87,7 @@ class InterveneRequestStore:
                 status=InterveneRequestStatus.pending,
                 conversation_session_id=conversation_session_id,
                 delegation_depth=delegation_depth,
+                expires_at=expires_at,
             )
             db.add(request)
             await db.flush()

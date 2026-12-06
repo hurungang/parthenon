@@ -46,6 +46,25 @@ function outputDataAsRecord(od: AgentJob['output_data'] | undefined): Record<str
   return typeof od === 'string' ? null : od ?? null
 }
 
+/** True for the unified result envelope (``agent-result/1``). */
+function isEnvelopePayload(payload: Record<string, unknown> | null): boolean {
+  return !!payload && typeof payload['envelope_version'] === 'string'
+}
+
+/**
+ * Extract the human-readable text from an envelope result. Command runs store
+ * a status report as ``{"value": "..."}``; text runs store the string itself.
+ */
+function envelopeTextResult(result: unknown): string {
+  if (typeof result === 'string') return result
+  if (result && typeof result === 'object') {
+    const record = result as Record<string, unknown>
+    if (typeof record['value'] === 'string') return record['value']
+    if (typeof record['result'] === 'string') return record['result']
+  }
+  return JSON.stringify(result ?? '')
+}
+
 // ── Component ──────────────────────────────────────────────────────────────────
 
 export function AgentExecutionDetailsDialog({
@@ -274,11 +293,15 @@ export function AgentExecutionDetailsDialog({
   const hasConversationHistory = !!conversationHistory && conversationHistory.length > 0
   const allTabs: TabDef[] = []
   if (hasResult) {
-    // Simplified vocabulary: the payload marker displays as `typed` or `text`
-    // only — legacy markers (auto/markdown/json) read as `text`.
-    const rawMarker = outputDataAsRecord(session?.output_data)?.['__output_type'] as string | undefined
-    const badgeType: 'typed' | 'text' | undefined = rawMarker
-      ? rawMarker === 'typed'
+    // Simplified vocabulary: `typed` or `text` only. Server-declared facts /
+    // the envelope win over the legacy `__output_type` payload marker.
+    const resultPayload = outputDataAsRecord(session?.output_data)
+    const rawMarker = resultPayload?.['__output_type'] as string | undefined
+    const envelopeMarker = resultPayload?.['result_type'] as string | undefined
+    const declaredMarker = (session?.declared_result_type as string | undefined) ?? envelopeMarker
+    const effectiveMarker = session?.is_optimization ? 'text' : (declaredMarker ?? rawMarker)
+    const badgeType: 'typed' | 'text' | undefined = effectiveMarker
+      ? effectiveMarker === 'typed'
         ? 'typed'
         : 'text'
       : undefined
@@ -396,6 +419,44 @@ export function AgentExecutionDetailsDialog({
     (outputRecord?.['validation_status'] as 'valid' | 'validation_error' | undefined) ??
     null
   const rawOutput = (outputRecord?.['raw_output'] as string | undefined) ?? null
+
+  // Unified envelope payload (agent-result/1): the completion payload IS the
+  // envelope, so unwrap its result instead of dumping the wrapper as JSON.
+  const envelopePayload = isEnvelopePayload(outputRecord) ? outputRecord : null
+  const envelopeContract =
+    (envelopePayload?.['contract'] as Record<string, unknown> | undefined) ?? null
+  const rawEnvelopeResult = envelopePayload?.['result']
+  // Sandboxed scripts return ``{'result': <value>}``; older envelopes stored
+  // that wrapper as the result. Unwrap the documented single-key shape.
+  const envelopeResult =
+    rawEnvelopeResult &&
+    typeof rawEnvelopeResult === 'object' &&
+    !Array.isArray(rawEnvelopeResult) &&
+    Object.keys(rawEnvelopeResult as Record<string, unknown>).length === 1 &&
+    'result' in (rawEnvelopeResult as Record<string, unknown>)
+      ? (rawEnvelopeResult as Record<string, unknown>)['result']
+      : rawEnvelopeResult
+  const envelopeResultType = envelopePayload?.['result_type'] as string | undefined
+  const isOptimizationSession = session?.is_optimization === true
+  const envelopeDisplayIsText =
+    isOptimizationSession || (envelopeResultType ?? '') !== 'typed'
+  const envelopeFallbackData: Record<string, unknown> | null = envelopePayload
+    ? envelopeDisplayIsText
+      ? { result: envelopeTextResult(envelopeResult) }
+      : envelopeResult && typeof envelopeResult === 'object'
+        ? (envelopeResult as Record<string, unknown>)
+        : { result: envelopeResult }
+    : null
+  const envelopeDataTypeId =
+    (envelopeContract?.['data_type_id'] as string | undefined) ?? null
+  const envelopeDataTypeName =
+    (envelopeContract?.['data_type_name'] as string | undefined) ?? null
+  const envelopeValidationStatus =
+    (session?.result_validation_status as string | null | undefined) ??
+    (envelopePayload?.['validation_status'] as string | undefined) ??
+    null
+  const envelopeRawOutput =
+    (envelopeContract?.['raw_payload'] as string | undefined) ?? null
 
   // ── Render ──────────────────────────────────────────────────────────────────
 
@@ -560,6 +621,7 @@ export function AgentExecutionDetailsDialog({
                 dataTypeName={typedOutput.data_type_name}
                 validationStatus={typedOutput.validation_status}
                 rawOutput={typedOutput.raw_output}
+                hideScriptability={isOptimizationSession}
               />
             ) : isErrorSession ? (
               <Box>
@@ -576,14 +638,26 @@ export function AgentExecutionDetailsDialog({
               </Box>
             ) : (
               <OutputTypeResultTab
-                outputType={outputType}
-                outputData={stringOutput !== null ? { result: stringOutput } : outputRecord}
+                outputType={envelopePayload && envelopeDisplayIsText ? 'text' : outputType}
+                outputData={
+                  envelopeFallbackData ??
+                  (stringOutput !== null ? { result: stringOutput } : outputRecord)
+                }
                 outputSchema={outputSchema}
-                declaredResultType={session?.declared_result_type ?? null}
-                dataTypeId={dataTypeId}
-                dataTypeName={dataTypeName}
-                validationStatus={validationStatus}
-                rawOutput={rawOutput}
+                declaredResultType={
+                  envelopePayload
+                    ? envelopeDisplayIsText
+                      ? 'text'
+                      : 'typed'
+                    : (session?.declared_result_type ?? null)
+                }
+                dataTypeId={envelopeDataTypeId ?? dataTypeId}
+                dataTypeName={envelopeDataTypeName ?? dataTypeName}
+                validationStatus={
+                  (envelopeValidationStatus as typeof validationStatus) ?? validationStatus
+                }
+                rawOutput={envelopeRawOutput ?? rawOutput}
+                hideScriptability={isOptimizationSession}
               />
             )}
           </Paper>

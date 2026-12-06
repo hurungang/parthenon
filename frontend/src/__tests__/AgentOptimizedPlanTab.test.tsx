@@ -97,6 +97,27 @@ describe('AgentOptimizedPlanTab', () => {
     expect(screen.getByText('Fetch the contact from the CRM')).toBeDefined()
     expect(screen.getByText('Summarise')).toBeDefined()
     expect(screen.getByTestId('optimized-plan-status').textContent).toBe('ready')
+    // Fresh plan (server flag absent/false) → up-to-date freshness chip.
+    expect(screen.getByTestId('optimized-plan-freshness').textContent).toBe(
+      'agents.optimizedPlan.statusCurrent',
+    )
+  })
+
+  it('flags an outdated optimized plan (server staleness) with a banner + chip', async () => {
+    render(
+      <AgentOptimizedPlanTab
+        agentTypeId="at-1"
+        optimizedPlanStale
+        onError={vi.fn()}
+        onViewScript={vi.fn()}
+      />,
+      { wrapper },
+    )
+
+    expect(await screen.findByTestId('optimized-plan-stale-banner')).toBeDefined()
+    expect(screen.getByTestId('optimized-plan-freshness').textContent).toBe(
+      'agents.optimizedPlan.statusOutdated',
+    )
   })
 
   it('renders a View script button only on script-backed steps and calls onViewScript', async () => {

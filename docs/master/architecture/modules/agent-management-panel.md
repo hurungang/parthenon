@@ -14,7 +14,7 @@ flowchart TB
         LS["Agent List Sidebar<br/>search · filter · select"]
         subgraph PropertyBar["Property Bar - single editing surface"]
             PS["Properties Section<br/>name · description · instruction · guardrails"]
-            ES["Equipment Slots x7<br/>role · identity · skills · SOPs · in/out types · model"]
+            ES["Equipment Slots x7<br/>role · identity · skills · SOPs · input type · result type · model"]
         end
         TC["Live Topology Canvas<br/>zoned · Communication Hub bar"]
         DCS["Draft Composition State<br/>client-side, unsaved"]
@@ -77,6 +77,14 @@ flowchart LR
     SOP --> SKL
     SKL -->|connector crosses the bar| TL
 ```
+
+## Contract Slots & Schema Preview
+
+The two contract slots assign a **data type**, not a free-text schema: the input slot is optional on non-conversational agents, and the output slot carries the agent's declared result type. Both resolve against the same registry definition, so one edit updates both sides.
+
+Selecting or changing a data type renders a **read-only schema preview** in the panel — expanded one level for child references and marked for list fields — with no write of its own. The preview tracks the draft and is saved only through the pending changes tray; the agent type dialog shows the same preview read-only.
+
+Conversational agents render `Conversation` as their input and a fixed `Markdown` output with no selector. Result rendering is labelled by the declared result type across the panel and the log surfaces; see [Agent Types](agent-types.md).
 
 ## Save Flow
 

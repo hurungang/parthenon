@@ -449,8 +449,10 @@ class TestStructuredOutputFromContract:
     @pytest.mark.asyncio
     async def test_thinking_mode_model_gets_schema_prompt_from_contract(
         self) -> None:
-        """Thinking-mode models skip ToolStrategy and still receive the schema
-        prompt block (from the snapshot) in the system instruction."""
+        """Thinking-mode models get thinking DISABLED at the provider level when
+        a typed contract is enforced, so ToolStrategy is forced natively — and
+        the schema prompt block (from the snapshot) still lands in the system
+        instruction."""
         executor = AgentRuntimeExecutor()
         schema = {
             "type": "object",
@@ -472,6 +474,12 @@ class TestStructuredOutputFromContract:
         context = _context(contract=snapshot.as_dict(), model_id="deepseek-reasoner")
 
         captured: dict[str, Any] = {}
+
+        captured_factory: dict[str, Any] = {}
+
+        def _fake_factory(self, **kwargs):  # noqa: ANN001
+            captured_factory.update(kwargs)
+            return SimpleNamespace()
 
         def _fake_create_agent(**kwargs):  # noqa: ANN001
             captured["response_format"] = kwargs.get("response_format")
@@ -515,7 +523,7 @@ class TestStructuredOutputFromContract:
             exec_log_module, "ExecutionLoggingCallback", lambda **kwargs: SimpleNamespace()
         ), patch.object(
             factory_module.LangChainModelFactory, "get_model_from_config_dict",
-            lambda self, **kw: SimpleNamespace(),
+            _fake_factory,
         ), patch.object(
             tool_wrapper_module, "build_langchain_tools_for_ar_path", lambda **kwargs: []
         ), patch.object(
@@ -523,12 +531,18 @@ class TestStructuredOutputFromContract:
         ):
             await executor._run_task_loop_ar(_job_data(), context, data_client)
 
-        assert captured["response_format"] is None, (
-            "thinking-mode models must not get forced ToolStrategy"
+        # Thinking is disabled at the provider level (typed contract enforced),
+        # which is what makes the native ToolStrategy strategy safe here.
+        assert captured_factory.get("disable_thinking") is True, (
+            "typed contract must disable thinking for thinking-mode models"
         )
+        assert captured["response_format"] is not None, (
+            "typed contract must force ToolStrategy (thinking now disabled)"
+        )
+        # With ToolStrategy enforced natively, the prompt-based fallback block
+        # is no longer injected — the schema travels via response_format.
         system_prompt = captured["system_prompt"] or ""
-        assert "Required Output Format" in system_prompt
-        assert "booking_ref" in system_prompt
+        assert "Required Output Format" not in system_prompt
 
 
 # ── 3.3 — typed persistence from the envelope, no flattening ──────────────────

@@ -2,11 +2,13 @@
 
 ## Overview
 
-The **Data Type Registry** is a centralized, Control Center-owned schema management system that enables administrators to define reusable typed output schemas. Each data type describes a set of fields — each with a name, type (string, number, boolean, date, or enum), optional enum values, required flag, and default value — that together form a contract for structured agent outputs.
+The **Data Type Registry** is a centralized, Control Center-owned contract registry that defines reusable typed input and output schemas for agent types. A data type is the single **contract unit**: it is stored as a canonical JSON Schema definition (`schema`) with the guided field list (`fields`) as a regenerated projection, and can also be edited through a schema-source view. Each type describes named fields — primitives (string, multi-line text, number, boolean, date, enum) plus one-level child references and lists of primitives or children — with required flags, defaults, descriptions and enum values.
 
-Agent Types can optionally reference a data type via `output_data_type_id`. When a typed agent completes execution, Agent Runtime calls Control Center's internal validation endpoint to validate the output payload against the assigned schema, then persists the validated (or validation-failed) result as an `AgentOutput` record. The frontend provides admin pages for managing data types (CRUD) and querying/exporting typed agent outputs.
+Agent Types reference data types as their **input** contract and/or — when the declared result type is `typed` — their **output** contract. At dispatch, Control Center resolves the agent's contracts into one read-only snapshot (with one level of child expansion); Agent Runtime validates input before execution and output before completion and returns an Agent Result Envelope. The frontend provides the registry editor (guided and source tabs over one definition), the in-dialog contract preview, the structured input form at launch, and the outputs/repository pages that render from the envelope.
 
 The module is owned entirely by **Control Center** — all database tables, services, and API endpoints reside within CC. Agent Runtime has no direct database access; it interacts via mTLS-protected internal endpoints.
+
+**Rules.** Child references are one level, same-tenant and never self-referencing (enforced by the service layer, not a composite FK). Deletion is blocked while any dependent exists and the conflict names its dependents: parent data types (with field names), agent types split into input and output consumers, and decision tools. Definition, guided projection and child-reference rows are written in one transaction; a reconcile path detects and repairs projection drift.
 
 ---
 
@@ -16,61 +18,66 @@ The module is owned entirely by **Control Center** — all database tables, serv
 
 | Component | Description |
 |-----------|-------------|
-| `AgentDataType` | SQLAlchemy model for a data type definition: `name` (unique), `slug` (unique), `description`, `fields` (JSONB array of field definitions). Referenced by `AgentType.output_data_type_id` FK. |
-| `AgentOutput` | SQLAlchemy model for a typed execution result: `data_type_id` FK, `agent_type_id` FK, `execution_session_id` FK, `field_values` (JSONB), `validation_status` (enum), `raw_output` (Text fallback). Linked from `AgentJob.output_id` FK. |
+| `AgentDataType` | SQLAlchemy model for a data type: `name`/`slug` unique per tenant, `schema` (canonical JSON Schema definition), `schema_version`, `is_guided_representable`, and `fields` (JSON guided projection regenerated from `schema`). Legacy rows without `schema` derive a definition from `fields` until first save. |
+| `AgentDataTypeChildReference` | One-level child-reference projection: parent data type, child data type, field name, list flag, tenant; unique per `(parent, field_name)`; parent cascade / child restrict. |
+| `AgentOutput` | Typed execution result: `data_type_id` FK, `agent_type_id` FK, `execution_session_id` FK, `field_values` (JSONB), `result_type`, `validation_status`, `raw_output` fallback. Linked from `AgentJob.output_id`. |
 | `AgentOutputValidationStatus` | Python StrEnum: `valid`, `validation_error` |
 
 ### Backend — Services
 
 | Component | Description |
 |-----------|-------------|
-| `DataTypeService` | Full CRUD for `AgentDataType`. Enforces uniqueness on name and slug. Delete is blocked (409) if any `AgentType` references the data type — returns the list of referencing agent types. List supports pagination and search. Usage counts available via `count_usage()`. |
-| `OutputService` | Typed output persistence and querying. `save_typed()` creates an `AgentOutput` row and wires its ID back to `AgentJob.output_id`. `list_outputs()` supports filtering by data type, agent type, and date range with pagination. `export_csv()` returns a `StreamingResponse` with schema-derived column headers. |
-| `SchemaValidationService` | Validates a payload dict against a data type's `fields` schema. Checks required field presence, field type conformance, and enum value membership. Returns `ValidationResult` with `{valid: bool, errors: list[FieldError]}`. |
+| `schema_canonicalizer` | Pure conversion between the guided field list and the canonical definition; child extraction; guided-representability; field-level validation of the supported subset; projection drift detection and regeneration; definition resolution for legacy rows. |
+| `ChildReferenceService` | Persists and validates the child-reference projection (same-tenant, one-level, no self-reference), regenerates it wholesale per parent in the caller's transaction, and lists dependents for deletion protection. |
+| `DataTypeService` | Single write path for definition + projection + child rows. Create/update accept either editor view, make the definition authoritative, regenerate the projection in the same transaction, return dependent parents on edit, and expose reconcile/repair. Delete is blocked with named dependents (parent data types, agent input/output consumers, decision tools). |
+| `OutputService` | Typed output persistence and querying. `save_typed()` creates an `AgentOutput` row (declared result type included) and wires its ID back to `AgentJob.output_id`. Filters include result type and validation status; CSV export carries both. |
+| `SchemaValidationService` | Validates a payload against a resolved data type for both input (pre-dispatch) and output (post-run): required presence, type conformance, enum membership, list shape and one-level child shape. Returns field-level `ValidationResult`. |
 
 ### Backend — Public API Routers
 
 | Component | Description |
 |-----------|-------------|
-| `DataTypeRouter` | JWT-protected CRUD router at `/api/v1/data-types`. Supports `?usage=true` for usage counts (referencing agent type IDs and names). Permission: `RT_DATA_TYPE`. |
-| `OutputRouter` (public) | JWT-protected query router at `/api/v1/agent-outputs`. Paginated listing with filters (data_type_id, agent_type_id, date range). CSV export at `/api/v1/agent-outputs/export`. Permission: `RT_RESULT`, `"read"`. |
+| `DataTypeRouter` | JWT-protected CRUD router at `/api/v1/data-types`: canonical definition or guided fields on write, canonical definition/representability/child references/dependents on read, expanded `usage=true`, and validate-only source mode. Permission: `RT_AGENT_DATA_TYPES`. |
+| `OutputRouter` (public) | JWT-protected query router at `/api/v1/agent-outputs`. Paginated listing with filters (data type, agent type, date range, result type, validation status). CSV export at `/api/v1/agent-outputs/export`. Permission: `RT_AGENT_OUTPUTS`, `"read"`. |
 
 ### Backend — Internal Endpoints
 
 | Component | Description |
 |-----------|-------------|
-| `POST /api/v1/internal/validate-output` | mTLS-protected. Accepts `{data_type_id, payload}`. Returns `ValidationResult` with field-level errors. Called by Agent Runtime during execution completion. |
-| `POST /api/v1/internal/agent-outputs` | mTLS-protected. Persists a typed output record. Verifies data type and agent type exist. Returns `AgentOutputResponse` with resolved names. |
-| `GET /api/v1/internal/agent-outputs` | mTLS-protected. Queries typed outputs with filters and pagination. Resolves data_type_name and agent_type_name per result. Used by `query_result` system tool. |
+| `POST /api/v1/internal/validate-output` | mTLS-protected. Accepts a data type + payload (used for both input and output). Returns `ValidationResult` with field-level errors and the validation-status vocabulary used by the envelope. |
+| `POST /api/v1/internal/agent-outputs` | mTLS-protected. Persists a typed output record with its declared result type. Verifies data type and agent type exist. Returns `AgentOutputResponse` with resolved names. |
+| `GET /api/v1/internal/agent-outputs` | mTLS-protected. Queries typed outputs with filters (including result type and validation status) and pagination. Resolves names per result. Used by `query_result` system tool. |
 
 ### Backend — Schemas
 
 | Component | Description |
 |-----------|-------------|
-| `DataTypeFieldType` | String enum: `string`, `number`, `boolean`, `date`, `enum` |
-| `DataTypeFieldCreate` / `DataTypeFieldResponse` | Field definition: name, type, enum_values, required, default |
-| `DataTypeCreate` / `DataTypeUpdate` / `DataTypeResponse` | Data type CRUD contracts |
-| `DataTypeListResponse` | Paginated list wrapper with optional usage info |
-| `AgentOutputCreate` / `AgentOutputResponse` / `AgentOutputListResponse` | Output record contracts |
-| `ValidationResult` | `{valid: bool, errors: list[{field, message}]}` |
+| `DataTypeFieldType` | String enum: `string`, `number`, `boolean`, `date`, `datetime`, `enum`, `child`. Multi-line text is a `string` field carrying the canonical `x-parthenon-multiline` extension (presented as `text` in the guided projection) |
+| `DataTypeFieldCreate` / `DataTypeFieldResponse` | Field definition: name, type, description, enum_values, required, default, list flag, child data type |
+| `DataTypeCreate` / `DataTypeUpdate` / `DataTypeResponse` | CRUD contracts accepting a canonical definition or a guided field list; responses carry the canonical definition, representability and child/parent references |
+| `DataTypeValidateSourceRequest` / `DataTypeValidateSourceResponse` | Validate-only source-mode contract (problems, representability, resolved projection) |
+| `DataTypeUsageInfo` / `DataTypeListResponse` | Paginated list plus expanded consumers (parent data types with field names; agent types split input/output) |
+| `AgentOutputCreate` / `AgentOutputResponse` / `AgentOutputListResponse` | Output record contracts incl. declared result type |
+| `ValidationResult` | `{valid: bool, errors: list[{field, message, remedy?}]}` |
 
 ### Frontend — Pages
 
 | Component | Description |
 |-----------|-------------|
-| `DataTypesPage` | Admin page listing all data types with create/edit/delete actions, pagination, search, and field count display. Delete triggers usage check — blocked with a dialog listing referencing agent types. |
-| `AgentOutputsPage` | Admin page for querying typed outputs: filter bar (data type, agent type, date range), dynamic table with schema-based columns derived from the selected data type's fields, validation status badges (green "Valid" / amber "Error"), CSV export button, row click → detail drawer. |
+| `DataTypesPage` | Admin page listing data types with create/edit/delete, pagination, search, field count and consumer display. Delete shows named dependents and stays disabled while any exist. |
+| `AgentOutputsPage` | Outputs page: filter bar (data type, agent type, date range, result type, validation status), envelope-driven columns, validation badges, CSV export, row detail drawer. |
 
 ### Frontend — Dialogs & Components
 
 | Component | Description |
 |-----------|-------------|
-| `DataTypeFormDialog` | Create/edit dialog with name, slug, description fields and a dynamic field editor (add/remove/reorder rows; each row: name, type selector, enum values for enum type, required toggle). Follows Dialog Error Handling Standard. |
-| `DataTypeSelector` | Dropdown/autocomplete for selecting a data type. Used in Agent Type form. Implemented inline in `AgentTypeForm` following existing Material-UI patterns. |
-| `AgentOutputDetailDrawer` | MUI Drawer showing full typed output details: metadata grid (agent type, data type, timestamp, validation status), `TypedOutputRenderer` for schema-based field display, validation error banner, and raw output fallback section. |
-| `TypedOutputRenderer` | Renders typed output fields as a structured field-by-field view following a data type schema. Delegates to type-aware sub-renderers (BooleanFieldValue, DateFieldValue, EnumFieldValue, NumberFieldValue, StringFieldValue). |
-| `TypedFieldRenderers` | Collection of type-aware field value renderers: `BooleanFieldValue` (true/false chip), `DateFieldValue` (locale-formatted date), `EnumFieldValue` (coloured chip), `NumberFieldValue` (formatted number), `StringFieldValue` (text). |
-| `OutputTypeResultTab` | **MODIFIED**: Detects typed outputs via `data_type_id` in session output data; fetches data type schema; renders via `TypedOutputRenderer`; shows data type name badge and validation errors with raw fallback. |
+| `DataTypeFormDialog` | Create/edit dialog: guided and schema-source tabs over one definition, live resolved preview, list toggle, child picker with one-level constraints, non-representable banner, consumer warning. Tab switching never mutates the definition unless applied/saved. Follows the Dialog Error Handling Standard. |
+| `DataTypeSchemaSourceEditor` | Source view: paste, validate, apply to guided fields, copy, non-representable notice. |
+| `ContractSchemaPreview` | Read-only input/output contract preview inside the agent type dialog (fields, types, allowed values, required, list markers, one child level), updating on selection change. |
+| `StructuredInputForm` | Launch-time form generated from the input contract: nested child groups, repeatable list rows, typed controls (multiline textarea for text fields), field name and description, field-level validation. |
+| `AgentOutputDetailDrawer` | Output detail drawer: metadata, declared result type, validation status/verdict, `TypedOutputRenderer`, validation-error banner and raw fallback. |
+| `TypedOutputRenderer` | Renders typed payload fields structurally, including list and child fields, with type-aware sub-renderers. |
+| `OutputTypeResultTab` | Envelope-driven result rendering with a visible declared result type; typed payloads render structurally, text as markdown, validation failure shows the recorded verdict with raw fallback. |
 
 ### Frontend — Hooks
 
@@ -88,13 +95,13 @@ The module is owned entirely by **Control Center** — all database tables, serv
 
 | Component | Description |
 |-----------|-------------|
-| `DataTypeFieldType` | Union: `'string' \| 'number' \| 'boolean' \| 'date' \| 'enum'` |
-| `AgentDataTypeField` | Interface: `{name, type, enum_values?, required?, default}` |
-| `AgentDataType` | Interface: `{id, name, slug, description, fields[], created_at, updated_at}` |
-| `ReferencingAgentType` | Interface: `{id, name}` — used in delete-guard UI |
-| `DataTypeCreate` / `DataTypeUpdate` / `DataTypeListResponse` | Request/response types for data type CRUD |
-| `AgentOutputResponse` | Interface: `{id, data_type_id, data_type_name, agent_type_id, agent_type_name, execution_session_id, field_values, validation_status, raw_output, created_at}` |
-| `AgentOutputQueryParams` | Interface: `{data_type_id?, agent_type_id?, date_from?, date_to?, page?, page_size?}` |
+| `DataTypeFieldType` | Union: `'string' \| 'text' \| 'number' \| 'boolean' \| 'date' \| 'datetime' \| 'enum' \| 'child'` |
+| `AgentDataTypeField` | Interface: `{name, description?, type, enum_values?, required?, default?, is_list?, child_data_type_id?, child_data_type_slug?}` |
+| `AgentDataType` | Interface: `{id, name, slug, description, schema?, schema_version?, is_guided_representable?, fields[], child_references[], child_reference_count?, dependent_parents[], usage?, created_at, updated_at}` |
+| `ReferencingAgentType` / `DataTypeUsageInfo` / `DataTypeConsumer` / `DataTypeParentReference` | Interfaces: legacy consumer reference; expanded usage (referencing/output/input agent types, parent data types, decision tools, child references, total dependents); consumer id+name; parent with field-specific references |
+| `DataTypeCreate` / `DataTypeUpdate` / `DataTypeListResponse` | Request/response types for data type CRUD (canonical definition or guided fields) |
+| `AgentOutputResponse` | Interface: `{id, data_type_id, data_type_name, agent_type_id, agent_type_name, execution_session_id, field_values, result_type, validation_status, raw_output, created_at}` |
+| `AgentOutputQueryParams` | Interface: `{data_type_id?, agent_type_id?, date_from?, date_to?, result_type?, validation_status?, page?, page_size?}` |
 | `AgentOutputListResponse` | Interface: `{items[], total, page, page_size}` |
 | `AgentOutputExportParams` | Interface: filter params without pagination for CSV export |
 
@@ -117,13 +124,15 @@ The module is owned entirely by **Control Center** — all database tables, serv
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/api/v1/data-types` | List data types (paginated, searchable). `?usage=true` includes referencing agent type info. |
-| `POST` | `/api/v1/data-types` | Create a data type with field schema. Returns 201. |
-| `GET` | `/api/v1/data-types/{id}` | Get single data type with full field schema. |
-| `PUT` | `/api/v1/data-types/{id}` | Update data type fields or metadata. |
-| `DELETE` | `/api/v1/data-types/{id}` | Delete data type. 204 on success, 409 with `{referencing_agent_types: [{id, name}]}` if in use. |
-| `GET` | `/api/v1/agent-outputs` | Query typed outputs with filters and pagination. |
-| `GET` | `/api/v1/agent-outputs/export` | CSV export of filtered outputs. `text/csv` streaming response. |
+| `GET` | `/api/v1/data-types` | List data types (paginated, searchable). Response includes canonical definition summary, guided-representability and child-reference count; `?usage=true` adds parent data types + agent consumers split input/output. |
+| `POST` | `/api/v1/data-types` | Create from a guided field list or a canonical definition; validates child rules, list flags, duplicate names, at least one field. Returns 201. |
+| `GET` | `/api/v1/data-types/{id}` | Detail with canonical definition, guided-representability, child references and named dependents. |
+| `PUT` | `/api/v1/data-types/{id}` | Update (same acceptance/validation); regenerates the guided projection and child references; returns dependent parents. |
+| `DELETE` | `/api/v1/data-types/{id}` | Delete. 204 on success, 409 with named dependents (parent data types with field names, agent input/output consumers, decision tools). |
+| `POST` | `/api/v1/data-types/validate-source` | Validate-only source-mode definition; returns field problems and the guided-representability verdict without persisting. Declared before the identifier route. |
+| `GET` | `/api/v1/agent-outputs` | Query typed outputs with filters (incl. result type and validation status) and pagination. |
+| `GET` | `/api/v1/agent-outputs/export` | CSV export of filtered outputs incl. result type and validation status. `text/csv` streaming response. |
+| `GET` | `/api/v1/agent-outputs/auto` | Non-typed results rendered from the envelope, with resolved result type and validation status. |
 
 ### Internal (mTLS-protected, for Agent Runtime)
 
@@ -137,9 +146,9 @@ The module is owned entirely by **Control Center** — all database tables, serv
 
 | Status | Context | Meaning |
 |--------|---------|---------|
-| 409 | `DELETE /data-types/{id}` | Referenced by one or more agent types. Body: `{referencing_agent_types: [{id, name}]}`. |
-| 422 | `POST /data-types` | Validation failure: duplicate name/slug, empty fields list, invalid field type, duplicate field names. |
-| 404 | `GET /data-types/{id}` | Data type not found. |
+| 409 | `DELETE /data-types/{id}` | One or more dependents exist. Body names parent data types (with field names), agent input/output consumers and decision tools. |
+| 422 | `POST/PUT /data-types` | Validation failure: duplicate name/slug, empty definition, unsupported schema subset, duplicate field names, invalid child reference, list/child rule violation. |
+| 404 | `GET /data-types/{id}` | Data type not found (or outside the caller's tenant). |
 
 ---
 
@@ -149,24 +158,28 @@ The module is owned entirely by **Control Center** — all database tables, serv
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `AgentDataType` | model | Data type registry model: id, name (unique), slug (unique), description, fields (JSONB), timestamps | `backend/app/db/models/agent_data_type.py` |
-| `AgentOutput` | model | Typed execution result: id, data_type_id FK, agent_type_id FK, execution_session_id FK, field_values (JSONB), validation_status (enum), raw_output (Text), created_at | `backend/app/db/models/agent_output.py` |
+| `AgentDataType` | model | Registry entity: `schema` (canonical definition), `schema_version`, `is_guided_representable`, `fields` (guided projection), tenant-scoped name/slug uniqueness | `backend/app/db/models/agent_data_type.py` |
+| `AgentDataTypeChildReference` | model | One-level child-reference projection (parent, child, field name, list flag, tenant) | `backend/app/db/models/agent_data_type.py` |
+| `AgentOutput` | model | Typed execution result: `data_type_id` FK, `agent_type_id` FK, `execution_session_id` FK, `field_values`, `result_type`, `validation_status`, `raw_output`, timestamps | `backend/app/db/models/agent_output.py` |
 | `AgentOutputValidationStatus` | enum | `valid`, `validation_error` | `backend/app/db/models/agent_output.py` |
 
 ### Backend Schemas
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `DataTypeFieldType` | enum | `string`, `number`, `boolean`, `date`, `enum` | `backend/app/schemas/data_types.py` |
-| `DataTypeFieldCreate` | schema | Field definition: name, type, enum_values, required, default | `backend/app/schemas/data_types.py` |
-| `DataTypeFieldResponse` | schema | Field definition in API responses | `backend/app/schemas/data_types.py` |
-| `DataTypeCreate` | schema | Creation request: name, slug, description, fields[] | `backend/app/schemas/data_types.py` |
-| `DataTypeUpdate` | schema | Update request: all fields optional | `backend/app/schemas/data_types.py` |
-| `DataTypeResponse` | schema | Response: all fields including timestamps | `backend/app/schemas/data_types.py` |
-| `DataTypeListResponse` | schema | Paginated list with optional usage counts | `backend/app/schemas/data_types.py` |
-| `DataTypeUsageInfo` | schema | Usage info: referencing_agent_types[] | `backend/app/schemas/data_types.py` |
-| `AgentOutputCreate` | schema | Create request (internal): data_type_id, agent_type_id, execution_session_id, field_values, validation_status, raw_output | `backend/app/schemas/agent_outputs.py` |
-| `AgentOutputResponse` | schema | Response with resolved names: data_type_name, agent_type_name | `backend/app/schemas/agent_outputs.py` |
+| `DataTypeFieldType` | enum | `string`, `number`, `boolean`, `date`, `datetime`, `enum`, `child`; multi-line text is `string` + canonical `x-parthenon-multiline` | `backend/app/schemas/data_types.py` |
+| `DataTypeFieldCreate` | schema | Field definition: name, type, description, enum_values, required, default, list flag, child reference | `backend/app/schemas/data_types.py` |
+| `DataTypeFieldResponse` | schema | Field projection in responses incl. list flag and child identity | `backend/app/schemas/data_types.py` |
+| `DataTypeCreate` | schema | Create payload: canonical definition or guided field list | `backend/app/schemas/data_types.py` |
+| `DataTypeUpdate` | schema | Update payload: same acceptance rules | `backend/app/schemas/data_types.py` |
+| `DataTypeResponse` | schema | Detail response incl. canonical definition, guided-representability and child references | `backend/app/schemas/data_types.py` |
+| `DataTypeChildReferenceResponse` / `DataTypeParentReference` | schemas | Child rows (parent side) and parent references (viewed type as a child, with field names/list flags) | `backend/app/schemas/data_types.py` |
+| `DataTypeValidateSourceRequest` / `DataTypeValidateSourceResponse` | schemas | Validate-only source definition and its result (problems, representability, resolved projection) | `backend/app/schemas/data_types.py` |
+| `DataTypeListResponse` | schema | Paginated list carrying usage and referencing maps | `backend/app/schemas/data_types.py` |
+| `DataTypeUsageInfo` | schema | Usage info: parent data types and agent types split by input and output | `backend/app/schemas/data_types.py` |
+| `AgentOutputCreate` | schema | Create request (internal): data type, agent type, session, payload, declared result type, validation status, raw fallback | `backend/app/schemas/agent_outputs.py` |
+| `AgentOutputResponse` | schema | Response with resolved names and declared result type | `backend/app/schemas/agent_outputs.py` |
+| `AutoOutputItem.result_type` / `.validation_status` | fields | Non-typed output list facts resolved from the envelope read path | `backend/app/schemas/agent_outputs.py` |
 | `AgentOutputQueryParams` | schema | Filter/pagination params for output queries | `backend/app/schemas/agent_outputs.py` |
 | `AgentOutputListResponse` | schema | Paginated list wrapper | `backend/app/schemas/agent_outputs.py` |
 | `ValidationResult` | schema | `{valid: bool, errors: list[FieldError]}` | `backend/app/schemas/agent_outputs.py` |
@@ -175,9 +188,16 @@ The module is owned entirely by **Control Center** — all database tables, serv
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `DataTypeService` | class | CRUD for AgentDataType: create, get, get_by_slug, update, delete (guarded), list (paginated, searchable), count_usage | `backend/app/services/data_types/service.py` |
-| `DataTypeNotFoundError` | exception | 404 — data type not found | `backend/app/services/data_types/service.py` |
-| `DataTypeConflictError` | exception | 409 — deletion blocked by referencing agent types | `backend/app/services/data_types/service.py` |
+| `DataTypeService` | class | Single write path for definition + projection + child rows: create/get/get_by_slug/update/delete (guarded), list, count_usage, reconcile_projections | `backend/app/services/data_types/service.py` |
+| `DataTypeConflictError` | exception | 409 — deletion blocked by named dependents | `backend/app/services/data_types/service.py` |
+| `DataTypeNotFoundError` / `DataTypeDuplicateError` | exceptions | 404 not found / 409 duplicate name or slug | `backend/app/services/data_types/service.py` |
+| `DataTypeSaveResult` | dataclass | Create/update result: the row plus dependent parents for the edit-time warning | `backend/app/services/data_types/service.py` |
+| `schema_canonicalizer` | module | Guided↔canonical conversion, child extraction, representability, supported-subset validation, drift detection/regeneration, legacy definition resolution | `backend/app/services/data_types/schema_canonicalizer.py` |
+| `fields_to_schema` / `schema_to_fields` | functions | Project the guided field list into the canonical definition and back | `backend/app/services/data_types/schema_canonicalizer.py` |
+| `extract_child_references` / `is_guided_representable` | functions | Derive child-reference rows and report guided-editor representability | `backend/app/services/data_types/schema_canonicalizer.py` |
+| `detect_projection_drift` / `validate_schema` / `regenerate_projection` / `resolve_definition` | functions | Drift detection, supported-subset validation, projection regeneration, and legacy row definition resolution | `backend/app/services/data_types/schema_canonicalizer.py` |
+| `ChildReferenceService` | class | Regenerates a parent's child rows and enforces same-tenant / one-level / no-self-reference; lists dependents | `backend/app/services/data_types/child_references.py` |
+| `sync_for_parent` / `assert_insertable` / `sync_from_definition` / `list_dependents` | methods | Wholesale rewrite, pre-write validation, definition-driven sync, and dependent listing (parents with field names, agent types split input/output, decision tools) | `backend/app/services/data_types/child_references.py` |
 | `DataTypeDuplicateError` | exception | 409 — duplicate name or slug | `backend/app/services/data_types/service.py` |
 | `OutputService` | class | Persist and query typed outputs: save_typed, list_outputs (filtered), get_output, export_csv | `backend/app/services/outputs/service.py` |
 | `SchemaValidationService` | class | Validate payload against data type schema: required fields, type checking, enum membership | `backend/app/services/validation/schema_validation_service.py` |
@@ -186,8 +206,8 @@ The module is owned entirely by **Control Center** — all database tables, serv
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `DataTypeRouter` | APIRouter | `GET/POST /data-types`, `GET/PUT/DELETE /data-types/{id}`; `?usage=true` returns referencing agent types; permission: `RT_AGENT_DATA_TYPES` | `backend/app/api/v1/data_types.py` |
-| `OutputRouter` (public) | APIRouter | `GET /agent-outputs` (filtered, paginated), `GET /agent-outputs/export` (CSV); permission: `RT_AGENT_OUTPUTS`, `"read"` | `backend/app/api/v1/agent_outputs.py` |
+| `DataTypeRouter` | APIRouter | `GET/POST /data-types`, `GET/PUT/DELETE /data-types/{id}`, `POST /data-types/validate-source`; canonical/source acceptance, expanded usage, named dependents; permission: `RT_AGENT_DATA_TYPES` | `backend/app/api/v1/data_types.py` |
+| `OutputRouter` (public) | APIRouter | `GET /agent-outputs` (filtered incl. result type/validation, paginated), `GET /agent-outputs/export` (CSV), `GET /agent-outputs/auto`; permission: `RT_AGENT_OUTPUTS`, `"read"` | `backend/app/api/v1/agent_outputs.py` |
 
 ### Backend Internal Endpoints
 
@@ -204,7 +224,12 @@ The module is owned entirely by **Control Center** — all database tables, serv
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `DataTypesPage` | page | Admin data types list with CRUD, pagination, usage display, delete guard | `frontend/src/pages/data-types/DataTypesPage.tsx` |
-| `DataTypeFormDialog` | component | Create/edit dialog with dynamic field editor (5 field types); Dialog Error Handling Standard | `frontend/src/components/agents/DataTypeFormDialog.tsx` (shared; relocated from the page folder) |
+| `DataTypeFormDialog` | component | Create/edit dialog: guided + source tabs over one definition, list toggle, child picker, preview, non-representable banner, consumer warning; Dialog Error Handling Standard | `frontend/src/components/agents/DataTypeFormDialog.tsx` |
+| `DataTypeSchemaSourceEditor` | component | Source view: paste, validate, apply to guided fields, copy, non-representable notice | `frontend/src/components/agents/DataTypeSchemaSourceEditor.tsx` |
+| `ContractSchemaPreview` | component | Read-only contract preview used by the agent type dialog (one child level, list markers) | `frontend/src/components/agents/ContractSchemaPreview.tsx` |
+| `StructuredInputForm` / `validateStructuredInput` | component / function | Contract-derived launch form (nested groups, repeatable list rows, typed controls) and client-side pre-validation; the server stays authoritative | `frontend/src/components/agents/StructuredInputForm.tsx` |
+| `dataTypeContract` helpers (`fieldsToSchema`, `contractPreviewRows`, `childOptions`, `schemaSummary`) | functions | Pure guided↔canonical projection, preview row flattening, child-picker eligibility and summary | `frontend/src/utils/dataTypeContract.ts` |
+| `resultContract` helpers (`resolveDisplayedResultType`, `resultTypeBadge`, `isScriptableResultType`, `resultScriptabilityKey`) | functions | Single origin of the displayed result type (server envelope fact → legacy marker), vocabulary narrowed to typed/text | `frontend/src/utils/resultContract.ts` |
 | `AgentOutputsPage` | page | Admin outputs page with filter bar, dynamic schema-based columns, CSV export, detail drawer | `frontend/src/pages/agent-outputs/AgentOutputsPage.tsx` |
 | `AgentOutputDetailDrawer` | component | Output detail drawer with TypedOutputRenderer, validation error banner, raw fallback | `frontend/src/pages/agent-outputs/AgentOutputDetailDrawer.tsx` |
 | `TypedOutputRenderer` | component | Schema-based field-by-field typed output renderer | `frontend/src/components/executions/TypedOutputRenderer.tsx` |
@@ -229,10 +254,10 @@ The module is owned entirely by **Control Center** — all database tables, serv
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `DataTypeFieldType` | type | `'string' \| 'number' \| 'boolean' \| 'date' \| 'enum'` | `frontend/src/types/index.ts` |
-| `AgentDataTypeField` | interface | `{name, type, enum_values?, required?, default}` | `frontend/src/types/index.ts` |
-| `AgentDataType` | interface | `{id, name, slug, description, fields[], created_at, updated_at}` | `frontend/src/types/index.ts` |
-| `ReferencingAgentType` | interface | `{id, name}` | `frontend/src/types/index.ts` |
+| `DataTypeFieldType` | type | `'string' \| 'text' \| 'number' \| 'boolean' \| 'date' \| 'enum' \| child` | `frontend/src/types/index.ts` |
+| `AgentDataTypeField` | interface | Field: name, type, description, enum_values?, required?, default, list flag, child reference | `frontend/src/types/index.ts` |
+| `AgentDataType` | interface | `{id, name, slug, description, schema, schema_version, is_guided_representable, fields[], child_references[], created_at, updated_at}` | `frontend/src/types/index.ts` |
+| `ReferencingAgentType` | interface | Consumer reference with kind (input, output, child) and field name | `frontend/src/types/index.ts` |
 | `DataTypeCreate` | interface | Create payload: name, slug, description?, fields[] | `frontend/src/types/index.ts` |
 | `DataTypeUpdate` | interface | Update payload: all fields optional | `frontend/src/types/index.ts` |
 | `DataTypeListResponse` | interface | Paginated list: items[], total, page, page_size, usage? | `frontend/src/types/index.ts` |
@@ -254,7 +279,9 @@ The module is owned entirely by **Control Center** — all database tables, serv
 | `AgentOutputDetailDrawer.test.tsx` | test | Frontend: renders typed fields, validation error, raw fallback | `frontend/src/__tests__/AgentOutputDetailDrawer.test.tsx` |
 | `DataTypeFormDialog.test.tsx` | test | Frontend: create/edit modes, field add/remove, validation | `frontend/src/__tests__/DataTypeFormDialog.test.tsx` |
 | `OutputTypeResultTab.test.tsx` | test | Frontend: typed output rendering, validation error display | `frontend/src/__tests__/OutputTypeResultTab.test.tsx` |
-| `TypedOutputRenderer.test.tsx` | test | Frontend: all field type renderers, empty/null states | `frontend/src/__tests__/TypedOutputRenderer.test.tsx` |
+| `TypedOutputRenderer.test.tsx` | test | Frontend: all field type renderers, empty/null states, list and child fields | `frontend/src/__tests__/TypedOutputRenderer.test.tsx` |
+| `test_contract_matrix_regression` / `test_cross_surface_consistency` | suites | Full contract resolution matrix (task/conversational/legacy states) and cross-surface consistency of status, declared type and payload format | `backend/tests/test_contract_matrix_regression.py`, `backend/tests/test_cross_surface_consistency.py` |
+| `DataTypeFormDialog.test.tsx` (source tabs) / `ContractSchemaPreview` coverage | frontend tests | Guided/source tabs, child constraints, list toggle, representability, preview | `frontend/src/__tests__/DataTypeFormDialog.test.tsx` |
 
 ### Alembic Migrations
 
@@ -264,6 +291,8 @@ The module is owned entirely by **Control Center** — all database tables, serv
 | `3131c85e74e0` | migration | Creates `agent_outputs` table + `output_id` FK on `agent_jobs` | `backend/alembic/versions/3131c85e74e0_add_agent_outputs_table_and_output_id_.py` |
 | `76078a3ecff2` | migration | Adds `output_data_type_id` FK to `agent_types` | `backend/alembic/versions/76078a3ecff2_add_output_data_type_id_to_agent_types.py` |
 | `a1d4e8f2b3c5` | migration | Data migration: backfills typed agent types | `backend/alembic/versions/a1d4e8f2b3c5_migrate_existing_typed_agent_types.py` |
+| `fda207236c60` | migration | Unified I/O contract structure: canonical `schema`/`schema_version`/`is_guided_representable`, child-reference table, agent-type input data type and result columns | `backend/alembic/versions/fda207236c60_unified_agent_io_contract_structure.py` |
+| `049a7cbb10a8` | migration | Unified I/O contract backfill: derives canonical definitions from legacy `fields`, backfills result types, adds indexes | `backend/alembic/versions/049a7cbb10a8_unified_agent_io_contract_backfill.py` |
 
 ---
 
@@ -272,19 +301,23 @@ The module is owned entirely by **Control Center** — all database tables, serv
 ### Data Type Registry
 
 Data types are created, read, updated, and deleted exclusively through CC API endpoints. The `agent_data_types` table is read by:
-- **SchemaValidationService** — fetches schema for output validation during execution completion
-- **CC API layer** — resolves data type ID to name for response enrichment
+- **SchemaValidationService** — fetches the resolved schema for input validation (pre-dispatch) and output validation (execution completion)
+- **Contract resolution** — resolves the agent's input/output contracts into the immutable snapshot handed to Agent Runtime
+- **CC API layer** — resolves data type ID to name/identity for response enrichment
 - **Agent Runtime indirectly** — AR never queries the table directly; it calls CC internal endpoints
 
 ### Output Persistence
 
 Two-phase write via CC internal API during agent execution completion:
-1. **Phase 1 — Validation:** AR calls `POST /internal/validate-output` with output payload and `data_type_id`. CC fetches schema, validates fields, returns `{valid, errors[]}`.
-2. **Phase 2 — Persistence:** AR calls `POST /internal/agent-outputs` with full output data. CC creates `AgentOutput` row and updates `AgentJob.output_id`. If validation failed, the record is still persisted with `validation_status = validation_error` and `raw_output` as fallback.
+1. **Phase 1 — Validation:** AR calls `POST /internal/validate-output` with the payload and resolved data type. CC fetches the schema, validates fields (including list/child shape), and returns `{valid, errors[]}` with the status vocabulary.
+2. **Phase 2 — Persistence:** AR calls `POST /internal/agent-outputs` with the envelope facts and payload. CC creates the `AgentOutput` row and updates `AgentJob.output_id`. If validation failed, the record is still persisted with `validation_status = validation_error` and `raw_output` as fallback.
+
+The same validation endpoint is used **before** execution for input contracts (typed submissions and A2A delegation). Invalid input returns field-level errors and starts no session.
 
 ### Backward Compatibility
 
-All existing code paths preserved:
-- `AgentType.output_data_type_id` is nullable — agents without it use the existing untyped flow
-- `OutputTypeResultTab` checks for `data_type_id` in output data; absent → renders via JSON tree view
-- `save_result` remains a general-purpose system tool for mid-execution checkpoints, independent of typed output
+Legacy states remain readable without rewriting stored values:
+- Rows with only `fields` derive a canonical definition on read; they gain a real definition on first save.
+- Agent types with legacy `auto` / `markdown` / `json` result values read as `text`; `typed` without a data type reads as `text`; legacy free-text schemas are read-only and non-enforcing.
+- `OutputTypeResultTab` renders from the envelope/declared type; historical results keep their original payload.
+- `save_result` remains retired from the active agent tool path; `save_data` covers intermediate saves and the runtime completion flow covers the final result.

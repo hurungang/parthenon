@@ -243,8 +243,8 @@ class ConversationActivityReaper:
         if not rows:
             return 0
 
-        request_statuses = await self._load_request_statuses(db, rows)
         resumes_by_id, live_by_session = await self._load_resume_records(db, rows)
+        request_statuses = await self._load_request_statuses(db, rows, resumes_by_id)
         checkpoint_states = await self._load_checkpoint_states(
             db, set(resumes_by_id)
         )
@@ -355,12 +355,22 @@ class ConversationActivityReaper:
         self,
         db: AsyncSession,
         rows: list,
+        resumes_by_id: dict[uuid.UUID, ConversationTurnResume] | None = None,
     ) -> dict[uuid.UUID, InterveneRequestStatus]:
         request_ids = {
             activity.pending_intervene_request_id
             for activity, _session in rows
             if activity.pending_intervene_request_id is not None
         }
+        # Fallback: the resume record is the durable link to the intervention.
+        # A status-only pause relay may omit the activity's request id, but the
+        # record always knows which confirmation belongs to this pause.
+        if resumes_by_id:
+            request_ids |= {
+                record.intervene_request_id
+                for record in resumes_by_id.values()
+                if record.intervene_request_id is not None
+            }
         if not request_ids:
             return {}
         req_result = await db.execute(
@@ -489,6 +499,10 @@ class ConversationActivityReaper:
         """Resolve a paused row from its durable resume record."""
         record = active_resume or live_resume
         request_id = activity.pending_intervene_request_id
+        if request_id is None and record is not None:
+            # The resume record is the durable link to the confirmation even
+            # when a status-only pause relay cleared/omitted the activity link.
+            request_id = record.intervene_request_id
         request_status = (
             request_statuses.get(request_id) if request_id is not None else None
         )

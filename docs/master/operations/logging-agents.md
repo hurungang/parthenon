@@ -10,11 +10,11 @@ Hub: [logging.md](logging.md) · Operations index: [README.md](README.md)
 
 | Component | Log Source | Access |
 |-----------|-----------|--------|
-| `SessionDispatcher` | `control-center` container stdout | `docker compose logs control-center` or Loki: `{service="control-center"} |= "session_dispatcher"` |
-| `AgentRuntimeExecutor` | `control-center` container stdout | `docker compose logs control-center` or Loki: `{service="control-center"} |= "runtime_executor"` |
-| `AgentPermissionManager` | `control-center` container stdout | Loki: `{service="control-center"} |= "permission_manager"` |
-| `AgentSessionService` | `control-center` container stdout | Loki: `{service="control-center"} |= "agent_session_service"` |
-| `LifecycleHandler` (Gateway) | `control-center` container stdout | Loki: `{service="control-center"} |= "lifecycle_handler"` |
+| `SessionDispatcher` | `control-center` container stdout | `docker compose logs control-center` or Loki: `{service="control-center"} \|= "session_dispatcher"` |
+| `AgentRuntimeExecutor` | `control-center` container stdout | `docker compose logs control-center` or Loki: `{service="control-center"} \|= "runtime_executor"` |
+| `AgentPermissionManager` | `control-center` container stdout | Loki: `{service="control-center"} \|= "permission_manager"` |
+| `AgentSessionService` | `control-center` container stdout | Loki: `{service="control-center"} \|= "agent_session_service"` |
+| `LifecycleHandler` (Gateway) | `control-center` container stdout | Loki: `{service="control-center"} \|= "lifecycle_handler"` |
 
 ### Agent Session Lifecycle Events
 
@@ -56,7 +56,7 @@ Hub: [logging.md](logging.md) · Operations index: [README.md](README.md)
 | `guardrail.precheck.blocked_cycle` | WARN | Recursive delegation cycle detected and blocked before execution |
 | `guardrail.runtime.iteration_limit_exceeded` | WARN | Cumulative iteration ceiling reached |
 | `guardrail.runtime.timeout_exceeded` | WARN | Per-agent wall-clock timeout reached |
-| `guardrail.runtime.delegation_depth_exceeded` | WARN | Delegation depth limit reached |
+| `guardrail.runtime.delegation_depth_exceeded` | WARN | Delegation depth limit reached; `threshold_value` is the session agent type's configured Max Delegation Depth, not a platform constant |
 | `guardrail.runtime.delegated_steps_exceeded` | WARN | Delegated-step budget reached |
 | `guardrail.runtime.token_budget_exceeded_non_conversational` | WARN | Non-conversational or automated execution exceeded hard token budget |
 | `guardrail.runtime.conversational_token_threshold_observed` | INFO | Conversational token threshold reached, continuation still allowed |
@@ -98,7 +98,13 @@ All guardrail events must include the following fields.
 Conditional fields:
 - `token_usage_current_session` and `continuation_allowed` for conversational token events.
 - `fallback_mode` for fallback events.
-- `delegation_chain_depth` for delegation-depth and delegated-step events.
+- `delegation_chain_depth` for delegation-depth and delegated-step events; use it to locate a stop within a chain.
+
+### Delegation depth logging and log scoping
+
+- The delegation-depth guardrail reports the agent type's configured maximum as its threshold, not a fixed platform value; a `delegation_depth_blocked` lifecycle event names the target, current depth, next depth and configured maximum.
+- A depth block is recorded in the **blocking agent's own session log** (and returned as a blocked tool outcome). The parent log does not contain the grandchild's entries; follow a chain one hop at a time by drilling into the delegated agent's log.
+- The canonical reason taxonomy is unchanged, and depth blocks remain distinguishable from functional failures. Cycle detection, delegated-step budgets, iteration ceilings, timeouts and token budgets are independent of depth and unaffected.
 
 ### Sensitive Data Exclusions for Guardrail Events
 

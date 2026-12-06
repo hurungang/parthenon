@@ -241,6 +241,7 @@ async def _add_job(
     status: AgentJobStatus,
     *,
     output_data=None,
+    input_data=None,
 ) -> uuid.UUID:
     job_id = uuid.uuid4()
     now = datetime.now(UTC)
@@ -250,7 +251,7 @@ async def _add_job(
                 id=job_id,
                 agent_type_id=agent_type_id,
                 status=status,
-                input_data={"message": "run"},
+                input_data=input_data or {"message": "run"},
                 output_data=output_data,
                 started_at=now if status != AgentJobStatus.queued else None,
                 completed_at=now
@@ -515,6 +516,40 @@ class TestOptimizationGateComputation:
         assert gate.is_conversational is True
         assert gate.reason_code == REASON_CONVERSATIONAL_AGENT
 
+    async def test_optimization_in_flight_tracks_only_live_optimize_runs(
+        self, test_engine
+    ):
+        """The gate reports a queued/running/paused optimize run, and only that."""
+        await _configure_authoring_model(test_engine)
+        agent_type_id = await _create_agent_type(test_engine)
+        await _add_job(test_engine, agent_type_id, AgentJobStatus.completed)
+
+        async with _session_factory(test_engine)() as session:
+            service = AgentSessionService()
+            gate = await service.get_optimization_gate(session, agent_type_id)
+            assert gate.optimization_in_flight is False
+
+        optimize_input = {"__command": OPTIMIZE_AND_VERIFY_SLUG}
+        await _add_job(
+            test_engine,
+            agent_type_id,
+            AgentJobStatus.running,
+            input_data=optimize_input,
+        )
+        async with _session_factory(test_engine)() as session:
+            gate = await AgentSessionService().get_optimization_gate(
+                session, agent_type_id
+            )
+        assert gate.optimization_in_flight is True
+
+        # A normal run in flight is not an optimization run.
+        await _add_job(test_engine, agent_type_id, AgentJobStatus.running)
+        async with _session_factory(test_engine)() as session:
+            gate = await AgentSessionService().get_optimization_gate(
+                session, agent_type_id
+            )
+        assert gate.optimization_in_flight is True
+
 
 # ── Gate endpoint ─────────────────────────────────────────────────────────────
 
@@ -537,6 +572,9 @@ _GATE_FIELDS = {
     "optimizer_model_id",
     "optimizer_model_source",
     "optimizer_model_reason_code",
+    # Live optimization run (queued/running/paused) — drives tab progress and
+    # keeps the trigger disabled to prevent duplicate runs.
+    "optimization_in_flight",
 }
 
 

@@ -22,7 +22,7 @@ export interface TenantSettings {
   is_root: boolean
   /**
    * Answerable window for a paused conversational turn (seconds). Resolved
-   * server-side: the tenant override, else the platform default (900 = 15 min).
+   * server-side: the tenant override, else the platform default (86400 = 24 h).
    */
   conversation_turn_resume_ttl_seconds: number
 }

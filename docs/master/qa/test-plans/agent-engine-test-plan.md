@@ -206,3 +206,68 @@ These scenarios cover the engine-level dispatch path exercised by the LangChain 
 - `e2e/tests/agent-type-bindings-mocked.spec.ts` — Mocked E2E: binding section render, add/remove/reorder, save payload, orphan warning
 
 For agent role, identity, model config, execution log, LangChain execution, token management, and gateway routing coverage, see `agent-runtime-test-plan.md`.
+
+---
+
+## Delegation Depth — Execution-Log Scoping & Depth Display (remove-delegation-depth-cap, 2026-11)
+
+Depth is configuration-driven; the execution log stays **single-session scoped** so deeper delegation trees never leak into a parent log.
+
+**What to test:**
+- Parent execution log contains the parent's own execution plus the lifecycle events of its **direct** delegation only — zero grandchild entries.
+- The delegation card's progress peek excludes the child's own delegation tool calls (canonical `agent____<slug>` and legacy `agent__<slug>`), delegation tool responses, and delegation lifecycle event types, while retaining the child's initialization/model/tool/observation/completion entries and the existing slice length.
+- "View Execution Logs" opens the child's own log unfiltered (its sub-delegation events and its own peek are visible); returning leaves the parent log unchanged.
+- Server-side log snapshot and stream handlers remain single-session — no recursive/descendant aggregation.
+- The derived current and maximum delegation depth come from logged snapshot values (e.g. 3 and 7 for differently configured agent types), not a hard-coded constant; the guardrail usage card shows "1 / 3" and "1 / 7".
+
+**Critical scenarios:**
+- **WHEN** a parent delegates to a child that delegates to a grandchild **THEN** the parent log has no grandchild entries and the child log shows its own delegation block.
+- **WHEN** the peek helper is exercised with a canonical-prefix call, a legacy-prefix call, a delegation response, a lifecycle event and an allow-listed entry **THEN** only the allow-listed entry is returned, with no input mutation.
+- **WHEN** the peek filter is (incorrectly) applied to the child log **THEN** the test must fail — the child log stays raw.
+- **WHEN** two sessions of agent types configured with maximums 3 and 7 are opened **THEN** each depth indicator matches its own configured maximum.
+
+**Test files (verified present):**
+- `frontend/src/__tests__/delegationPeek.test.ts` — pure allow-list/exclusion filter (canonical + legacy prefixes, responses, lifecycle events)
+- `frontend/src/__tests__/WorkingStepsPanel.test.tsx` — delegation card peek excludes onward delegation, keeps the child's own activity, drill-in wired
+- `frontend/src/__tests__/LogPresenter.test.ts` — derived current/maximum depth from snapshot values
+- `frontend/src/__tests__/useSessionExecutionLogStream.test.ts` — peek stream subscribes to the direct child only
+- `e2e/tests/delegation-depth-scoping.spec.ts` — parent log + peek scoping, drill-in, depth indicator (3 vs 7), depth-40 config inputs
+- `e2e/tests/delegation-depth-scoping.real-backend.spec.ts` — live REST create/update persistence of depth above the former ceiling
+- Regression: `e2e/tests/delegation-lifecycle-visibility.spec.ts`, `e2e/tests/agent-logs.spec.ts`, `e2e/tests/conversation-delegation-visibility.spec.ts`, `backend/tests/integration/test_agent_execution_logs.py`
+
+---
+
+## Unified Agent I/O Contract — Result Rendering & Launch Surfaces (unified-agent-io-contract, 2026-11)
+
+Every result surface renders from the **envelope + declared result type**; one result has one content type everywhere.
+
+**What to test:**
+- Execution log result tab renders status, declared result type, payload and validation verdict; typed payload renders structurally exactly once (no JSON-string wrapper, no duplicate copy beside the envelope) with a single result-type badge.
+- `text` renders as text, `markdown` as markdown, `json` as JSON; a markdown-looking `text` is not reclassified.
+- Validation failure shows the recorded verdict with field-level errors and the raw payload as fallback; a failed run shows the reason and no fabricated payload.
+- Legacy rows (null stored result type/validation status) render unchanged with the backend-resolved declared type; no revalidation fires on read.
+- The same status/result type/payload/validation status appear in the execution log, result repository, agent-outputs page, session-result API and third-party poll; repository/outputs filters on result type and validation status work without payload parsing, and CSV export carries both columns.
+- Agent type contract form: explicit result type; `typed` requires an output data type; a data type on a non-typed result type is rejected (not silently converted); conversational agents fix markdown with no selector; legacy `auto` opens as text with a legacy note and is not offered for new saves; the in-dialog preview is read-only and refreshes on selection change.
+- Structured launch: an input data type produces a structured form (nested child groups, repeatable list rows, enum/date/number/boolean controls); required-field enforcement blocks submission and starts no run; agents without an input contract and conversational agents keep today's entry.
+- Data-type edits propagate to dialog preview, decision tools and result rendering on next load without re-saving the agent type.
+
+**Critical scenarios:**
+- **WHEN** the same typed result is read from all five consumer surfaces **THEN** status, result type, payload content and validation status are identical; any divergence fails the test.
+- **WHEN** a required list row / at-least-one-adult rule is violated at launch **THEN** field-level messages appear and no session is created.
+- **WHEN** a conversational agent record carries any non-markdown result type **THEN** every write path rejects it.
+- **WHEN** an old plan lacks per-step declared types **THEN** it loads and resolves at read time without a rewrite.
+
+**Test files (verified present):**
+- `frontend/src/__tests__/OutputTypeResultTab.test.tsx` — envelope-driven rendering for text/markdown/json/typed, badge, validation fallback, failed run
+- `frontend/src/__tests__/TypedOutputRenderer.test.tsx` — list fields, one-level child fields, empty/null/missing distinction
+- `frontend/src/__tests__/StructuredInputForm.test.tsx` — derived form, child rows, add/remove, required/adult rule, large lists
+- `frontend/src/__tests__/AgentSessionLaunchDialog.test.tsx` — structured form chosen when an input contract exists, free prompt unchanged otherwise
+- `frontend/src/__tests__/AgentTypeForm.test.tsx` — explicit result type, typed↔data-type invariants, conversational fixed markdown, legacy `auto`
+- `frontend/src/__tests__/AgentTypeDetailsDialog.test.tsx` — in-dialog contract preview and refresh on selection change
+- `frontend/src/__tests__/AgentOutputsPage.test.tsx` — result-type/validation columns and filters, export columns
+- `backend/tests/api/v1/internal/test_result_envelope_read_paths.py` — read paths + backward-compatible legacy adapter
+- `backend/tests/api/v1/internal/test_session_envelope_persistence.py` — persisted envelope facts drive the read surfaces
+- `backend/tests/test_cross_surface_consistency.py` — log/repository/outputs/session API/export agreement
+- `e2e/tests/unified-io-contract.spec.ts` — data type editor, contract form, conversational exception, structured launch, envelope rendering, failure envelope
+- `e2e/tests/unified-io-contract.real-backend.spec.ts` — unmocked canonical definition round-trip against the real database
+- Regression: `e2e/tests/data-types-crud.spec.ts`, `e2e/tests/agent-outputs-query.spec.ts`, `e2e/tests/typed-execution-flow.spec.ts`, `e2e/tests/results.spec.ts`

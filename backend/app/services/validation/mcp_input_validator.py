@@ -176,6 +176,12 @@ def _validate_value(
         if not _is_iso_date(value):
             problems.append(f"{path} must be a date in YYYY-MM-DD format, got '{value}'")
 
+    if expected_type == "string" and isinstance(value, str) and prop.get("format") == "date-time":
+        if not _is_iso_datetime(value):
+            problems.append(
+                f"{path} must be a date and time in YYYY-MM-DDTHH:MM format, got '{value}'"
+            )
+
     enum_values = prop.get("enum")
     if isinstance(enum_values, list) and enum_values:
         if value not in enum_values:
@@ -231,6 +237,11 @@ def _validate_value(
 
 def _is_iso_date(value: str) -> bool:
     return bool(re.match(r"^\d{4}-\d{2}-\d{2}$", value))
+
+
+def _is_iso_datetime(value: str) -> bool:
+    # ``datetime-local`` inputs store ``YYYY-MM-DDTHH:MM`` (seconds optional).
+    return bool(re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$", value))
 
 
 def _path(prefix: str, name: str) -> str:

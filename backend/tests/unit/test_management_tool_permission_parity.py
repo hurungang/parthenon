@@ -11,6 +11,7 @@ truth for "the assistant can never do what the REST API would deny":
 - schedules→ ``agent::schedules``         (create / update / read)
 - data types→ ``agent::data_types``       (create / update / read)
 - MCP Hub  → ``integration::mcp_hub``     (create / update / read)
+- decision tools → ``system::decision_tools`` (create / update / read)
 
 Also asserts deny-by-default invariants: every parity resource type is known to
 the manifest, every parity action is declared for that resource type, and every
@@ -26,11 +27,12 @@ from app.core.resource_types import (
     RT_AGENT_SKILLS,
     RT_AGENT_SOPS,
     RT_INTEGRATION_MCP_HUB,
+    RT_SYSTEM_DECISION_TOOLS,
     ResourceTypeManifest,
 )
 from app.services.agents.system_tool_registry import SystemToolRegistry
 
-#: Expected ``{bare_name: (resource_type, action)}`` for all 36 management tools.
+#: Expected ``{bare_name: (resource_type, action)}`` for all 40 management tools.
 _EXPECTED_PARITY: dict[str, tuple[str, str]] = {}
 
 _bare_agent = ("agent_type", "agent_role", "agent_identity", "model_config")
@@ -44,6 +46,7 @@ for _family, _rt, _create, _update in (
     ("schedule", RT_AGENT_SCHEDULES, "create", "update"),
     ("data_type", RT_AGENT_DATA_TYPES, "create", "update"),
     ("mcp_server", RT_INTEGRATION_MCP_HUB, "create", "update"),
+    ("decision_tool", RT_SYSTEM_DECISION_TOOLS, "create", "update"),
 ):
     _singular = {
         "skill": "skill",
@@ -55,6 +58,7 @@ for _family, _rt, _create, _update in (
         "schedule": "schedule",
         "data_type": "data_type",
         "mcp_server": "mcp_server",
+        "decision_tool": "decision_tool",
     }[_family]
     _plural = {
         "skill": "skills",
@@ -66,6 +70,7 @@ for _family, _rt, _create, _update in (
         "schedule": "schedules",
         "data_type": "data_types",
         "mcp_server": "mcp_servers",
+        "decision_tool": "decision_tools",
     }[_family]
     _EXPECTED_PARITY[f"create_{_singular}"] = (_rt, _create)
     _EXPECTED_PARITY[f"update_{_singular}"] = (_rt, _update)
@@ -77,8 +82,8 @@ def test_parity_map_is_exactly_the_expected_mapping() -> None:
     assert SystemToolRegistry.get_parity_map() == _EXPECTED_PARITY
 
 
-def test_parity_map_has_36_entries() -> None:
-    assert len(SystemToolRegistry.get_parity_map()) == 36
+def test_parity_map_has_40_entries() -> None:
+    assert len(SystemToolRegistry.get_parity_map()) == 40
 
 
 def test_get_parity_map_matches_get_management_tool_names() -> None:

@@ -3,7 +3,7 @@
 Covers the four durable-paused-turn knobs introduced for the resumable agent
 turn persistence change:
 
-* ``conversation_turn_resume_ttl_seconds`` (answerable window, default 900)
+* ``conversation_turn_resume_ttl_seconds`` (answerable window, default 86400)
 * ``conversation_turn_claim_ttl_seconds`` (claim lease, default 45)
 * ``conversation_turn_checkpoint_max_bytes`` (payload cap, default 2 MB)
 * ``conversation_turn_checkpoint_purge_after_seconds`` (purge horizon, 3600)
@@ -31,7 +31,7 @@ _ENV_VARS: dict[str, str] = {
 }
 
 _DEFAULTS: dict[str, int] = {
-    "conversation_turn_resume_ttl_seconds": 900,
+    "conversation_turn_resume_ttl_seconds": 86400,
     "conversation_turn_claim_ttl_seconds": 45,
     "conversation_turn_checkpoint_max_bytes": 2 * 1024 * 1024,
     "conversation_turn_checkpoint_purge_after_seconds": 3600,
@@ -73,8 +73,8 @@ class TestConversationTurnSettingDefaults:
         for field_name, expected in _DEFAULTS.items():
             assert getattr(settings, field_name) == expected, field_name
 
-    def test_resume_ttl_default_is_fifteen_minutes(self) -> None:
-        assert Settings().conversation_turn_resume_ttl_seconds == 900
+    def test_resume_ttl_default_is_twenty_four_hours(self) -> None:
+        assert Settings().conversation_turn_resume_ttl_seconds == 86400
 
 
 class TestConversationTurnSettingEnvResolution:

@@ -4,9 +4,9 @@
 
 ## Overview
 
-This page covers the agent-editing surfaces: role/identity/type/model-configuration pages, the **Agent Management Panel** (the single editing surface for agent composition), the agent type details dialog, the implementation/optimized plan views, the Optimize action, guardrail configuration, the API-key UI, and the single-surface skill tool-binding editor.
+This page covers the agent-editing surfaces: role/identity/type/model-configuration pages, the **Agent Management Panel** (the single editing surface for agent composition), the agent type details dialog, the implementation/optimized plan views, the Optimize action, guardrail configuration, the data-type contract editor and preview, the structured launch form, the API-key UI, and the single-surface skill tool-binding editor.
 
-All editing state is client-side React Query cache plus the panel's draft composition; the backend contract is the agent-type create/update endpoint (structured 409/422 binding errors). Plan generation is explicit only — there is no implicit generation on save.
+All editing state is client-side React Query cache plus the panel's draft composition; the backend contract is the agent-type create/update endpoint (structured 409/422 binding errors). Plan generation is explicit only — there is no implicit generation on save. Data-type mutations invalidate both the data-type and agent-type caches because the same definition drives the editor, the in-dialog contract preview and the structured input form.
 
 ---
 
@@ -31,7 +31,7 @@ Unified composition page at `/agents/panel`. Three regions — agent list sideba
 | Component | Description |
 |-----------|-------------|
 | `AgentManagementPanelPage` | Panel page: layout, selection, header card (create dialog + delete confirm), property-bar wiring, assign-existing picker routing |
-| `AgentPropertiesSection` | Property-bar "Properties" section: name (slug validation), description, system instruction, full guardrail set — draft-only edits |
+| `AgentPropertiesSection` | Property-bar "Properties" section: name (slug validation), description, system instruction, full guardrail set — draft-only edits; the Max Delegation Depth input has no numeric ceiling |
 | `AgentListSidebar` | Agent list with client-side search/filter and selection state |
 | `EquipmentSlots` / `EQUIPMENT_SLOT_DEFINITIONS` | Seven permission-gated slots (role, identity, skills, SOPs, input data type, output data type, model); dashed placeholders, locked conversational output slot, 403 explanations |
 | `dataTypeToInputSchema` | Maps a data type's fields to the input slot's JSON schema |
@@ -69,7 +69,10 @@ Unified composition page at `/agents/panel`. Three regions — agent list sideba
 | `AgentOptimizeAction` | One-shot Optimize trigger: self-hides for conversational agents, disabled with the localized backend reason, failures surface as a snackbar |
 | `OptimizationHelpDialog` | Interaction-model help (runs as this agent, replay-only, live test needs approval, ask-and-stop) |
 | `ScriptViewDialog` | Inline python_source/description/version viewer |
-| `AgentJobLaunchDialog` | Dynamic input form per `input_type`; execution-only (no optimization opt-in, no plan generation) |
+| `AgentJobLaunchDialog` | Launch surface: renders the structured input form when an input contract exists and the required description-labelled textarea for `input_type = 'text'` agents; execution-only (no optimization opt-in, no plan generation) |
+| `StructuredInputForm` | Contract-derived launch form: nested child groups, repeatable list rows, typed controls (multiline textarea for text fields), field name and description, field-level validation; `validateStructuredInput` pre-validates client-side with the server authoritative |
+| `ContractSchemaPreview` | Read-only input/output contract preview inside the agent type dialog (one child level, list markers), updating on selection change |
+| Data type editor | `DataTypeFormDialog` with guided and schema-source tabs over one definition, live resolved preview, list toggle, child picker and non-representable banner; `DataTypeSchemaSourceEditor` for paste/validate/apply |
 | `AgentExecutionsDialog` / `AgentExecutionDetailsDialog` | Dialog wrappers for the execution list and a single execution (Execution / Result / Conversation History tabs) |
 
 ## Guardrails, API keys and skill bindings
@@ -82,6 +85,9 @@ Unified composition page at `/agents/panel`. Three regions — agent list sideba
 | `ApiKeyListPage` / `CreateApiKeyDialog` / `RevokeApiKeyDialog` / `useApiKeys` / API-key API functions and types | API key management UI |
 | `SkillEditor` (`selectedToolIds`, `buildSkillToolEntries`, `groupToolEntries`) | Single binding surface: grouped list is both display and editor; explicit unbind; referenced `cc` entries pinned read-only and never dropped on save |
 | `SkillListPage` tool column | "N tools" count with tooltip and an explicit "No tools bound" chip |
+| `OutputTypeResultTab` | Envelope-driven result rendering with a visible declared result type badge; typed payloads render structurally, text as markdown, validation failure shows the recorded verdict with raw fallback |
+| `TypedOutputRenderer` / `MarkdownRenderer` | Structural typed rendering (list/child aware) and markdown rendering for text results |
+| `DataTypesPage` / `AgentOutputsPage` / `AgentOutputDetailDrawer` / `ResultRepositoryPage` | Registry and result pages with result-type/validation columns, filters, consumer warnings and envelope-backed detail rendering |
 
 ---
 
@@ -93,7 +99,7 @@ Unified composition page at `/agents/panel`. Three regions — agent list sideba
 |--------|------|-------------|------|
 | `AgentRoleListPage` / `AgentRoleDialog` / `AssignIdentitiesToRoleDialog` | components | Role list, editor and bulk assignment | `frontend/src/pages/agents/AgentRoleListPage.tsx`, `frontend/src/components/agents/AgentRoleDialog.tsx`, `frontend/src/pages/agents/AssignIdentitiesToRoleDialog.tsx` |
 | `AgentIdentityListPage` / `AgentIdentityDialog` / `AssignRolesToIdentityDialog` / `AgentOAuthCallbackPage` | components | Identity list/editor, role assignment, OAuth popup callback | `frontend/src/pages/agents/AgentIdentityListPage.tsx`, `frontend/src/components/agents/AgentIdentityDialog.tsx`, `frontend/src/pages/agents/AssignRolesToIdentityDialog.tsx`, `frontend/src/pages/agents/AgentOAuthCallbackPage.tsx` |
-| `AgentTypeForm` / `AgentTypeFormValues` / `defaultAgentTypeFormValues` | component / interface / constant | Shared controlled agent create form (bindings, guardrails, validation) | `frontend/src/pages/agents/AgentTypeForm.tsx` |
+| `AgentTypeForm` / `AgentTypeFormValues` / `defaultAgentTypeFormValues` | component / interface / constant | Shared controlled agent create form (bindings, guardrails, input data-type slot, Typed/Text result type, contract invariants, validation); no delegation-depth ceiling | `frontend/src/pages/agents/AgentTypeForm.tsx` |
 | `AgentManagementPage` | page | Agent types table, row dialog, Role/Identity columns, Launch + Optimize actions | `frontend/src/pages/agents/AgentManagementPage.tsx` |
 | `AgentInstanceDashboardPage` | page | Execution list with filters and dialog open | `frontend/src/pages/agents/AgentInstanceDashboardPage.tsx` |
 | `ModelConfigListPage` / `ModelConfigDialog` | components | Model configuration CRUD | `frontend/src/pages/agents/ModelConfigListPage.tsx`, `frontend/src/components/agents/ModelConfigDialog.tsx` |
@@ -136,7 +142,12 @@ Unified composition page at `/agents/panel`. Three regions — agent list sideba
 | `AgentOptimizedPlanTab` | component | Optimized Plan tab + optimizer entry | `frontend/src/components/agents/AgentOptimizedPlanTab.tsx` |
 | `AgentOptimizeAction` | component | One-shot Optimize trigger | `frontend/src/components/agents/AgentOptimizeAction.tsx` |
 | `OptimizationHelpDialog` / `ScriptViewDialog` | components | Help and script viewer | `frontend/src/components/agents/OptimizationHelpDialog.tsx`, `ScriptViewDialog.tsx` |
-| `AgentJobLaunchDialog` | component | Execution-only launch dialog | `frontend/src/pages/agents/AgentJobLaunchDialog.tsx` |
+| `AgentJobLaunchDialog` / `StructuredInputForm` / `validateStructuredInput` | components / function | Execution-only launch dialog; contract-derived form (child groups, list rows, typed controls) with client-side pre-validation | `frontend/src/pages/agents/AgentJobLaunchDialog.tsx`, `frontend/src/components/agents/StructuredInputForm.tsx` |
+| `ContractSchemaPreview` / `DataTypeFormDialog` / `DataTypeSchemaSourceEditor` | components | In-dialog contract preview and the guided/source data-type editor | `frontend/src/components/agents/ContractSchemaPreview.tsx`, `DataTypeFormDialog.tsx`, `DataTypeSchemaSourceEditor.tsx` |
+| `dataTypeContract` / `resultContract` helpers | functions | Guided↔canonical projection, preview rows, child eligibility; displayed result type resolution and badges | `frontend/src/utils/dataTypeContract.ts`, `frontend/src/utils/resultContract.ts` |
+| `OutputTypeResultTab` / `TypedOutputRenderer` / `extractResultText` / `normalizeRawOutput` | components / functions | Envelope-driven result rendering, structural typed output, text extraction and raw fallback | `frontend/src/components/executions/OutputTypeResultTab.tsx`, `TypedOutputRenderer.tsx` |
+| `normaliseStoredResultType` | function | Legacy stored-value adaptation (`auto`/`markdown`/`json` → text) shared by the form and panel draft | `frontend/src/components/agents/agentTypeToDraftComposition.ts` |
+| `isDirectChildPeekEntry` / `filterDirectChildPeekEntries` / `isDelegationToolEntry` / `isDelegationToolName` | functions | Pure direct-child peek filter excluding delegation lifecycle and delegation tool entries | `frontend/src/services/delegationPeek.ts` |
 | `AgentExecutionsDialog` / `AgentExecutionDetailsDialog` / `AgentRoleViewDialog` / `AgentIdentityViewDialog` | components | Dialog wrappers and read-only entity views | `frontend/src/components/agents/` |
 | `useAgentTypes` / `useAgentType` / `useDeleteAgentType` | hooks | Agent type queries and delete mutation | `frontend/src/hooks/useAgentTypes.ts` |
 | `useOptimizationGate` | hook | Gate read, polling rules, localized reason helpers | `frontend/src/hooks/useOptimizationGate.ts` |
@@ -146,8 +157,8 @@ Unified composition page at `/agents/panel`. Three regions — agent list sideba
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `LogPresenter` / `presentLog` | service / function | Execution log → structured summary/steps/raw | `frontend/src/services/LogPresenter.ts` |
-| `LogViewer` / `LogSummaryPanel` / `WorkingStepsPanel` / `RawLogToggle` | components | Execution log surfaces | `frontend/src/components/executions/LogViewer.tsx`, `LogSummaryPanel.tsx`, `WorkingStepsPanel.tsx`, `RawLogToggle.tsx` |
+| `LogPresenter` / `presentLog` | service / function | Execution log → structured summary/steps/raw; guardrail usage incl. current and maximum delegation depth from logged configuration values | `frontend/src/services/LogPresenter.ts` |
+| `LogViewer` / `LogSummaryPanel` / `WorkingStepsPanel` / `RawLogToggle` | components | Execution log surfaces; the delegation card uses the pure direct-child peek filter while drill-in remains unfiltered | `frontend/src/components/executions/LogViewer.tsx`, `LogSummaryPanel.tsx`, `WorkingStepsPanel.tsx`, `RawLogToggle.tsx` |
 | `useExecutionLogs` / `useSessionExecutionLogStream` | hooks | Log pull and live stream | `frontend/src/hooks/useExecutionLogs.ts`, `useSessionExecutionLogStream.ts` |
 | `ApiKeyListPage` / `CreateApiKeyDialog` / `RevokeApiKeyDialog` | components | API key management | `frontend/src/pages/api-keys/ApiKeyListPage.tsx`, `CreateApiKeyDialog.tsx`, `RevokeApiKeyDialog.tsx` |
 | `useApiKeys` / `fetchApiKeys` / `createApiKey` / `revokeApiKey` / `fetchIdentitiesWithRoles` | hook / functions | API key data layer | `frontend/src/hooks/useApiKeys.ts`, `frontend/src/api/apiKeysApi.ts` |
@@ -164,4 +175,6 @@ Unified composition page at `/agents/panel`. Three regions — agent list sideba
 | `AgentOptimizedPlanTab.test.tsx` / `AgentOptimizedPlanTab.optimizerEntry.test.tsx` / `PlanStepTree.test.tsx` | tests | Plan/optimizer UI states and optimizer entry | `frontend/src/__tests__/AgentOptimizedPlanTab.test.tsx`, `AgentOptimizedPlanTab.optimizerEntry.test.tsx`, `PlanStepTree.test.tsx` |
 | `AgentManagementPanelPage.test.tsx` / `AgentManagementPage.test.tsx` / `AgentTypeForm.test.tsx` / `AgentRoleDialog.test.tsx` / `AgentTypeDetailsDialog.test.tsx` | tests | Panel, table, form, role and dialog regressions | `frontend/src/__tests__/` |
 | `PanelTopologyCanvas.test.tsx` / `TopologyDiagramRenderer.test.tsx` / `agentTypeToDraftComposition.test.ts` | tests | Pending vs missing vs empty, font cap, adapter purity | `frontend/src/__tests__/` |
+| `delegationPeek.test.ts` / `delegationDepthInputs.test.tsx` / `WorkingStepsPanel.test.tsx` / `LogPresenter.test.ts` | tests | Pure peek filter, depth inputs above the former ceiling, peek and drill-in behaviour, configured maximum depth display | `frontend/src/__tests__/` |
+| `OutputTypeResultTab.test.tsx` / `AgentTypeForm` contract coverage / `ContractSchemaPreview` coverage | tests | Envelope-driven result rendering, input-contract and result-type invariants, contract preview | `frontend/src/__tests__/` |
 | `agent-management-panel-topology.spec.ts` / `agent-type-preview-topology.spec.ts` / `agent-type-bindings*.spec.ts` | E2E tests | Panel/preview parity, contract slots, binding flows | `e2e/tests/` |

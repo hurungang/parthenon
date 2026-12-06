@@ -35,7 +35,8 @@ The [MCP Demo App](mcp-demo-app.md) airline booking scenario is exercised throug
 - **Session Type**: Either traditional (named session) or passthrough (direct agent identity propagation to MCP server)
 - **Identity-Role Validation**: Ensuring only authorized identities perform actions
 - **Execution Logging**: Capturing system instructions and user prompts for audit
-- **Delegation Depth Limit**: Non-conversational agent delegation is limited to 1 level — delegated sub-agents cannot further delegate; attempts are blocked and recorded in execution logs
+- **Delegation Depth Limit**: Delegation depth is bounded solely by each agent type's configured Max Delegation Depth, for conversational and task agent types alike; an attempt beyond the configured limit is blocked and recorded in the execution log. This is configuration-driven and separate from recursion/cycle prevention
+- **Declared Result Type**: Every delivered result carries the same shape and declared result type (typed or text) that the product itself shows, so a caller never has to guess how a result is structured
 
 
 ## Acceptance Criteria
@@ -47,7 +48,8 @@ The [MCP Demo App](mcp-demo-app.md) airline booking scenario is exercised throug
 - All interactions, system instructions, and user prompts are auditable and accessible from the UI
 - Real-time updates are provided for conversational agents; asynchronous result delivery for task agents
 - Delegated intervention requests are routed from sub-agent sessions to the parent session — conversation UI for conversational agents, execution log view for non-conversational agents — without requiring direct database access from Agent Runtime, preserving service segregation
-- Non-conversational agent delegation is limited to 1 level; depth limit is enforced server-side at the Agent Runtime level
+- Non-conversational agent delegation is limited only by the agent type's configured Max Delegation Depth; a delegated task agent may delegate onward within that limit, and an attempt beyond it is blocked and recorded
+- Delegated hand-offs carry the delegated agent's declared result type, and delivered results use the same result shape (status, declared result type, payload, validation status) as the in-product experience
 
 ## Out of Scope
 - Direct database access or bypassing the gateway for agent execution

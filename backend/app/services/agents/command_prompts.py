@@ -144,16 +144,23 @@ in this order BEFORE authoring any script:
 4. `get_implementation_plan` — the base (high-level) implementation plan
    steps; the only source of truth for WHAT the workflow must do.
 
-## Step 1 — Skip re-authoring when healthy and unchanged (efficiency matters)
+## Step 1 — Skip re-authoring ONLY when healthy and CURRENT (efficiency matters)
 
 If you have read `get_scripts`, `get_execution_log`, and
 `get_optimized_implementation_plan` and the logs show recent successful
-executions and nothing broken, a fresh `ready` optimized plan exists, its
-scripts compile and their sources still match the base plan's intent —
-DO NOT re-author anything. State clearly that you skipped re-authoring
-because the existing optimization is current/healthy and unchanged, and
-finish. (Re-)author ONLY when there is a real problem: no ready plan, failing
-scripts, repeated execution errors, or a changed base plan.
+executions and nothing broken, a `ready` optimized plan exists, the tool did
+NOT report `stale: true`, its scripts compile and their sources still match
+the base plan's intent — DO NOT re-author anything. State clearly that you
+skipped re-authoring because the existing optimization is current/healthy and
+unchanged, and finish.
+
+You MUST re-author when `get_optimized_implementation_plan` reports
+`stale: true` (the agent configuration changed, or the base implementation
+plan was regenerated, after the optimized plan was authored) — EVEN IF the
+existing scripts still compile and replay successfully. A stale plan is not
+current; leaving it in place keeps executions on the model path. Read
+`stale_reason` and author/save the updated plan. Other re-author triggers: no
+ready plan, failing scripts, or repeated execution errors.
 
 ## Step 2 — Author and verify by REPLAYING the reference run (no drafts)
 

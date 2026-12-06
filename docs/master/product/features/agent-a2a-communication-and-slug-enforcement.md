@@ -30,6 +30,7 @@ This feature strengthens cross-agent collaboration by enabling reliable agent-to
 - Recursion-prone agent delegation configurations are **blocked before submission** with a clear user-visible error
 - **Recursion/dead-loop risk is validated at run initiation** and execution is prevented when risk conditions are detected
 - Validation outcomes are reflected in execution logs
+- **Depth limits and cycle detection are not the same check:** cycle and dead-loop prevention governs the shape of the delegation graph and is unchanged, while delegation depth is governed by each participating agent type's configured Max Delegation Depth and therefore varies by configuration
 
 ## Acceptance Criteria
 - A2A requests can target agents by agent type slug through the Communication Hub
@@ -40,6 +41,8 @@ This feature strengthens cross-agent collaboration by enabling reliable agent-to
 - Plan preview includes agent-delegation steps in both list and topology views
 - Non-slug values are rejected for agent type names, agent names, and MCP server names in create and update flows
 - **Recursive delegation risk is validated during agent create, update, and run flows; invalid configurations and dead-loop risks are blocked before execution**
+- Delegation depth follows each agent type's configured maximum and is enforced independently of cycle detection, so a chain may extend beyond one delegation level when the participating agent types allow it
+- A delegated hand-off carries the delegated agent's declared result type, so the requester can tell a parseable payload from free text
 
 ## Out of Scope
 - Dynamic slug allocation — slugs are assigned at registration and are immutable for the server's lifetime

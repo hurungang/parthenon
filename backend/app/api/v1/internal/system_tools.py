@@ -385,6 +385,17 @@ async def human_intervene_tool(
         agent_type_row = result_at.scalar_one_or_none()
         agent_type_name = agent_type_row.name if agent_type_row else "unknown"
 
+        # Confirmation validity window: the SAME tenant answerable-window as
+        # the durable resume record (default 24h). The UI renders a countdown
+        # and expires the card proactively at this instant.
+        from app.services.conversations.turn_resume_settings import (
+            resolve_resume_expiry,
+        )
+
+        confirmation_expires_at = await resolve_resume_expiry(
+            db, tenant_id=tenant_ctx.tenant_id
+        )
+
         request = await store.create_request(
             db=db,
             agent_session_id=_job_target.id if _job_target else None,
@@ -394,6 +405,7 @@ async def human_intervene_tool(
             choices=choices,
             conversation_session_id=conversation_session_id,
             delegation_depth=_delegation_depth,
+            expires_at=confirmation_expires_at,
             # Paused-turn idempotency key (resumable-agent-turn-persistence):
             # AR supplies it on the human_intervene call so the durable resume
             # record carries a key that stays stable across task replay and the
@@ -528,6 +540,11 @@ async def human_intervene_tool(
                         "choices": request_choices,
                         "agent_type": agent_type_name,
                         "delegation_depth": request_delegation_depth,
+                        "expires_at": (
+                            request.expires_at.isoformat()
+                            if request.expires_at
+                            else None
+                        ),
                     },
                 )
                 logger.info(

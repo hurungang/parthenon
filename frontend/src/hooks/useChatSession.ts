@@ -787,6 +787,9 @@ export function useChatSession(sessionId: string | null, convSessionId?: string 
             agent_type: data.agent_type,
             delegation_depth: data.delegation_depth ?? 0,
             conversation_session_id: data.conversation_session_id ?? '',
+            // Answerable-window deadline so the card can expire proactively
+            // (timer + periodic re-check) instead of only on click.
+            expires_at: typeof data.expires_at === 'string' ? data.expires_at : null,
             // Optimization live-test approvals carry the exact operation list +
             // expiry so the card renders identically after a reconnect.
             live_test: parseLiveTestApproval(data.live_test),

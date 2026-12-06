@@ -453,7 +453,7 @@ describe('AgentTypeDetailsDialog', () => {
     expect(mockApiPost).not.toHaveBeenCalledWith(
       '/agents/types/at-1/regenerate-plan',
       undefined,
-      { timeout: 180_000 },
+      { timeout: 240_000 },
     )
     // The legacy "no plan" placeholder from AgentPlanContent is not used here.
     expect(screen.queryByTestId('no-plan')).toBeNull()
@@ -605,7 +605,7 @@ describe('AgentTypeDetailsDialog', () => {
       expect(mockApiPost).toHaveBeenCalledWith(
         '/agents/types/at-1/regenerate-plan',
         undefined,
-        { timeout: 180_000 },
+        { timeout: 240_000 },
       )
     })
   })
@@ -1243,13 +1243,12 @@ describe('AgentTypeDetailsDialog', () => {
       fireEvent.click(screen.getByTestId('plan-regenerate'))
     })
 
-    const failed = await screen.findByTestId('plan-generation-failed')
-    expect(failed.textContent).toContain('agents.plan.generationFailedTitle')
+    const failed = await screen.findByTestId('plan-needs-attention')
+    expect(failed.textContent).toContain('agents.plan.needsAttentionTitle')
     expect(failed.textContent).toContain(
       'agents.optimize.gateReasons.authoring_model_not_enabled',
     )
     // The last successful plan stays visible — a failure never discards it.
-    expect(failed.textContent).toContain('agents.plan.generationFailedKept')
     expect(screen.getByTestId('plan-content')).toBeDefined()
     expect(screen.getByTestId('plan-generation-failed-system-config')).toBeDefined()
   })
@@ -1283,7 +1282,7 @@ describe('AgentTypeDetailsDialog', () => {
       expect(mockApiPost).toHaveBeenCalledWith(
         '/agents/types/at-1/regenerate-plan',
         undefined,
-        { timeout: 180_000 },
+        { timeout: 240_000 },
       )
     })
     // Dependent queries are invalidated so the plan renders without a reload.
@@ -1340,6 +1339,32 @@ describe('AgentTypeDetailsDialog', () => {
     expect(mockApiPost).not.toHaveBeenCalled()
   })
 
+  it('uses the server plan_stale flag when client-side definition dates are older than the plan', async () => {
+    mockAgentTypeData = {
+      ...MOCK_AGENT_TYPE,
+      input_type: 'typed',
+      plan: MOCK_PLAN,
+      plan_stale: true,
+    }
+    mockApiGet.mockImplementation(async () => ({ data: [] }))
+
+    const { AgentTypeDetailsDialog } = await import(
+      '../components/agents/AgentTypeDetailsDialog'
+    )
+    render(<AgentTypeDetailsDialog open agentTypeId="at-1" onClose={vi.fn()} />, { wrapper })
+
+    const tabs = screen.getAllByRole('tab')
+    await act(async () => {
+      fireEvent.click(tabs[2])
+    })
+
+    const banner = await screen.findByTestId('plan-needs-attention')
+    expect(banner.textContent).toContain('agents.plan.needsAttentionStale')
+    expect(screen.getByTestId('plan-status-chip').textContent).toBe(
+      'agents.plan.statusOutdated',
+    )
+  })
+
   it('flags a stale plan and only offers regeneration — never auto-generates', async () => {
     mockAgentTypeData = {
       ...MOCK_AGENT_TYPE,
@@ -1377,8 +1402,11 @@ describe('AgentTypeDetailsDialog', () => {
       fireEvent.click(tabs[2])
     })
 
-    const banner = await screen.findByTestId('stale-plan-banner')
-    expect(banner.textContent).toContain('This plan is older than the current role definition.')
+    const banner = await screen.findByTestId('plan-needs-attention')
+    expect(banner.textContent).toContain('agents.plan.needsAttentionStale')
+    expect(screen.getByTestId('plan-status-chip').textContent).toBe(
+      'agents.plan.statusOutdated',
+    )
     // Staleness only *offers* regeneration — nothing fires on its own.
     expect(screen.getByTestId('plan-regenerate')).toBeDefined()
     await act(async () => {

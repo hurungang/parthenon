@@ -45,10 +45,12 @@ class _FakeTransport:
         payload: dict[str, Any] | None = None,
         terminal_state: str | None = None,
         renew_status: str = "acquired",
+        renew_terminal_reason: str | None = None,
     ) -> None:
         self.conv_id: uuid.UUID | None = None
         self.claim_status = claim_status
         self.renew_status = renew_status
+        self.renew_terminal_reason = renew_terminal_reason
         self.payload = payload
         self.terminal_state = terminal_state
         self.saved_checkpoints: list[dict[str, Any]] = []
@@ -88,11 +90,14 @@ class _FakeTransport:
             status = self.claim_status
         if status == "terminal":
             record.state = self.terminal_state or "resolved"
+            record.is_terminal = True
             record.resume_outcome = (
                 "approved_applied"
                 if record.state == "resolved"
                 else "resume_failed"
             )
+            if self.claims > 1 and self.renew_terminal_reason:
+                record.terminal_reason_code = self.renew_terminal_reason
             return ResumeClaimRead(status="terminal", resume=record)
         if status == "not_found":
             return ResumeClaimRead(status="not_found")
@@ -363,6 +368,46 @@ async def test_claim_lost_mid_run_aborts_without_completing() -> None:
     assert outcome.reason == "resume_failed"
     assert transport.claims >= 2
     assert transport.completions == [], "a lost claim must never complete the turn"
+
+
+@pytest.mark.asyncio
+async def test_renewal_sees_superseded_on_re_pause_reports_paused_not_failed() -> None:
+    """A re-pause supersedes the resumed record; the renewal then sees a
+    terminal/superseded claim. That is NOT contention — the turn must finish
+    and report its new pause instead of a false ``resume_failed``."""
+    conv_id = uuid.uuid4()
+    transport = _FakeTransport(
+        payload=await _payload(conv_id),
+        renew_status="terminal",
+        renew_terminal_reason="superseded",
+    )
+    _FakeExecutor.delay_seconds = 0.2
+    _FakeExecutor.pause = ConversationTurnPause(
+        resume_id=str(uuid.uuid4()),
+        resume_key="rk-2",
+        intervene_request_id=str(uuid.uuid4()),
+        idempotency_key="idem-2",
+    )
+    service = ConversationTurnResumeService(
+        transport=transport,  # type: ignore[arg-type]
+        data_client=_FakeDataClient(),
+        instance_id="ar-test",
+        lease_seconds=3,
+        renew_interval_seconds=0.05,
+        executor_factory=_FakeExecutor,
+    )
+    try:
+        outcome = await service.resume(conv_id, {"approval_value": True})
+    finally:
+        _FakeExecutor.delay_seconds = 0.0
+        _FakeExecutor.pause = None
+
+    assert outcome.status == "resumed"
+    assert outcome.reason is None
+    assert outcome.pause is not None
+    assert outcome.pause.idempotency_key == "idem-2"
+    assert transport.claims >= 2
+    assert transport.completions == [], "a re-pause must not be marked unresumable"
 
 
 @pytest.mark.asyncio

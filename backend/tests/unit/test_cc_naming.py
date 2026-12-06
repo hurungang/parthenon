@@ -1,6 +1,6 @@
 """FIX-20261101-000319 — ``cc____`` namespace + Control Center MCP entity.
 
-The 36 management execution tools (create/update/list/get × 9 families) and
+The 40 management execution tools (create/update/list/get × 10 families) and
 the 4 management meta tools (invoke_management_tool, get_management_tool_schema,
 list_management_tools, search_assistant_knowledge) move to the dedicated
 ``cc____`` namespace (server slug ``cc``, the "Control Center" MCP entity).
@@ -24,7 +24,7 @@ from app.services.agents.tool_naming import (
     parse_tool_name,
 )
 
-_MANAGEMENT_EXECUTION_COUNT = 36  # 9 families × 4 verbs
+_MANAGEMENT_EXECUTION_COUNT = 40  # 10 families × 4 verbs
 _MANAGEMENT_META = {
     "invoke_management_tool",
     "get_management_tool_schema",

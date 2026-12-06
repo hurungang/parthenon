@@ -8,6 +8,8 @@ The hub also serves as the **mTLS gateway** for agent-to-tool calls. Every inbou
 
 The hub is also the **conversation transport**: it prepares/relays conversation turns, mirrors Agent Runtime status into persisted activity, dispatches an answered pause exactly once, relays paused-turn checkpoints to Control Center, and forwards an operator-approved live script test to Agent Runtime. It remains transport-only: no database, no persistence, no signing.
 
+For results, the hub is a **byte-identical envelope relay**: A2A delegation returns the child's Agent Result Envelope (including failures) to the parent, and the third-party gateway returns the same envelope-shaped result as the in-product read path. The hub stores nothing, inspects no payload semantics, and holds no contract state; shape detection for byte-identical relay is its only envelope awareness.
+
 ---
 
 ## Key Components
@@ -29,6 +31,8 @@ The hub is also the **conversation transport**: it prepares/relays conversation 
 | Tool naming & routing | Utilities in `tool_naming.py` (`is_system_tool`, `get_bare_tool_name`) and `tool_routing.py` (`_route_to_system_tool`, `_route_to_mcp_tool`) that route all tool calls from Agent Runtime using the unified `server____tool` naming convention. `system____*` calls are dispatched to internal system tool handlers (e.g., Notification Service, Human Intervene persistence); `<server>____*` calls are forwarded to the MCP Hub for external server proxying. |
 | `InterventionRouter` | New router that inspects suspend signals from Agent Runtime for `human_intervene` invocations containing a `conversation_session_id`. When detected, routes the intervention request to the connected WebSocket client of the parent conversation. Falls through to existing dashboard-based flow when `conversation_session_id` is absent. |
 | `InterventionQueue` | Per-conversation-session FIFO queue for pending intervention requests. Backed by database state for resilience across disconnects and service restarts. Delivers queued requests to UI in order as prior interventions are resolved or cancelled. |
+| A2A result relay | Waits for the delegated child result and forwards the envelope unchanged to the parent, including failure envelopes; stores/interprets nothing |
+| Integration gateway results | Third-party `submit`/`session` surface: forwards input to Control Center for contract validation before enqueue and returns the envelope-shaped result (status, declared result type, payload, validation status, error) on poll |
 
 ### Frontend
 
@@ -93,6 +97,8 @@ The hub is also the **conversation transport**: it prepares/relays conversation 
 | `trigger_agent_execution` | endpoint (extended) | Triggers Agent Runtime execution for queued or conversation work units and preserves guardrail stop metadata in forwarded payloads; CH execution preflight enforcement added via `enforce_execution_preflight` before execution (BLOCKED returns 422), warnings returned in `AgentExecuteResponse.warnings` | `backend/app/communication_hub/api/internal/agent_execute.py` |
 | `forward_resume_session` | endpoint | `POST /internal/agent/resume/{session_id}` — Forwards resume signal from Control Center to Agent Runtime with the operator's response value; restores suspended session | `backend/app/communication_hub/api/internal/agent_resume.py` |
 | `request_a2a` | endpoint | Creates agent-to-agent delegation requests through Control Center orchestration APIs while preserving delegated guardrail outcome metadata | `backend/app/communication_hub/api/a2a.py` |
+| `_wait_for_receiver_result` | function | Waits for the child result and forwards the envelope unchanged, including failures | `backend/app/communication_hub/api/a2a.py` |
+| `submit` / `get_session` / `get_config` | endpoints | Third-party typed submit (input forwarded for contract validation), envelope-shaped poll, and resolved input-contract config | `backend/app/communication_hub/api/integration_gateway.py` |
 | `disconnect_a2a` | endpoint | Closes linked A2A sessions and updates orchestration state via Control Center | `backend/app/communication_hub/api/a2a.py` |
 | `ApiKeyAuthMiddleware` | middleware | CH middleware detecting API keys (Bearer/query param), validating via CC, enriching request context | `backend/app/communication_hub/middleware/api_key_auth.py` |
 | `_extract_api_key` | function | Extracts API key from Authorization header or query parameter | `backend/app/communication_hub/middleware/api_key_auth.py` |
@@ -245,4 +251,5 @@ The hub carries the persisted-activity pipeline, the durable pause/resume relay,
 | `test_resume_router_dispatch` | test | Single dispatch / single outcome under duplicate answers; paused-stream handling | `backend/tests/communication_hub/test_resume_router_dispatch.py` |
 | `test_resume_activity_heartbeat` | test | Resumed-turn activity beats start and stop on success/failure | `backend/tests/communication_hub/test_resume_activity_heartbeat.py` |
 | `test_live_test_forwarding` | test | Live-test payload forwarded verbatim via `internal_httpx_client`; no identity material | `backend/tests/communication_hub/test_live_test_forwarding.py` |
+| `test_a2a_envelope_passthrough` | test | Completed and failed envelopes relayed byte-identical; pre-execution failure synthesises the envelope shape; structural assertions that the hub holds no database/contract state | `backend/tests/communication_hub/test_a2a_envelope_passthrough.py` |
 | `conversation-intervention.spec.ts` | E2E test | Conversational HITL round-trip (approval preview → response → resume) over the WS channel | `e2e/tests/conversation-intervention.spec.ts` |

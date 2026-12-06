@@ -176,16 +176,26 @@ async def validate_input_against_contract(
     if not fields:
         return snapshot  # a contract with no projected fields enforces nothing
 
-    # Only primitive guided fields are field-validated here; child-reference
-    # fields (type "child") carry nested object payloads the guided validator
-    # does not model, so they are not rejected as "unknown type".
-    from app.services.validation.schema_validation_service import VALID_FIELD_TYPES
+    # Child-reference fields (type "child", optionally lists) are validated
+    # too — one level deep — via a DB-backed child-fields resolver.
+    from app.services.validation.schema_validation_service import SchemaValidationService
 
-    fields = [f for f in fields if isinstance(f, dict) and f.get("type") in VALID_FIELD_TYPES]
-    if not fields:
-        return snapshot
+    def _resolve_child_fields(child_id: str) -> list[dict] | None:
+        child_row = input_contract_child_cache.get(child_id)
+        if child_row is None:
+            return None
+        return getattr(child_row, "fields", None) or []
 
-    validation = SchemaValidationService().validate(payload or {}, fields)
+    input_contract_child_cache: dict[str, Any] = {}
+    for f in fields:
+        if isinstance(f, dict) and f.get("type") == "child" and f.get("child_data_type_id"):
+            cid = str(f["child_data_type_id"])
+            if cid not in input_contract_child_cache:
+                input_contract_child_cache[cid] = await db.get(AgentDataType, uuid.UUID(cid))
+
+    validation = SchemaValidationService().validate(
+        payload or {}, fields, child_fields_resolver=_resolve_child_fields
+    )
     if validation.valid:
         return snapshot
 

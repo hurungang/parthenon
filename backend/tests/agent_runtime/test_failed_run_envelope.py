@@ -312,3 +312,98 @@ async def test_successful_run_persists_envelope_and_declared_type(
     assert args[0] is not None
     assert args[1] is envelope
     data_client.mark_session_failed.assert_not_awaited()
+
+
+def test_agent_job_flags_optimization_command_runs():
+    """List/detail surfaces can flag optimization sessions without the mission."""
+    from app.db.models.agents import AgentJob
+
+    assert AgentJob(input_data={"__command": "optimize-and-verify"}).is_optimization
+    assert not AgentJob(input_data={"message": "book a flight"}).is_optimization
+    assert not AgentJob(input_data=None).is_optimization
+
+
+@pytest.mark.asyncio
+async def test_command_run_never_validates_or_persists_business_output():
+    """An optimization run's final status report is NOT a business result."""
+    envelope = build_result_envelope(
+        status=EnvelopeStatus.completed,
+        result_type="typed",
+        result={"value": "optimization finished — plan is ready"},
+        contract={"data_type_id": str(uuid.uuid4()), "data_type_name": "out"},
+        producer=_loop_producer(
+            path=EnvelopeProducerPath.llm,
+            agent_type_id=uuid.uuid4(),
+            session_id=uuid.uuid4(),
+        ),
+    )
+    executor = AgentRuntimeExecutor()
+    data_client = AsyncMock()
+
+    await executor._persist_typed_output_from_envelope(
+        envelope=envelope,
+        context={"output_data_type_id": str(uuid.uuid4())},
+        job_data={
+            "agent_type_id": str(uuid.uuid4()),
+            "input_data": {"__command": "optimize-and-verify"},
+        },
+        session_id=uuid.uuid4(),
+        data_client=data_client,
+    )
+
+    data_client.validate_typed_output.assert_not_awaited()
+    data_client.persist_typed_output.assert_not_awaited()
+    assert envelope.validation_status.value == "not_applicable"
+
+
+def test_script_result_envelope_unwraps_the_script_result_wrapper():
+    """Scripts return {'result': value}; the envelope records the business value."""
+    from app.agent_runtime.scripts.dispatch import _script_result_envelope
+
+    envelope = _script_result_envelope(
+        snapshot=None,
+        result={"result": "hello from the script"},
+        agent_type_id=str(uuid.uuid4()),
+        session_id=str(uuid.uuid4()),
+        script_version_id=None,
+        plan_id=None,
+        telemetry={},
+    )
+
+    assert envelope.result == "hello from the script"
+
+
+@pytest.mark.asyncio
+async def test_shared_typed_output_persistence_creates_and_links_output():
+    """Both execution paths create the AgentOutput via one shared helper."""
+    from app.agent_runtime.typed_output import persist_typed_output_from_envelope
+
+    envelope = build_result_envelope(
+        status=EnvelopeStatus.completed,
+        result_type="typed",
+        result={"pnr": "ABC123"},
+        contract={"data_type_id": str(uuid.uuid4()), "data_type_name": "booking"},
+        producer=_loop_producer(
+            path=EnvelopeProducerPath.fully_scripted,
+            agent_type_id=uuid.uuid4(),
+            session_id=uuid.uuid4(),
+        ),
+    )
+    data_client = AsyncMock()
+    data_client.validate_typed_output = AsyncMock(
+        return_value={"valid": True, "errors": []}
+    )
+    data_client.persist_typed_output = AsyncMock(
+        return_value={"id": str(uuid.uuid4())}
+    )
+
+    await persist_typed_output_from_envelope(
+        envelope=envelope,
+        session_id=uuid.uuid4(),
+        agent_type_id=uuid.uuid4(),
+        data_client=data_client,
+    )
+
+    assert envelope.validation_status.value == "valid"
+    assert envelope.contract.typed_output_id is not None
+    data_client.persist_typed_output.assert_awaited_once()

@@ -843,34 +843,49 @@ function renumberSteps() {
 }
 
 // ═══════════════════════════════ AGENT TYPE MODAL ═══════════════════════════════
+/* Unified I/O contract (unified-agent-io-contract): input is one of
+   none | conversation | typed | text; result type is typed | text only.
+   Conversational agents expose no result selector (Text — automatic). */
+function agentInputTypeValue() {
+  var el = document.querySelector('input[name="agent-input-type"]:checked');
+  return el ? el.value : ((document.getElementById('agent-input-type-select') || {}).value || 'none');
+}
+
+function agentResultTypeValue() {
+  var el = document.querySelector('input[name="agent-result-type"]:checked');
+  return el ? el.value : ((document.getElementById('agent-output-type-select') || {}).value || 'text');
+}
+
 function toggleAgentTypeFields() {
-  var inputType = document.getElementById('agent-input-type-select').value;
-  document.getElementById('agent-sop-field').style.display = (inputType === 'none') ? 'block' : 'none';
-  document.getElementById('agent-input-schema-field').style.display = (inputType === 'typed') ? 'block' : 'none';
-  document.getElementById('agent-guardrail-conversation').style.display = (inputType === 'conversation') ? 'block' : 'none';
-  document.getElementById('agent-guardrail-non-conversation').style.display = (inputType === 'conversation') ? 'none' : 'block';
-  document.getElementById('agent-output-type-select').disabled = (inputType === 'conversation');
-  if (inputType === 'conversation') {
-    document.getElementById('agent-output-schema-field').style.display = 'none';
-    document.getElementById('agent-output-data-type-field').style.display = 'none';
+  var inputType = agentInputTypeValue();
+  var conversation = inputType === 'conversation';
+  function set(id, show) {
+    var el = document.getElementById(id);
+    if (el) el.style.display = show ? 'block' : 'none';
   }
+  set('agent-sop-field', inputType === 'none');
+  set('at-input-desc-field', inputType === 'text');
+  set('at-input-dt-field', inputType === 'typed');
+  set('at-result-type-field', !conversation);
+  set('at-conversation-note', conversation);
+  set('agent-guardrail-conversation', conversation);
+  set('agent-guardrail-non-conversation', !conversation);
+  if (conversation) {
+    var textRadio = document.querySelector('input[name="agent-result-type"][value="text"]');
+    if (textRadio) textRadio.checked = true;
+  }
+  toggleAgentOutputTypeFields();
 }
 
 function toggleAgentOutputTypeFields() {
-  var inputType = document.getElementById('agent-input-type-select').value;
-  var outputType = document.getElementById('agent-output-type-select').value;
-  document.getElementById('agent-output-schema-field').style.display = (inputType !== 'conversation' && outputType === 'typed') ? 'block' : 'none';
-  // ENHANCE-AGENT-OUTPUT-SYSTEM: show data type selector for typed output
-  var dtField = document.getElementById('agent-output-data-type-field');
-  if (dtField) dtField.style.display = (inputType !== 'conversation' && outputType === 'typed') ? 'block' : 'none';
-  // Show badge when a data type is selected
-  var sel = document.getElementById('agent-output-data-type-select');
-  var badge = document.getElementById('atSelectedDtBadge');
-  var nameSpan = document.getElementById('atSelectedDtName');
-  if (sel && badge && nameSpan) {
-    if (sel.value) { nameSpan.textContent = sel.value; badge.style.display = ''; }
-    else badge.style.display = 'none';
-  }
+  var showOut = agentInputTypeValue() !== 'conversation' && agentResultTypeValue() === 'typed';
+  ['agent-output-data-type-field', 'at-output-dt-field'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.style.display = showOut ? 'block' : 'none';
+  });
+  var legacyOut = document.getElementById('agent-output-schema-field');
+  if (legacyOut) legacyOut.style.display = 'none';
+  if (typeof atUpdateContractPreview === 'function') atUpdateContractPreview();
 }
 
 // ═══════════════════════════════ SCHEDULES ═══════════════════════════════
@@ -1581,6 +1596,11 @@ function exSwitchTab(tab, btn) {
   if (btn) btn.classList.add('active');
   var target = document.getElementById('exec-tab-' + tab);
   if (target) target.classList.add('active');
+  // The log tab always opens at the parent level — drill-in is per viewing.
+  if (tab === 'logs') {
+    var p = document.getElementById('ex-log-parent'), c = document.getElementById('ex-log-child');
+    if (p && c) { p.style.display = ''; c.style.display = 'none'; }
+  }
 }
 window.exSwitchTab = exSwitchTab;
 
@@ -2041,8 +2061,8 @@ function protoBoot() {
   try { if (typeof schedRender === 'function' && document.getElementById('sched-rows')) schedRender(); } catch (e) {}
   try { if (typeof dvResetChatPrototype === 'function' && document.getElementById('chat-messages')) dvResetChatPrototype(); } catch (e) {}
   try { if (typeof dvResetExecutionStream === 'function' && document.getElementById('chat-messages')) dvResetExecutionStream(); } catch (e) {}
-  try { if (typeof toggleAgentTypeFields === 'function' && document.getElementById('agent-input-type')) toggleAgentTypeFields(); } catch (e) {}
-  try { if (typeof toggleAgentOutputTypeFields === 'function' && document.getElementById('agent-input-type')) toggleAgentOutputTypeFields(); } catch (e) {}
+  try { if (typeof toggleAgentTypeFields === 'function' && document.querySelector('input[name="agent-input-type"]')) toggleAgentTypeFields(); } catch (e) {}
+  try { if (typeof toggleAgentOutputTypeFields === 'function' && document.querySelector('input[name="agent-input-type"]')) toggleAgentOutputTypeFields(); } catch (e) {}
   try { if (typeof mcRenderTable === 'function' && document.getElementById('mc-table-body')) mcRenderTable(); } catch (e) {}
   try { if (typeof updateSecurityAuditWsUrl === 'function' && document.getElementById('sa-ws-url')) updateSecurityAuditWsUrl(); } catch (e) {}
 }

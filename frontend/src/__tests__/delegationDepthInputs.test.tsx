@@ -103,7 +103,10 @@ describe('Max Delegation Depth configuration inputs', () => {
       { wrapper },
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /agents\.types\.guardrails\.title/ }))
+    // The form waits for its data-type catalogue before rendering sections.
+    fireEvent.click(
+      await screen.findByRole('button', { name: /agents\.types\.guardrails\.title/ }),
+    )
 
     const input = screen.getByRole('spinbutton', {
       name: 'agents.types.guardrails.maxDelegationDepth',
@@ -128,7 +131,10 @@ describe('Max Delegation Depth configuration inputs', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
-    fireEvent.click(screen.getByRole('button', { name: /agents\.types\.guardrails\.title/ }))
+    // The form waits for its data-type catalogue before rendering sections.
+    fireEvent.click(
+      await screen.findByRole('button', { name: /agents\.types\.guardrails\.title/ }),
+    )
 
     const input = screen.getByRole('spinbutton', {
       name: 'agents.types.guardrails.maxDelegationDepth',
@@ -146,7 +152,10 @@ describe('Max Delegation Depth configuration inputs', () => {
       <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
       { wrapper },
     )
-    fireEvent.click(screen.getByRole('button', { name: /agents\.types\.guardrails\.title/ }))
+    // The form waits for its data-type catalogue before rendering sections.
+    fireEvent.click(
+      await screen.findByRole('button', { name: /agents\.types\.guardrails\.title/ }),
+    )
 
     const iterations = screen.getByRole('spinbutton', {
       name: 'agents.types.guardrails.maxIterations',

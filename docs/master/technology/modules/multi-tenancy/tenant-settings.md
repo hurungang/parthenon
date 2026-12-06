@@ -19,7 +19,7 @@ Two settings stores exist and the distinction is structural:
 |-----|--------------|---------|
 | `workflow_generation_model_id` | agents (authoring) | The workspace **authoring model** used for Skill/SOP workflow generation, base-plan generation and optimization-plan generation |
 | `optimizer_model_id` | agents (optimizer) | Optional dedicated model for the optimization conversation; unset inherits the authoring model |
-| `conversation_turn_resume_ttl_seconds` | conversations | The answerable window for a paused conversational turn (default 900 s, clamped ≥ 30); exposed in the tenant settings API |
+| `conversation_turn_resume_ttl_seconds` | conversations | The answerable window for a paused conversational turn (default 86400 s (24 hours), clamped ≥ 30); exposed in the tenant settings API |
 
 The Control Center Assistant model is **not** a tenant setting row: it is stored per tenant on the assistant `AgentType.model_id` and configured via `/agents/model-configs/assistant-model` (see [agents — assistant](../agents/assistant.md)).
 
@@ -49,7 +49,7 @@ The Control Center Assistant model is **not** a tenant setting row: it is stored
 | Base plan generation | Authoring model | `412 plan_generation_unavailable`; no plan write, serving versions not retired |
 | Optimization plan generation (command or conversation) | Authoring model, then the optimizer model when explicitly set | Structured error; executes on no substitute model |
 | Optimization conversation context | Optimizer model → authoring fallback | `412 optimizer_model_unavailable`; fail closed |
-| Paused conversational turns | Resume TTL | Platform default (900 s) when the tenant has no override |
+| Paused conversational turns | Resume TTL | Platform default (86400 s / 24 hours) when the tenant has no override |
 | Checkpoint payload expiry | Resume TTL (live record window) | Payload cannot outlive or predecease the answer window |
 
 ## Rollout notes
@@ -72,7 +72,7 @@ The store is additive: `tenant_settings` was created by one migration and every 
 | `OPTIMIZER_MODEL_KEY` / `OptimizerModelState` / `OptimizerModelNotConfigured` | constants / types / exception | Optimizer model setting and state | `backend/app/services/agents/optimizer_model_settings.py` |
 | `get_optimizer_model_state` / `require_optimizer_model` / `get_optimizer_model_id` / `set_optimizer_model_id` / `REASON_OPTIMIZER_MODEL_NOT_CONFIGURED` / `REASON_OPTIMIZER_MODEL_NOT_ENABLED` | functions / constants | Explicit → authoring resolution; no agent-model fallback; CC-only module | `backend/app/services/agents/optimizer_model_settings.py` |
 | `resolve_resume_ttl_seconds` / `resolve_resume_expiry` / `set_resume_ttl_seconds` | functions | Tenant policy read (coerce/clamp), expiry computation, persistence | `backend/app/services/conversations/turn_resume_settings.py` |
-| `conversation_turn_resume_ttl_seconds` | settings field | Platform default (900 s) used when the tenant has no override | `backend/app/core/config.py` |
+| `conversation_turn_resume_ttl_seconds` | settings field | Platform default (86400 s / 24 hours) used when the tenant has no override | `backend/app/core/config.py` |
 | `TenantSettingsRead` / `TenantSettingsUpdate` | schemas | Tenant settings API; exposes/accepts the resume TTL (`ge=30`, 422 below) | `backend/app/api/v1/tenant.py` |
 | `SystemConfigPage` model selectors | component | Workspace-scoped authoring and optimizer model selection through the existing REST contracts | `frontend/src/pages/system/SystemConfigPage.tsx` |
 | tenant API typing | module | `conversation_turn_resume_ttl_seconds` field (API-only; no UI control) | `frontend/src/api/tenantApi.ts` |

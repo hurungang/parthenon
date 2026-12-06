@@ -41,7 +41,7 @@ Route Warning alerts to the operations on-call channel. Route Critical alerts to
 | `GuardrailStopRateSpike` | `guardrail_stop_total` above baseline for 5 min | Warning | Check stop reasons by `agent_type` and `execution_mode`; confirm no workflow rollout regression |
 | `CycleBlockSurge` | `guardrail_cycle_block_total` above baseline for 5 min | Warning | Follow [runbooks/agent-execution-guardrails.md](runbooks/agent-execution-guardrails.md) cycle triage and isolate recursive delegation paths |
 | `TimeoutRegression` | `guardrail_timeout_limit_hit_total` above baseline for 10 min | Warning | Correlate with LLM and MCP latency; validate timeout policy thresholds |
-| `DelegationBudgetExhaustion` | `guardrail_delegation_budget_hit_total` above baseline for 5 min | Warning | Validate delegation depth and delegated-step budgets for affected agent types |
+| `DelegationBudgetExhaustion` | `guardrail_delegation_budget_hit_total` above baseline for 5 min | Warning | For `limit_type=depth`, first check the affected agent type's configured Max Delegation Depth (treat a single-agent-type rise as a configuration review); also validate delegated-step budgets |
 | `ConversationalTokenVisibilityGap` | `guardrail_conversational_token_usage_snapshot_total = 0` while conversational sessions are active for 5 min | Critical | Treat as observability gap; verify conversational token snapshot event flow immediately |
 | `ConversationalTokenHardStopDetected` | conversational terminal sessions classified with token-budget stop reason for 2 min | Critical | Treat as policy regression; validate execution-mode branch and continuation behavior |
 | `TokenFallbackOveruse` | `guardrail_token_fallback_applied_total` above baseline for 15 min | Warning | Review provider capability mapping and fallback policy usage |
@@ -102,7 +102,7 @@ These counters are new with the conversational-durability changes and are **log-
 | Alert Name | Condition | Severity | Action |
 |------------|-----------|----------|--------|
 | `IntegrationRateLimitedSpike` | `rate(integration.request_total{outcome="rate_limited"})` sustained above baseline for 10 min | Warning | Identify the tripping client; raise its rate limit or split load across clients (see [runbooks/third-party-agent-integration.md](runbooks/third-party-agent-integration.md)) |
-| `IntegrationCredentialRejections` | `rate(integration.request_total{outcome=~"invalid_credential|revoked_credential"}) > 0` for 10 min | Warning | Stale/rotated consumer credential or probing attempt; verify consumer holds the current credential |
+| `IntegrationCredentialRejections` | `rate(integration.request_total{outcome=~"invalid_credential\|revoked_credential"}) > 0` for 10 min | Warning | Stale/rotated consumer credential or probing attempt; verify consumer holds the current credential |
 | `IntegrationErrorRateHigh` | `error` outcome > 5% per client for 5 min | Warning | Inspect CH/AR logs for the affected client and agent type; correlate with guardrail/timeout metrics |
 | `IntegrationPublicExposureGrowth` | publishable-client exposure count increases unexpectedly | Warning | Audit newly created publishable clients; confirm intentional public exposure |
 

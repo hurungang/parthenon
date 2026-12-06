@@ -18,7 +18,6 @@ generation. A failed attempt preserves the last successful plan.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import uuid
@@ -39,6 +38,11 @@ from app.services.agents.workflow_generation_settings import (
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
+
+#: Bound for ONE authoring call. The provider routinely takes 2-3 minutes for
+#: the full composition prompt, so a 180s bound produced spurious timeouts.
+#: The frontend uses the matching client timeout.
+PLAN_GENERATION_TIMEOUT_SECONDS = 240.0
 
 _topology_builder = TopologyBuilderService()
 
@@ -100,8 +104,6 @@ class PlanGenerationService:
                 "role_id": str(agent_type.role_id) if agent_type.role_id else "none",
             },
         ) as span:
-            config_hash = self._compute_config_hash(agent_type)
-
             try:
                 plan_steps, topology, fully_scripted = await self._do_generate(
                     agent_type, db, user_requirement=user_requirement
@@ -112,7 +114,10 @@ class PlanGenerationService:
                     topology=topology,
                     status=AgentPlanStatus.success,
                     error=None,
-                    config_hash=config_hash,
+                    # Plan staleness is push-stamped via config_changed_at;
+                    # the legacy hash is no longer computed (see
+                    # AgentConfigChangeService).
+                    config_hash=None,
                     db=db,
                     fully_scripted=fully_scripted,
                 )
@@ -150,7 +155,7 @@ class PlanGenerationService:
                 return await self._mark_failed(
                     agent_type_id=agent_type.id,
                     error=error_msg,
-                    config_hash=config_hash,
+                    config_hash=None,
                     db=db,
                 )
 
@@ -573,9 +578,18 @@ class PlanGenerationService:
         ]
 
         start = time.monotonic()
+        logger.info(
+            "LLM plan generation started for agent_type=%s "
+            "(authoring model=%s, timeout=%.0fs, prompt_chars=%d)",
+            agent_type.id,
+            authoring.model_id,
+            PLAN_GENERATION_TIMEOUT_SECONDS,
+            len(prompt),
+        )
         # Bound the call so a slow provider fails fast instead of hanging the
-        # regenerate request indefinitely (frontend uses the matching 180s
-        # client timeout).
+        # regenerate request indefinitely (frontend uses the matching client
+        # timeout). Bound with ``wait_for`` so a provider that never responds
+        # cannot pin the request forever.
         import asyncio
         try:
             response = await asyncio.wait_for(
@@ -585,13 +599,34 @@ class PlanGenerationService:
                     messages=messages,
                     max_tokens=8192,
                 ),
-                timeout=180.0,
+                timeout=PLAN_GENERATION_TIMEOUT_SECONDS,
             )
         except asyncio.TimeoutError as exc:
+            elapsed = time.monotonic() - start
+            logger.warning(
+                "LLM plan generation timed out after %.1fs for agent_type=%s "
+                "(authoring model=%s)",
+                elapsed,
+                agent_type.id,
+                authoring.model_id,
+            )
             raise RuntimeError(
-                "Plan generation timed out after 180s — the model did not "
+                f"Plan generation timed out after "
+                f"{PLAN_GENERATION_TIMEOUT_SECONDS:.0f}s — the model did not "
                 "respond. Check the model provider connectivity."
             ) from exc
+        except asyncio.CancelledError:
+            # The Regenerate HTTP request was aborted (client timeout/navigation).
+            # Leave a breadcrumb: without it the only trace is silence.
+            elapsed = time.monotonic() - start
+            logger.warning(
+                "LLM plan generation cancelled after %.1fs for agent_type=%s "
+                "(authoring model=%s) — client disconnected?",
+                elapsed,
+                agent_type.id,
+                authoring.model_id,
+            )
+            raise
         elapsed = time.monotonic() - start
 
         # Extract text from the response (provider-specific envelope)
@@ -887,80 +922,3 @@ class PlanGenerationService:
             fully_scripted=None,
             preserve_plan_on_failure=True,
         )
-
-    @staticmethod
-    def _compute_config_hash(
-        agent_type: AgentType,
-        data_type_stamps: list[str] | None = None,
-    ) -> str:
-        """Compute a deterministic hash of the agent configuration inputs.
-
-        ``data_type_stamps`` carries ``"<id>@<updated_at>"`` stamps for the
-        input/output data types the agent uses — a data type EDIT is a config
-        change and must invalidate previously generated plans.
-        """
-        from sqlalchemy.orm import attributes
-
-        state = attributes.instance_state(agent_type)
-
-        sop_binding_ids: list[str] = []
-        if "sop_bindings" not in state.unloaded:
-            sop_binding_ids = sorted(
-                str(b.sop_id) for b in agent_type.sop_bindings  # type: ignore[union-attr]
-            )
-
-        skill_binding_ids: list[str] = []
-        if "skill_bindings" not in state.unloaded:
-            skill_binding_ids = sorted(
-                str(b.skill_id) for b in agent_type.skill_bindings  # type: ignore[union-attr]
-            )
-        parts = [
-            str(agent_type.role_id or ""),
-            "|".join(sop_binding_ids),
-            "|".join(skill_binding_ids),
-            str(agent_type.system_instruction or ""),
-        ]
-        # Data-type usage participates in the signature ONLY when the agent
-        # actually references one — legacy agents without data-type contracts
-        # keep their previously generated plan hashes.
-        dt_parts = [
-            str(getattr(agent_type, "input_data_type_id", None) or ""),
-            str(getattr(agent_type, "output_data_type_id", None) or ""),
-            "|".join(sorted(data_type_stamps or [])),
-        ]
-        if any(dt_parts):
-            parts.extend(dt_parts)
-        raw = "|".join(parts)
-        return hashlib.sha256(raw.encode()).hexdigest()
-
-    @staticmethod
-    async def compute_config_signature(
-        db: Any,
-        agent_type: AgentType,
-    ) -> str:
-        """Current config signature, including referenced data-type versions.
-
-        Async (reads the referenced data types for their content stamps) —
-        used by the staleness gates: a signature that differs from a stored
-        ``agent_config_hash`` means the plan predates the latest change.
-        """
-        from sqlalchemy import select
-
-        from app.db.models.agent_data_type import AgentDataType
-
-        stamps: list[str] = []
-        dt_ids = [
-            dt_id
-            for dt_id in (
-                getattr(agent_type, "input_data_type_id", None),
-                getattr(agent_type, "output_data_type_id", None),
-            )
-            if dt_id
-        ]
-        if dt_ids:
-            rows = await db.execute(
-                select(AgentDataType).where(AgentDataType.id.in_(dt_ids))
-            )
-            for row in rows.scalars():
-                stamps.append(f"{row.id}@{row.updated_at.isoformat()}")
-        return PlanGenerationService._compute_config_hash(agent_type, stamps)

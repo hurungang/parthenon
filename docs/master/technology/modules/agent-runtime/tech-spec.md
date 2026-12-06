@@ -44,9 +44,13 @@ The Communication Hub's Name Resolver routes calls:
 
 **Reserved names**: `system` is the reserved server prefix for built-in platform tools. MCP server names must not contain `____`.
 
-## Explicit Result Saving
+## Explicit Result Saving and the Result Envelope
 
-The Agent Runtime does **not** automatically call a `save_result` tool at agent completion. Intermediate named saves go through the `system____save_data` tool; the final typed result is persisted by the runtime completion flow through Control Center (`save_output` / typed-output persistence). This keeps saved data intentional and traceable to a specific step while guaranteeing the singular final output.
+The Agent Runtime does **not** automatically call a `save_result` tool at agent completion. Intermediate named saves go through the `system____save_data` tool; the final result is normalised into the **Agent Result Envelope** by the shared, pure `io_contract` module and persisted through Control Center (`save_output` / typed-output persistence). This keeps saved data intentional and traceable to a specific step while guaranteeing one singular final result on every path — including scripted runs, delegated steps, conversational turns and failures.
+
+- **One normaliser, every path.** The LLM loop, the fully-scripted dispatcher, the delegation tool and the conversational turn builder all hand a raw outcome plus the resolved contract snapshot to the same envelope builder. Failures produce a failed envelope with an error category; no payload is synthesised.
+- **Contract snapshot.** The snapshot is obtained from Control Center at dispatch (declared result type, resolved input/output schema with one level of child expansion, data-type identity, scriptability verdict) and is immutable for the run. AR never re-resolves mid-run and never touches the datastore.
+- **Producer metadata and telemetry.** Guardrail usage, token usage and model identity travel in the envelope's producer block, not inside the business payload.
 
 **`ResultStore`** (`backend/app/services/results/store.py`): persistence point for legacy result records, called by the AR result-submit path.
 
@@ -75,6 +79,8 @@ Agent Runtime hosts the ONLY sandboxed script execution surface (full details: [
 | Script runner / dispatcher / fallback | `execute_python_source` (optional per-call sink), optimized-plan preference, `initial_context` binding, `sandbox_violation` / `resource_limit_exceeded` fallbacks |
 | Replay client | `ReplayToolClient` answers `tools.call` from the recorded transcript when `replay_required`; a miss is a typed error, never a live fallback |
 | AR script-tool endpoint | `POST /internal/script-tools/execute` — session-bound live client for `script____<name>`; replay client for verification |
+| Step contracts | `StepContract` / `BaseStep.input_contract` / `BaseStep.output_contract` attach declared per-step contracts at dispatch; `ContractMismatch` (enumerated `contract_mismatch` fallback trigger) routes a mismatch to the LLM path instead of failing the run |
+| Contract-aware dispatch | `run_session_script_first` checks each step/result against its declared contract, builds the session envelope (`producer.path = fully_scripted`) and preserves the fresh optimized-plan preference (`backend/app/agent_runtime/scripts/dispatch.py`, `backend/app/agent_runtime/scripts/schemas.py`, `backend/app/agent_runtime/scripts/runner.py`, `backend/app/agent_runtime/scripts/fallback.py`) |
 | Command toolset wiring | `_command_tool_schemas(command)` injects optimization tools; repeat-identical-tool-call guard enabled for command and optimization turns |
 
 ---
@@ -106,9 +112,13 @@ Agent Runtime hosts the ONLY sandboxed script execution surface (full details: [
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `ControlCenterCertificateMiddleware` | class | Validates service certificates on runtime control-plane requests and enforces internal trust boundary | `backend/app/agent_runtime/middleware.py` |
-| `ControlCenterDataClient` | class | Fetches plans, context, model config, and session state from Control Center internal data APIs | `backend/app/agent_runtime/data_client.py` |
-| `get_agent_context` | method | Loads effective context payload including guardrail policy snapshot before execution starts | `backend/app/agent_runtime/data_client.py` |
-| `mark_session_failed` | method | Persists terminal guardrail stop outcomes through Control Center session-status APIs | `backend/app/agent_runtime/data_client.py` |
+| `ControlCenterDataClient` | class | Fetches plans, context, model config, contract snapshot and session state from Control Center internal data APIs; holds no datastore access | `backend/app/agent_runtime/data_client.py` |
+| `ControlCenterDataClient.get_agent_context` | method | Loads the effective context payload including guardrail policy snapshot and contract snapshot before execution starts | `backend/app/agent_runtime/data_client.py` |
+| `ControlCenterDataClient.validate_typed_output` / `persist_typed_output` | methods | Calls payload validation (input and output) and persists the typed output record with its declared result type | `backend/app/agent_runtime/data_client.py` |
+| `ControlCenterDataClient.mark_session_completed` / `mark_session_failed` / `save_output` | methods | Report completion/failure with envelope facts and the envelope error block | `backend/app/agent_runtime/data_client.py` |
+| `snapshot_from_context` | function | Rebuilds the immutable `ContractSnapshot` carried on the agent-context payload (pure, AR-side) | `backend/app/services/agents/io_contract.py` |
+| `build_result_envelope` / `normalize_result_envelope` | functions | Normalise a raw outcome (or an already-shaped/legacy outcome) into the canonical envelope | `backend/app/services/agents/io_contract.py` |
+| `result_contract_mismatches` | function | Advisory shape check of a script step / final result against its declared type; returns field-level mismatch messages | `backend/app/services/agents/io_contract.py` |
 | `log_execution_event` | method | Emits structured guardrail decision events and runtime counter snapshots to execution logs | `backend/app/agent_runtime/data_client.py` |
 | `record_tool_call` | method | Fire-and-forget write of one tool execution (name, MCP slug, route type, status, duration, error) to `POST /internal/data/tool-calls`; failures are logged and swallowed, never breaking tool execution | `backend/app/agent_runtime/data_client.py` |
 | `_allow_insecure_internal_fallback` | function | Development-only opt-in guard; production/default behavior remains fail-closed for missing internal trust material | `backend/app/agent_runtime/data_client.py` |
@@ -149,19 +159,23 @@ Agent Runtime hosts the ONLY sandboxed script execution surface (full details: [
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `_run_task_loop_ar` | method | Task execution loop enforcing runtime guardrails such as iteration ceilings, delegated step budgets, timeout checks, and delegation depth limits | `backend/app/services/agents/runtime_executor.py` |
-| `execute_conversation_turn` | method | Conversation loop applying mode-aware token guardrail behavior, continuation semantics, and guardrail usage logging | `backend/app/services/agents/runtime_executor.py` |
-| Delegation Depth Guard | guardrail | Overrides `max_delegation_depth` to 1 for non-conversational agents; blocks sub-agent dispatch when `tree_depth + 1 > max_delegation_depth`; emits `delegation_depth_blocked` execution event | `backend/app/services/agents/runtime_executor.py` |
-| Delegation Status Events | emission | Emits `delegation_started` before sub-agent dispatch, `delegation_waiting` after dispatch (parent blocked), `delegation_failed` on dispatch/runtime error, and `delegation_resumed` on sub-agent completion — all for non-conversational delegation paths | `backend/app/services/agents/runtime_executor.py` |
+| `_run_task_loop_ar` | method | Task execution loop enforcing runtime guardrails: iteration ceilings, delegated-step budgets, timeout checks, the configured delegation maximum and the shared envelope normalisation | `backend/app/services/agents/runtime_executor.py` |
+| `execute_conversation_turn` | method | Conversation loop applying mode-aware token guardrail behavior, continuation semantics, guardrail usage logging, and the internal-only turn envelope | `backend/app/services/agents/runtime_executor.py` |
+| `_resolve_starting_delegation_depth` / `_build_guardrail_state` | functions / methods | Resolve the run's starting chain depth from the job's recorded depth (legacy input key fallback) and the configured maximum from the resolved policy/agent type; no input-type override or constant | `backend/app/services/agents/runtime_executor.py` |
+| Delegation Depth Guard | guardrail | Configuration-authoritative: blocks a task-loop hop whose next depth would exceed the configured maximum, and blocks a delegation-tool hop before dispatch when the current chain depth (deeper of tree and delegation depth) + 1 exceeds it; emits `delegation_depth_blocked` and returns a blocked result naming the configured maximum | `backend/app/services/agents/runtime_executor.py`, `backend/app/services/agents/langchain_tool_wrapper.py` |
+| Delegation Status Events | emission | Emits `delegation_started` before sub-agent dispatch, `delegation_waiting` after dispatch (parent blocked), `delegation_depth_blocked` on a blocked hop, `delegation_failed` on dispatch/runtime error, and `delegation_resumed` on sub-agent completion — all for non-conversational delegation paths | `backend/app/services/agents/runtime_executor.py`, `backend/app/services/agents/langchain_tool_wrapper.py` |
 | HITL Intervention in Delegation | routing | When a delegated sub-agent calls `human_intervene`, the intervention flows through CH's Task Delegation Event Router to the parent agent's execution log NDJSON stream; response resumes the sub-agent and emits `delegation_resumed` | `backend/app/services/agents/runtime_executor.py` |
-| Output Type Prompt Injection | system prompt | Injects output format instruction into system prompt based on `AgentType.output_type`: `markdown` → produce markdown output; `typed` → produce JSON matching `output_schema`; `auto` → no extra instruction | `backend/app/services/agents/runtime_executor.py` |
-| `_resolve_content_type` | method | Maps `output_type` value to MIME content type (`text/markdown` or `application/json`); used by `save_result` tool for ResultRecord persistence | `backend/app/services/agents/runtime_executor.py` |
+| Output contract injection | system prompt / structured output | Output instruction and the provider structured-output schema are derived from the resolved contract snapshot (declared result type + data type), not from the legacy free-text schema; legacy schemas remain readable but advisory | `backend/app/services/agents/runtime_executor.py`, `backend/app/services/agents/io_contract.py` |
+| `_resolve_content_type` | method | Derives content type from the declared result type (repository rule remains the single writer-facing decision) | `backend/app/services/agents/runtime_executor.py` |
 
 ### Segregation Audit Coverage
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `test_agent_runtime_has_no_ast_db_or_sqlalchemy_imports` | integration test | Guardrail test that fails if Agent Runtime introduces direct database/session imports | `backend/tests/integration/test_database_isolation.py` |
+| `test_delegation_depth_guard` / `test_guardrail_callback` | test modules | Configured-depth resolution, blocked-hop behaviour, callback depth semantics | `backend/tests/unit/test_delegation_depth_guard.py`, `backend/tests/unit/test_guardrail_callback.py` |
+| `test_runtime_output_envelope` / `test_failed_run_envelope` | test modules | One envelope shape per result type, telemetry placement, typed persistence, failure envelopes | `backend/tests/agent_runtime/test_runtime_output_envelope.py`, `test_failed_run_envelope.py` |
+| `test_script_step_contracts` | test module | Step contract attachment, mismatch fallback trigger, fully-scripted envelope | `backend/tests/agent_runtime/test_script_step_contracts.py` |
 | `test_make_client_without_cert_fails_closed_outside_dev_opt_in` | unit test | Ensures internal runtime/hub calls fail closed when certificate identity is unavailable in non-development profiles | `backend/tests/unit/test_control_center_comm_hub_client.py` |
 
 ---

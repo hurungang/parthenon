@@ -25,6 +25,7 @@ The Control Center Assistant is a built-in conversational assistant embedded in 
 
 - As a platform operator, I want to ask the assistant to create a skill or add an SOP, so that I can define agent capability without locating and filling in the right form.
 - As an agent builder, I want to ask the assistant to assemble a working agent type — model, identity or role, and skills — so that I end up with a functional agent rather than an empty shell.
+- As an agent builder, I want to define agent contracts conversationally — assign an input data type, choose typed or text output, or describe a data type with list and child fields — so that I can model my real input and result structures without hand-writing schemas.
 - As an operator, I want to ask the assistant to update a role, identity, model configuration, schedule, or MCP Hub connection, so that I can make changes without navigating the Agents menu.
 - As an operator, I want to ask the assistant what my current configuration is, so that I can verify state conversationally and trust it matches the UI.
 - As an operator, I want to see exactly what will change before anything is written, so that I can approve or reject with confidence.
@@ -46,7 +47,9 @@ The Control Center Assistant is a built-in conversational assistant embedded in 
 ### Create, Update & Read
 
 - A user can ask the assistant to create any in-scope resource; the created resource appears in its list/table with all field values correct.
-- **The assistant covers the full capability set of the web UI for every in-scope resource family.** Every field editable in the corresponding create or edit form can be set or changed conversationally — for example an agent type's role assignment, input and output definitions, output data type, system instruction, guardrails, and bindings, and an agent identity's role assignments.
+- **The assistant covers the full capability set of the web UI for every in-scope resource family.** Every field editable in the corresponding create or edit form can be set or changed conversationally — for example an agent type's role assignment, input contract, declared result type, output data type, system instruction, guardrails, and bindings, and an agent identity's role assignments.
+- **Data type management runs at parity with the expanded definition model.** The assistant can create and update a data type's full definition — field types (including multi-line text), field names and descriptions, list flags on any field, one level of child data type reference, and the schema source view's content — and a data type's dependents (agent types as input or output, decision tools, parent data types) are respected when it changes or is deleted.
+- **Agent-type tooling accepts the same contracts as the forms:** an input data type can be assigned, a declared result type of typed or text can be set, and the same invariants apply (typed requires a data type; a data type cannot be attached to text; conversational agent types carry no contract). A violation comes back as a specific, field-level message the assistant can correct on retry.
 - A user can ask the assistant to update or reconfigure an existing in-scope resource; changes are saved and visible in the corresponding list/table without a manual page reload, and related counts update.
 - A user can ask the assistant to list or describe current configuration; the answer carries the same information the corresponding list and detail views show, so the assistant can answer accurately about existing resources.
 - Missing or invalid required fields produce a specific, actionable message naming the offending field and the expected input, so the assistant can complete the operation correctly on its next attempt without user diagnosis; no resource is created on a failed attempt. Duplicate names/identifiers are rejected with a clear message in the conversation.
@@ -63,8 +66,10 @@ The Control Center Assistant is a built-in conversational assistant embedded in 
 - Before any create or update, the assistant presents a preview of the exact change as a field-by-field table (for updates: previous value → new value) and waits for approval.
 - No create or update is performed unless the user approves the preview; rejecting it leaves everything unchanged and the assistant offers to adjust.
 - An approval or rejection remains effective across a service restart or a hand-off to another instance: a confirmation still pending is still presented and still actionable, and answering it continues the assistant's work from where it paused. Nothing is written until that approval.
+- A pending confirmation stays answerable for the tenant's confirmation window (default 24 hours). Approving within the window resumes the paused turn directly — no new preview is required just because time passed.
+- When the window elapses, the confirmation is marked **expired**: nothing from it is applied, its approve/deny controls and inputs are disabled, and the operator is offered two explicit next steps — cancel the work, or re-evaluate. Re-evaluating tells the assistant the old approval timed out and asks it to verify the current state before raising a fresh preview; it never blindly repeats the old request, because earlier confirmations in the same turn may already have been applied. The expiry is visible proactively (countdown + periodic re-check), not only after a click.
 - A request that genuinely can no longer be resumed is explained with one clear message and a next step, rather than a timeout, and never silently retries or double-applies a change.
-- For an agent type, the preview shows the model, identity or role, skills/SOPs, and access grants, so the user can confirm the agent will be functional.
+- For an agent type, the preview shows the model, identity or role, skills/SOPs, contracts (input and declared result type), and access grants, so the user can confirm the agent will be functional.
 - The preview can be expanded to a larger view for reviewing wide tables.
 
 ### Completeness & Association Rules

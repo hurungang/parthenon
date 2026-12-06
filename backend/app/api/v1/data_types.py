@@ -24,6 +24,7 @@ from app.schemas.data_types import (
     DataTypeValidateSourceResponse,
 )
 from app.services.data_types import schema_canonicalizer as canonical
+from app.services.agents.config_change_service import AgentConfigChangeService
 from app.services.data_types.service import (
     DataTypeConflictError,
     DataTypeDuplicateError,
@@ -43,7 +44,7 @@ _service = DataTypeService()
 #: old JSON-Schema output migration (``array``/``object``); those are coerced to
 #: ``string`` so Pydantic still validates the response.
 VALID_FIELD_TYPES = frozenset(
-    {"string", "number", "boolean", "date", "enum", "child"}
+    {"string", "number", "boolean", "date", "datetime", "enum", "child"}
 )
 
 
@@ -292,6 +293,9 @@ async def update_data_type(
         raise _validation_http_error(exc)
 
     dt = result.data_type
+    # Push-stamp: agents using this type (or a parent referencing it as a
+    # child) now have outdated authored plans.
+    await AgentConfigChangeService.mark_data_type_changed(db, data_type_id)
     usage_map = await _service.get_usage_map(db, [dt.id])
     return _to_response(
         dt,
@@ -314,6 +318,8 @@ async def delete_data_type(
     Returns 409 with named dependents when the type is referenced as a child by
     a parent data type, as an input or output contract, or by a decision tool.
     """
+    # Defensive: collect the impacted agents before a successful delete.
+    affected = await AgentConfigChangeService.agent_ids_for_data_type(db, data_type_id)
     try:
         await _service.delete(db=db, id=data_type_id)
     except DataTypeNotFoundError as exc:
@@ -330,4 +336,5 @@ async def delete_data_type(
                 "output_agent_types": exc.output_agent_types,
                 "decision_tools": exc.decision_tools,
             },
-        )
+        ) from exc
+    await AgentConfigChangeService.mark_agents(db, affected)

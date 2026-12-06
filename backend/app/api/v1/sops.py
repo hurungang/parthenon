@@ -13,6 +13,7 @@ from app.db.models.skills import Skill, Sop, SopStep
 from app.db.models.agents import AgentRoleSOP, AgentType
 from app.schemas.skills import SopCreate, SopDetailRead, SopRead, SopStepCreate, SopStepRead, SopUpdate
 from app.services.agents.permission_manager import get_shared_permission_manager
+from app.services.agents.config_change_service import AgentConfigChangeService
 from app.schemas.skills import (
     SopWorkflowGenerateRequest,
     SopWorkflowGenerateResponse,
@@ -106,6 +107,8 @@ async def update_sop(
 
     await db.flush()
     await db.refresh(sop)
+    # Push-stamp: every bound agent's authored plans are now outdated.
+    await AgentConfigChangeService.mark_sop_changed(db, sop_id)
     return sop
 
 
@@ -210,7 +213,10 @@ async def delete_sop(
     sop = await db.get(Sop, sop_id)
     if not sop:
         raise HTTPException(status_code=404, detail="SOP not found")
+    # Collect the impacted agents BEFORE the delete cascades the bindings.
+    affected = await AgentConfigChangeService.agent_ids_for_sop(db, sop_id)
     await db.delete(sop)
+    await AgentConfigChangeService.mark_agents(db, affected)
 
 
 @SopRouter.get("/{sop_id}/steps", response_model=list[SopStepRead])
@@ -273,6 +279,9 @@ async def replace_sop_steps(
     for step in new_steps:
         await db.refresh(step)
 
+    # Push-stamp: step edits are impacting configuration changes.
+    await AgentConfigChangeService.mark_sop_changed(db, sop_id)
+
     # Invalidate permission cache for all roles bound to this SOP
     # (SOP step changes may affect allowed agent types)
     role_rows = await db.execute(
@@ -312,6 +321,14 @@ async def set_sop_roles(
         raise HTTPException(status_code=404, detail="SOP not found")
 
     role_ids: list[uuid.UUID] = [uuid.UUID(str(rid)) for rid in body.get("role_ids", [])]
+    existing_roles = {
+        row[0]
+        for row in (
+            await db.execute(
+                select(AgentRoleSOP.role_id).where(AgentRoleSOP.sop_id == sop_id)
+            )
+        ).all()
+    }
 
     # Atomically replace membership
     await db.execute(delete(AgentRoleSOP).where(AgentRoleSOP.sop_id == sop_id))
@@ -319,6 +336,12 @@ async def set_sop_roles(
         db.add(AgentRoleSOP(role_id=role_id, sop_id=sop_id))
 
     await db.flush()
+
+    # Push-stamp agents whose role gained/lost this SOP.
+    affected_agents: set[uuid.UUID] = set()
+    for role_id in existing_roles | set(role_ids):
+        affected_agents |= await AgentConfigChangeService.agent_ids_for_role(db, role_id)
+    await AgentConfigChangeService.mark_agents(db, affected_agents)
 
     # Invalidate permission cache for all affected roles
     pm = get_shared_permission_manager()

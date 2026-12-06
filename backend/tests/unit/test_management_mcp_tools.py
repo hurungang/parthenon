@@ -1,14 +1,15 @@
 """Unit tests for the management MCP tools registered in SystemToolRegistry.
 
 The Control Center Assistant exposes the Agents-menu management operations
-(create / update / list / get across nine resource families) as
+(create / update / list / get across ten resource families) as
 OAuth-authenticated MCP tools.  These tests lock down the tool surface:
 
-- exactly 36 management tools (9 families x 4 verbs), all in the ``system____``
-  canonical namespace;
+- exactly 40 management tools (10 families x 4 verbs), all in the ``cc____``
+  canonical namespace (the docstring below historically said ``system____``);
 - NO delete verb registered (defense-in-depth: destructive ops are declined in
   band by the tool-registry bridge);
-- stable ``mcp_hub_id`` UUIDs (documented reserved block 019..054);
+- stable ``mcp_hub_id`` UUIDs (documented reserved block 019..054 plus the
+  decision-tool block 059..062);
 - every management tool carries a ``parity`` ``(resource_type, action)`` mapping;
 - schemas are OpenAI function-calling shaped and name validation is canonical.
 """
@@ -23,7 +24,7 @@ from app.services.agents.system_tool_registry import (
     SystemToolRegistry,
 )
 
-#: The nine resource families and the four verbs registered for each.
+#: The ten resource families and the four verbs registered for each.
 _FAMILIES = (
     "skill",
     "sop",
@@ -34,6 +35,7 @@ _FAMILIES = (
     "schedule",
     "data_type",
     "mcp_server",
+    "decision_tool",
 )
 
 _SINGULAR = {
@@ -46,6 +48,7 @@ _SINGULAR = {
     "schedule": "schedule",
     "data_type": "data_type",
     "mcp_server": "mcp_server",
+    "decision_tool": "decision_tool",
 }
 
 _PLURAL = {
@@ -58,6 +61,7 @@ _PLURAL = {
     "schedule": "schedules",
     "data_type": "data_types",
     "mcp_server": "mcp_servers",
+    "decision_tool": "decision_tools",
 }
 
 
@@ -71,10 +75,10 @@ def _expected_bare_names() -> set[str]:
     return names
 
 
-def test_management_tool_count_is_36() -> None:
-    """Nine families x (create/update/list/get) = 36 management tools."""
+def test_management_tool_count_is_40() -> None:
+    """Ten families x (create/update/list/get) = 40 management tools."""
     names = SystemToolRegistry.get_management_tool_names()
-    assert len(names) == 36
+    assert len(names) == 40
 
 
 def test_management_tool_names_cover_all_families() -> None:
@@ -115,12 +119,16 @@ def test_non_management_tools_do_not_carry_parity() -> None:
 
 
 def test_management_tool_uuids_are_stable_and_unique() -> None:
-    """UUIDs are allocated from the reserved block (019..054) and never reused."""
+    """UUIDs are allocated from the reserved blocks and never reused."""
     ids = {SystemToolRegistry.get(n).mcp_hub_id for n in SystemToolRegistry.get_management_tool_names()}
-    assert len(ids) == 36, "management tool UUIDs must be unique"
+    assert len(ids) == 40, "management tool UUIDs must be unique"
     # Documented allocation: 00000000-0000-0000-0000-000000000019 .. 000000000054
+    # for the original nine families, and 059..062 for decision tools (the
+    # 055..058 block is reserved for the always-loaded meta tools).
     expected = {
         uuid.UUID(f"00000000-0000-0000-0000-{i:012d}") for i in range(19, 55)
+    } | {
+        uuid.UUID(f"00000000-0000-0000-0000-{i:012d}") for i in range(59, 63)
     }
     assert ids == expected
 
@@ -215,6 +223,10 @@ _PARITY_SNAPSHOT: dict[str, tuple[str, str]] = {
     "update_mcp_server": ("integration::mcp_hub", "update"),
     "list_mcp_servers": ("integration::mcp_hub", "read"),
     "get_mcp_server": ("integration::mcp_hub", "read"),
+    "create_decision_tool": ("system::decision_tools", "create"),
+    "update_decision_tool": ("system::decision_tools", "update"),
+    "list_decision_tools": ("system::decision_tools", "read"),
+    "get_decision_tool": ("system::decision_tools", "read"),
 }
 
 
@@ -263,7 +275,6 @@ def test_enum_fields_carry_exact_model_values() -> None:
         AgentIdentityStatus,
         AgentIdentityType,
         AgentInputType,
-        AgentOutputType,
         GuardrailConversationalContinuationPolicy,
         GuardrailConversationalTokenVisibilityMode,
         GuardrailTokenEnforcementMode,
@@ -274,12 +285,12 @@ def test_enum_fields_carry_exact_model_values() -> None:
 
     at = SystemToolRegistry.get("create_agent_type").parameters["properties"]["data"]["properties"]
     assert at["input_type"]["enum"] == [e.value for e in AgentInputType]
-    # Legacy ``auto`` remains readable but is never offered for a new or edited
-    # configuration (unified-agent-io-contract task 2.8). Order is not
-    # semantically meaningful in a JSON-schema enum.
-    assert sorted(at["output_type"]["enum"]) == sorted(
-        e.value for e in AgentOutputType if e is not AgentOutputType.auto
-    )
+    # The registry offers only the simplified, current vocabulary (text/typed).
+    # Legacy auto/markdown/json remain readable on old rows but are never
+    # offered for a new or edited configuration (unified-agent-io-contract).
+    assert at["output_type"]["enum"] == ["text", "typed"]
+    for retired in ("auto", "markdown", "json"):
+        assert retired not in at["output_type"]["enum"]
     assert at["guardrail_token_enforcement_mode"]["enum"] == [
         e.value for e in GuardrailTokenEnforcementMode
     ]
@@ -420,7 +431,7 @@ def test_sop_tool_uuids_unchanged_with_steps_schema() -> None:
             if tool is None:
                 continue
             hub = int(tool.mcp_hub_id)
-            assert 0x19 <= hub <= 0x54, (name, tool.mcp_hub_id)
+            assert 0x19 <= hub <= 0x62, (name, tool.mcp_hub_id)
 
 
 def test_management_tool_schemas_stay_bounded() -> None:
@@ -484,4 +495,4 @@ def test_agent_role_mcp_session_mappings_describe_rules() -> None:
 def test_agent_role_uuids_unchanged_with_mappings_schema() -> None:
     """Parity: adding the typed mapping schema must not change any mcp_hub_id."""
     ids = {SystemToolRegistry.get(n).mcp_hub_id for n in SystemToolRegistry.get_management_tool_names()}
-    assert len(ids) == 36
+    assert len(ids) == 40

@@ -33,6 +33,7 @@ from app.services.agents.workflow_authoring_service import (
     resolve_model_config_for_generation,
 )
 from app.services.agents.workflow_generation_settings import get_workflow_generation_model_id
+from app.services.agents.config_change_service import AgentConfigChangeService
 from app.services.agents.tool_naming import build_tool_name, parse_tool_name
 
 logger = logging.getLogger(__name__)
@@ -342,6 +343,8 @@ async def update_skill(
             db.add(binding)
 
     await db.flush()
+    # Push-stamp: content/tool-binding edits make bound agents' plans outdated.
+    await AgentConfigChangeService.mark_skill_changed(db, skill_id)
     # Reload with eager tool_bindings + tool objects
     result = await db.execute(
         select(Skill).options(*_SKILL_LOAD_OPTIONS).where(Skill.id == skill_id)
@@ -430,7 +433,10 @@ async def delete_skill(
         raise HTTPException(status_code=404, detail="Skill not found")
     if skill.is_system:
         raise HTTPException(status_code=403, detail="System skills cannot be deleted")
+    # Collect the impacted agents BEFORE the delete cascades the bindings.
+    affected = await AgentConfigChangeService.agent_ids_for_skill(db, skill_id)
     await db.delete(skill)
+    await AgentConfigChangeService.mark_agents(db, affected)
 
 
 @SkillRouter.get("/{skill_id}/roles", response_model=list[uuid.UUID])
@@ -462,6 +468,16 @@ async def set_skill_roles(
         raise HTTPException(status_code=403, detail="System skills cannot be modified")
 
     role_ids: list[uuid.UUID] = [uuid.UUID(str(rid)) for rid in body.get("role_ids", [])]
+    existing_roles = {
+        row[0]
+        for row in (
+            await db.execute(
+                select(AgentRoleSkill.role_id).where(
+                    AgentRoleSkill.skill_id == skill_id
+                )
+            )
+        ).all()
+    }
 
     # Atomically replace membership
     await db.execute(delete(AgentRoleSkill).where(AgentRoleSkill.skill_id == skill_id))
@@ -469,4 +485,10 @@ async def set_skill_roles(
         db.add(AgentRoleSkill(role_id=role_id, skill_id=skill_id))
 
     await db.flush()
+
+    # Push-stamp agents whose role gained/lost this skill.
+    affected_agents: set[uuid.UUID] = set()
+    for role_id in existing_roles | set(role_ids):
+        affected_agents |= await AgentConfigChangeService.agent_ids_for_role(db, role_id)
+    await AgentConfigChangeService.mark_agents(db, affected_agents)
     return role_ids

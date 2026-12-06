@@ -108,11 +108,13 @@ erDiagram
         uuid role_id "same tenant"
         string model_id
         string system_instruction
-        enum input_type
-        json input_schema
-        enum output_type
-        json output_schema
-        uuid output_data_type_id "optional; linked when output_type=typed"
+        enum input_type "none | text | typed | conversation"
+        string input_description "required when input_type = text"
+        uuid input_data_type_id "optional input contract; same tenant"
+        json input_schema "legacy free-text input definition; readable, never written"
+        enum result_type "declared: typed | text selectable; auto | markdown | json legacy, normalised on read to text"
+        uuid output_data_type_id "required when result_type = typed; null otherwise"
+        json output_schema "legacy free-text output definition; readable, never written"
         boolean is_active
         boolean is_system "system-provided agent type (e.g. Control Center Assistant); protected from user edit/delete"
         datetime created_at
@@ -134,14 +136,18 @@ erDiagram
     }
     AgentSession {
         uuid id
+        uuid tenant_id "execution tenant; result queries are tenant-scoped"
         uuid agent_type_id
         uuid triggered_by_user_id
-        uuid output_id "optional; convenience link"
+        uuid parent_job_id "delegation hand-off source"
+        uuid output_id "optional; convenience link to the typed output"
         json input_data
         enum status "queued | running | waiting_for_human | completed | failed | terminated"
         datetime started_at
         datetime completed_at
-        json output_data
+        json output_data "result payload of the envelope"
+        enum result_type "declared result type recorded at execution time; null on pre-change rows"
+        enum result_validation_status "not_applicable | valid | validation_error; null on pre-change rows"
         json conversation_history
         string error_message
         datetime created_at
@@ -187,6 +193,7 @@ erDiagram
         uuid agent_type_id
         uuid execution_session_id
         json field_values "values keyed by field name per the data type schema"
+        enum result_type "typed; backfilled on pre-change rows"
         enum validation_status "valid | validation_error"
         string raw_output "unstructured fallback when validation fails"
         datetime created_at
@@ -195,11 +202,23 @@ erDiagram
         uuid id
         uuid tenant_id "mandatory; no platform-shared types"
         string name "unique per tenant"
-        string slug "unique per tenant"
+        string slug "unique per tenant; runtime identifier for query_result"
         string description
-        json fields "typed field definitions; enum fields carry {value, description} entries"
+        json schema "canonical definition; one level of child reference, list on any field"
+        int schema_version "definition dialect marker (backfilled-from-fields vs authored)"
+        boolean is_guided_representable "false when the guided editor cannot display the full definition"
+        json fields "guided projection regenerated from schema on every save; legacy rows carry only this"
         datetime created_at
         datetime updated_at
+    }
+    AgentDataTypeChildReference {
+        uuid id
+        uuid tenant_id "must equal the parent's and the child's tenant"
+        uuid parent_data_type_id
+        uuid child_data_type_id
+        string field_name "field on the parent that carries the reference"
+        boolean is_list "single value or list of child records"
+        datetime created_at
     }
     McpServer {
         uuid id
@@ -292,16 +311,19 @@ erDiagram
     AgentType ||--o{ AgentData : "saves named data"
     AgentSession ||--o{ AgentData : "contains saved records"
     AgentType ||--o{ AgentOutput : "produces final output"
-    AgentSession ||--o| AgentOutput : "result stored in"
+    AgentSession ||--o| AgentOutput : "typed result stored in"
     AgentDataType ||--o{ AgentOutput : "defines schema for"
-    AgentType }o--|| AgentDataType : "output schema defined by"
+    AgentType }o--o| AgentDataType : "output contract defined by"
+    AgentType }o--o| AgentDataType : "input contract defined by"
+    AgentDataType ||--o{ AgentDataTypeChildReference : "is parent of (one level)"
+    AgentDataType ||--o{ AgentDataTypeChildReference : "is referenced as child"
 ```
 
 **Sources**: `backend/app/db/models/agents.py`, `backend/app/db/models/token_health.py`, `backend/app/db/models/agent_data.py`, `backend/app/db/models/agent_output.py`, `backend/app/db/models/agent_data_type.py`, `backend/app/db/models/agent_security.py`
 
 > **Canonical homes:** `InterveneRequest`/`InterveneResponse` live in the Communication module; `TokenHealthCheck`/`AgentInstanceCertificate`/`TokenRefreshLog` in the Security module. They appear above as relationship context only.
 
-**Tenant containment:** `ModelConfig`, `AgentRole`, `AgentIdentity`, `AgentType`, `AgentData`, `AgentOutput` and `AgentDataType` carry a **mandatory** tenant reference; names, slugs and display names are unique **per tenant only**. Bindings and role grants are same-tenant only; SOP and A2A delegation **by name** resolve by **(tenant, name)**, so a name collision never routes to the wrong tenant's agent. Data saves and typed output queries match the calling tenant only.
+**Tenant containment:** `ModelConfig`, `AgentRole`, `AgentIdentity`, `AgentType`, `AgentData`, `AgentOutput` and `AgentDataType` carry a **mandatory** tenant reference; names, slugs and display names are unique **per tenant only**. Bindings and role grants are same-tenant only; SOP and A2A delegation **by name** resolve by **(tenant, name)**, so a name collision never routes to the wrong tenant's agent. Data saves and typed output queries match the calling tenant only. An `AgentDataTypeChildReference` is tenant-owned and may only join a parent and a child from the **same** tenant; input and output data types assigned to an `AgentType` resolve in that agent type's tenant.
 
 | Entity | Description |
 |--------|-------------|
@@ -313,14 +335,15 @@ erDiagram
 | **AgentRoleSkill** | Join table linking an AgentRole to a Skill directly (outside of any SOP). Contributes the Skill's required MCP tools to the role's allowed tool set. |
 | **AgentRoleMcpSession** | Join table giving an AgentRole the credential/resource context of an MCP session (at most one session per server per role). |
 | **AgentIdentity** | An agent's user account in a dedicated identity provider realm (e.g. `ai_agents`). Stores encrypted OAuth access/refresh tokens, refreshed automatically; `token_status` (`active`/`expired`/`refresh_failed`) blocks execution when it becomes `refresh_failed`. Token-health fields (`refresh_token_expires_at`, `last_token_refresh_outcome`, `token_health_state`) carry the computed `healthy | expiring ≤7d | expired | unknown` state surfaced on dashboard and topology. Name/slug is the slug-safe runtime identifier; display labels stay user-friendly. |
-| **AgentType** | The definition of an agent class: identity, permission role, runtime model, system instruction, and input/output schema. When `output_type` is `typed`, `output_data_type_id` links the `AgentDataType` defining the output contract. `model_id` resolves at runtime against active `ModelConfig.enabled_models` (no direct FK). Slug is the canonical routing key for delegation and protocol metadata. Curated SOP/skill bindings live in `AgentTypeSopBinding` / `AgentTypeSkillBinding`. `is_system = true` marks a **platform-supplied** agent type (e.g. the seeded Control Center Assistant), protected from user edit/delete. |
+| **AgentType** | The definition of an agent class: identity, permission role, runtime model, system instruction, and input/output **contracts**. `input_type` (`none` \| `text` \| `typed` \| `conversation`) selects the input interface — `text` takes free-text input described by the required `input_description`; `typed` is satisfied by `input_data_type_id` (preferred) or a legacy free-text `input_schema`. `result_type` is the **declared result type**: `text` and `typed` are the selectable values, and the legacy `auto` \| `markdown` \| `json` values stay readable and normalise on read to `text` (conversational agent types always read as markdown rendering). `output_data_type_id` links the `AgentDataType` carrying the output contract and is required exactly when `result_type` is `typed`. `model_id` resolves at runtime against active `ModelConfig.enabled_models` (no direct FK). Slug is the canonical routing key for delegation and protocol metadata. Curated SOP/skill bindings live in `AgentTypeSopBinding` / `AgentTypeSkillBinding`. `is_system = true` marks a **platform-supplied** agent type (e.g. the seeded Control Center Assistant), protected from user edit/delete. |
 | **AgentTypeSopBinding** | Join entity binding an AgentType to a Sop at an explicit `order` position (unique per pair); the merged order across SOP and skill bindings drives system-instruction generation and plan context. |
 | **AgentTypeSkillBinding** | Join entity binding an AgentType to a Skill at an explicit `order` position (unique per pair), merged with SOP bindings. |
-| **AgentSession** | A single agent execution instance from submission through completion — the agent instance record behind the dashboard. Stores input, output, status, timing and, for conversational agents, the full `conversation_history`; provides session context for `get_data`/`get_output`. `output_id` is an optional convenience link to the typed output. Status includes `waiting_for_human` while paused pending an intervene response. |
+| **AgentSession** | A single agent execution instance from submission through completion — the agent instance record behind the dashboard, and the **result envelope** for that run: `status` (lifecycle), `result_type` (declared result type as recorded at execution time, so editing the agent type later cannot change what a past result *was*), `result_validation_status` (`not_applicable` \| `valid` \| `validation_error`) and the payload in `output_data`; `error_message` carries the failure reason. Also stores input, timing, `conversation_history` for conversational agents, and `parent_job_id` for delegation provenance; provides session context for `get_data`/`get_output`. `output_id` is an optional convenience link to the typed output. Status includes `waiting_for_human` while paused pending an intervene response. |
 | **AgentA2ASessionLink** | Tracks A2A requester/receiver linkage for delegated runs. Supports shared-session lifecycle tracking, receiver cleanup decisions, and delegated execution status visibility. |
 | **AgentData** | A named, typed record saved via the `save_data` tool; zero or more per session (intermediate, optional), scoped to an AgentType and AgentSession and queried by `get_data`. |
-| **AgentOutput** | Immutable record of one typed execution result: agent type + execution session + data type schema, with `field_values` keyed by field name. `validation_status` is `valid` or `validation_error`; `raw_output` keeps the unparsed text as a render fallback when validation fails. |
-| **AgentDataType** | Central registry of reusable output schemas: an ordered array of typed field definitions (`fields`) that agent types reference as their output contract. **Enum fields** carry allowed values as `{value, description}` entries (bare strings read as description-less). `slug` is the canonical identifier used by `query_result` at runtime. Tenant-owned (no platform-shared types); name/slug unique per tenant and resolved within the calling tenant. Cannot be deleted while referenced by an agent type or decision tool. |
+| **AgentOutput** | Immutable record of one **typed** execution result: agent type + execution session + data type schema, with `field_values` keyed by field name and `result_type` making the record self-describing when read alone (always `typed`). `validation_status` is `valid` or `validation_error`; `raw_output` keeps the unparsed text as a render fallback when validation fails. Non-typed results (text/markdown/JSON) have **no** output row — they are read from the session envelope. |
+| **AgentDataType** | Central registry of reusable **input and output contracts**: `schema` is the canonical definition (supported primitive subset plus `text`/multiline fields, one level of child reference, and a list on any field); `schema_version` marks the definition dialect and `is_guided_representable` is false when the guided editor cannot display the full definition (the definition is never truncated). `fields` is the **guided projection**, regenerated from `schema` on every save — legacy rows carry only `fields` and read through a derived definition until saved. `slug` is the canonical identifier used by `query_result` at runtime. Tenant-owned (no platform-shared types); name/slug unique per tenant and resolved within the calling tenant. Cannot be deleted while referenced by an agent type (input or output), a decision tool, or a parent data type. |
+| **AgentDataTypeChildReference** | Integrity projection of a **one-level** child reference between two data types. A child-bearing field in the parent's canonical definition stores the child's data type id (so renames never break the parent); this entity mirrors that edge as rows distinguished by `(parent, field_name)` so the same child may be referenced twice through different fields. `is_list` records single vs list-of-child (primitive lists live in the definition, not here). Rows are regenerated wholesale from the definition on every parent save and are never hand-edited. |
 | **AgentPlan** | The most recent implementation plan for an agent type — one record per `AgentType` (unique on `agent_type_id`). `plan_steps` is an ordered payload, human-readable for preview and machine-parseable for runtime guidance; steps may carry an optional `parent_order` (tree rendering) and optional `type` (non-entity steps are `processing`). `topology` is an opaque node-edge JSON payload rendered by the Topology Builder. `generation_status` (`pending` \| `success` \| `failed`) is the outcome of the **latest attempt**, not a prerequisite: `generation_error` records the failure **without discarding the last successful plan** (steps, topology, config hash, `generated_at` preserved; a failed row is inserted only when no plan exists yet). Authoring is **explicit only** (saving an agent type never schedules it) and uses the **workspace authoring model** (`TenantSetting.workflow_generation_model_id`), never the agent type's runtime `model_id`; no field records which model authored a plan. `agent_config_hash` detects staleness. The Agent Runtime loads the saved plan at session start. |
 
 **Business rules:**
@@ -333,12 +356,15 @@ erDiagram
 - A session in `waiting_for_human` may transition to `running` (resume), `terminated` (operator terminated), or `failed` (system error during resume).
 - Multiple concurrent intervene requests per session are not permitted — a duplicate `human_intervene` call while a `pending` request exists returns the existing request ID.
 - When a session transitions from `waiting_for_human` to `terminated`, all `pending` intervene requests for that session are automatically marked `cancelled`.
-- `AgentDataType.name` and `AgentDataType.slug` must be unique **per tenant**. At least one field is required in `fields`.
+- `AgentDataType.name` and `AgentDataType.slug` must be unique **per tenant**. At least one field is required in the canonical definition (`fields` is only its projection).
 - `AgentDataType.slug` is the canonical identifier used by the `query_result` tool at runtime and should be slug-safe.
-- When `AgentType.output_type` is `typed`, `output_data_type_id` must be non-null; it must be null for `auto` and `markdown` output types.
-- `AgentOutput.validation_status` is `valid` when `field_values` passes schema validation against the referenced `AgentDataType.fields`, `validation_error` otherwise.
+- **Bidirectional result-type invariant** (enforced on save, not retroactively on legacy rows): `result_type = typed` ⇒ `output_data_type_id` non-null; `result_type ≠ typed` ⇒ `output_data_type_id` null. Conversational agent types carry no input or output data type and expose no result-type choice (their effective result type is text, rendered as markdown).
+- **Legacy result-type states stay readable, never rewritten**: `auto` normalises on read to `text` for task agents (a markdown-looking body is not reclassified) and to markdown rendering for conversational agents; `typed` without a data type normalises to `text`. `auto` is rejected on new and edited configurations.
+- **Child-reference rules** (Control Center service layer, not composite foreign keys): a child must be in the **same tenant** as its parent; nesting is **one level only** (a child may not itself have children, and a data type that is a child cannot gain children); self-reference is rejected; a data type referenced as a child **cannot be deleted** (the error names the parent data types and fields) while deleting a parent removes only its own reference rows; saving a child returns its dependent parents so consumers can be warned. References are keyed by data type **id**, so renames, slug changes and description edits never rewrite parents. A stale projection is a defect: reconcile regenerates it from the canonical definition, never by trusting `fields`.
+- **Result envelope rules**: every execution path (LLM, fully-scripted, delegated, conversational, failed) records `result_type` + `result_validation_status` + payload on the session; a failed result carries no payload, only the error. `result_validation_status` is `not_applicable` when no typed contract applies. Pre-change sessions keep both columns null and are read through the legacy adapter.
+- `AgentOutput.validation_status` is `valid` when `field_values` passes schema validation against the referenced `AgentDataType` definition, `validation_error` otherwise.
 - `AgentOutput.raw_output` stores the unparsed agent output as a fallback for UI rendering when validation fails.
-- `AgentOutput.field_values` is soft-referenced to the data type schema — the schema is resolved at read time via `data_type_id`.
+- `AgentOutput.field_values` is soft-referenced to the data type schema — the schema is resolved at read time via `data_type_id`, and the recorded verdict is historical (it is not recomputed when the data type is later edited).
 - **System-provided agent types are protected**: `is_system = true` (only the Control Center Assistant today) is surfaced specially and cannot be modified or deleted; the flag is set by platform seeding only, never by tenant users.
 - **The Control Center Assistant is a seeded agent type**: each tenant gets its own `control-center-assistant` row (conversational, `is_system = true`, bound to the `control-center-management` skill and its management MCP tools) — configuration of an `AgentType` plus bindings, not a separate entity.
 - **Conversation-scoped interventions**: an `InterveneRequest` raised from a conversational turn carries `agent_session_id = NULL` (no backing `AgentJob`) and resumes from `conversation_session_id`; job-scoped requests continue to set `agent_session_id`.
@@ -399,12 +425,17 @@ erDiagram
 
 ## Agent Execution Data Flow
 
-Saved data (`AgentData`) is intermediate and optional — the `save_data` tool may
-be called zero or more times per session. Output (`AgentOutput`) is the final,
-singular result per session, produced once at execution completion and validated
-against the referenced `AgentDataType` schema. The entities and their
-relationships are drawn in the domain diagram above; the flow is
-`AgentType` → `AgentSession` → (0..n) `AgentData` → (0..1) `AgentOutput`, with
-`AgentDataType` defining the output contract.
+Every run produces one **result envelope** on its session (`AgentSession`): execution
+status, declared `result_type`, `result_validation_status`, the payload in
+`output_data`, and the error when it failed. That envelope is the result on every
+path — LLM, fully-scripted, delegated, conversational and failed — so text, markdown
+and JSON results are read from it directly and have no output row.
+
+Saved data (`AgentData`) is intermediate and optional — the `save_data` tool may be
+called zero or more times per session. Only a **typed** result additionally produces
+the singular `AgentOutput` record, validated against the resolved `AgentDataType`
+definition; the flow is `AgentType` → `AgentSession` → (0..n) `AgentData` →
+(0..1) `AgentOutput`, with `AgentDataType` defining the input contract (validated
+before dispatch) and the output contract (validated after the run).
 
 **Source**: `backend/app/db/models/agent_data.py`, `backend/app/db/models/agent_output.py`, `backend/app/db/models/agent_data_type.py`

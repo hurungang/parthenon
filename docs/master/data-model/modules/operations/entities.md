@@ -111,6 +111,8 @@ erDiagram
 | **GroupChannelMapping** | Many-to-many association between recipient groups and channels; both sides share the same tenant. |
 | **NotificationLog** | Immutable, tenant-attributed delivery record per channel attempt, including delivery outcome and error detail. |
 
+**Result reading:** only **typed** results produce a dedicated output record (`AgentOutput`, Agents module); text, markdown and JSON results are read from the agent session's **result envelope** (declared result type, payload and validation status), so not every result has an output row.
+
 **Dispatch tenant binding:** notification dispatch resolves the recipient group and its channel mappings within the calling tenant only. The global NULL-tenant "shared slot" is no longer a dispatch target, and channel lookup by id also verifies tenant containment.
 
 ## Script Execution & LLM Mock Recording Entities

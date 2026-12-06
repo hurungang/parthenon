@@ -782,14 +782,13 @@ class TestOptimizationSystemTools:
     async def test_generate_optimized_plan_persists_ready_plan(
         self, internal_client, agent_type_plan, db_session
     ):
-        """A fully_scripted claim persists only when every boundary qualifies.
+        """A ready plan persists with its declared contracts.
 
-        Plan validation is the BINDING authority on `fully_scripted`: the
-        claim is accepted when every step declares typed/json contracts and
-        the agent's declared output boundary is typed/json (this fixture uses
-        a `json` agent — scriptable without a data type). A markdown agent
-        with undeclared contracts is rejected by name (see
-        TestOptimizedPlanContractValidation).
+        Under the unified contract only ``text`` and ``typed`` are valid
+        result types (legacy ``json``/``auto`` normalize to text). Text
+        boundaries are LLM semantic bridges, so this LLM-bridge composition
+        persists with ``fully_scripted=false`` (the typed/fully-scripted
+        acceptance path is covered by TestOptimizedPlanContractValidation).
         """
         agent_type_id, plan_id = agent_type_plan
         agent_type = await db_session.get(AgentType, agent_type_id)
@@ -813,8 +812,8 @@ class TestOptimizationSystemTools:
                 "python_source": _GOOD_SOURCE,
                 "script_version_id": version_id,
                 "output_mode": "deterministic",
-                "input_contract": {"result_type": "json"},
-                "output_contract": {"result_type": "json"},
+                "input_contract": {"result_type": "text"},
+                "output_contract": {"result_type": "text"},
             },
         ]
         plan_result = await _call(
@@ -822,13 +821,13 @@ class TestOptimizationSystemTools:
             {
                 "agent_type_id": str(agent_type_id),
                 "steps": steps,
-                "fully_scripted": True,
+                "fully_scripted": False,
                 "output_mode": "deterministic",
                 "status": "ready",
             },
         )
-        assert plan_result["status"] == "ready"
-        assert plan_result["fully_scripted"] is True
+        assert plan_result["status"] == "ready", plan_result
+        assert plan_result["fully_scripted"] is False
         assert plan_result["steps_count"] == 1
         plan_id_str = plan_result["id"]
 
@@ -867,6 +866,47 @@ class TestOptimizationSystemTools:
             {"agent_type_id": str(agent_type_id)},
         )
         assert result["found"] is False
+
+    async def test_get_optimized_plan_reports_config_staleness(
+        self, internal_client, agent_type_plan, db_session
+    ):
+        """A plan predating a config change is reported stale so the optimizer
+        re-authors instead of reusing it (Step 1 skip guard)."""
+        from datetime import datetime, timedelta, timezone
+
+        from app.db.models.agents import AgentType
+
+        agent_type_id, _ = agent_type_plan
+        await _call(
+            internal_client,
+            "generate-optimized-plan",
+            {
+                "agent_type_id": str(agent_type_id),
+                "steps": [],
+                "fully_scripted": False,
+                "output_mode": "deterministic",
+                "status": "ready",
+            },
+        )
+
+        fresh = await _call(
+            internal_client,
+            "get-optimized-implementation-plan",
+            {"agent_type_id": str(agent_type_id)},
+        )
+        assert fresh["stale"] is False
+
+        agent_type = await db_session.get(AgentType, agent_type_id)
+        agent_type.config_changed_at = datetime.now(timezone.utc) + timedelta(hours=1)
+        await db_session.commit()
+
+        stale = await _call(
+            internal_client,
+            "get-optimized-implementation-plan",
+            {"agent_type_id": str(agent_type_id)},
+        )
+        assert stale["stale"] is True
+        assert stale["stale_reason"]
 
     async def test_get_scripts_self_reflection(
         self, internal_client, agent_type_plan

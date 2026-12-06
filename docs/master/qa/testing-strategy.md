@@ -188,6 +188,20 @@ Changes involving the Agent Data Type registry, typed output persistence, schema
 
 Refer to individual test plans for module-specific coverage and test file references.
 
+## Universal Agent Result Envelope & Contract Consistency Testing (unified-agent-io-contract)
+
+A single **Agent Result Envelope** (status, declared result type, payload, contract metadata, validation status, error) is now produced on every execution path — LLM, fully-scripted, delegated, conversational, failed/terminated — and consumed by every result surface. The registry **data type** is the single input and output contract. This changes the bar for any change that touches results, data types, agent-type configuration, scripts, decision tools or third-party delivery:
+
+- **Assertion-first on observable outcomes.** A passing test must name the envelope field value, the rendered artefact, the HTTP status/field error, or the database row that proves the claim. "The dialog renders" is not acceptable evidence for contract behaviour.
+- **Cross-surface agreement is mandatory.** Execution log, result repository, agent-outputs page, session-result API, CSV export and the third-party poll must report identical status, result type, payload content and validation status for the same session. Divergence is a defect even when each surface is individually "reasonable".
+- **One content type per result.** Derived from the declared result type (`typed`/`json` → JSON, `markdown` → markdown, `text` → text). Classification follows the declaration, never the appearance of the payload.
+- **No silent rewriting of stored values.** Legacy `auto`, legacy `typed` without a data type, historical sessions and typed outputs must stay byte-identical; normalisation happens on read. Tests compare stored values before and after and expect equality.
+- **Schema truth.** The canonical data-type definition is authoritative and `fields` is a regenerated projection. Tests assert round-trip fidelity, drift detection/repair direction, and that a source-view save and a guided save produce the same definition.
+- **DB-change discipline applies.** When the change adds contract/envelope columns or child-reference tables, run the migration pre-test checklist, assert `information_schema`/enum/FK state against real PostgreSQL, and include at least one unmocked E2E variant. Consolidating these assertions into one migration suite is acceptable; skipping them is not.
+- **Tenant scoping is behavioural.** A foreign data type/contract identifier is a reference error, never a null contract; internal snapshot/envelope endpoints fail closed without signed tenant headers.
+
+Refer to `test-plans/agent-data-types-test-plan.md`, `test-plans/agent-runtime-test-plan.md`, `test-plans/agent-engine-test-plan.md`, `test-plans/optimizer-test-plan.md`, `test-plans/sandboxed-scripting-test-plan.md` and `test-plans/third-party-agent-integration-test-plan.md` for module-level coverage and verified test-file references.
+
 ## Dual-Identity Tool Security Testing
 
 The MCP Demo App (`mcp-demo-app`) demonstrates per-tool dual-identity role gating:

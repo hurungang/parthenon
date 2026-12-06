@@ -16,6 +16,7 @@ import {
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import CloseIcon from '@mui/icons-material/Close'
+import { FixedDateField, FixedDateTimeField } from './FixedDateTimeInputs'
 import { enumPlainValues } from '../../types'
 import type { AgentDataType, AgentDataTypeField } from '../../types'
 
@@ -189,16 +190,22 @@ function PrimitiveControl({ field, value, onChange, error }: PrimitiveControlPro
       )
     case 'date':
       return (
-        <TextField
+        <FixedDateField
           label={label}
-          type="date"
-          value={typeof value === 'string' ? value : ''}
-          onChange={(e) => onChange(e.target.value || undefined)}
-          size="small"
-          fullWidth
-          InputLabelProps={{ shrink: true }}
+          value={typeof value === 'string' ? value : undefined}
+          onChange={(v) => onChange(v || undefined)}
           error={!!error}
-          helperText={helper}
+          helper={helper}
+        />
+      )
+    case 'datetime':
+      return (
+        <FixedDateTimeField
+          label={label}
+          value={typeof value === 'string' ? value : undefined}
+          onChange={(v) => onChange(v || undefined)}
+          error={!!error}
+          helper={helper}
         />
       )
     case 'enum': {

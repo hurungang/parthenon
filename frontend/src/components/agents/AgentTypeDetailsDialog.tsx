@@ -274,43 +274,12 @@ export function AgentTypeDetailsDialog({
     return new Date(Math.max(...timestamps))
   }, [currentRole?.updated_at, roleSops, roleSkills])
 
-  const staleDefinitionLabels = useMemo(() => {
-    if (!planGeneratedAt) {
-      return [] as string[]
-    }
-
-    const labels: string[] = []
-
-    if (currentRole?.updated_at && new Date(currentRole.updated_at) > planGeneratedAt) {
-      labels.push('role')
-    }
-
-    if (roleSops.some((sop) => new Date(sop.updated_at) > planGeneratedAt)) {
-      labels.push('SOPs')
-    }
-
-    if (roleSkills.some((skill) => new Date(skill.updated_at) > planGeneratedAt)) {
-      labels.push('skills')
-    }
-
-    return labels
-  }, [currentRole?.updated_at, planGeneratedAt, roleSops, roleSkills])
-
-  const staleDefinitionsMessage = useMemo(() => {
-    if (staleDefinitionLabels.length === 0) {
-      return null
-    }
-
-    if (staleDefinitionLabels.length === 1) {
-      return `This plan is older than the current ${staleDefinitionLabels[0]} definition.`
-    }
-
-    const lastLabel = staleDefinitionLabels[staleDefinitionLabels.length - 1]
-    const leadingLabels = staleDefinitionLabels.slice(0, -1).join(', ')
-    return `This plan is older than the current ${leadingLabels}, and ${lastLabel} definitions.`
-  }, [staleDefinitionLabels])
-
-  const planIsStale = !!planGeneratedAt && !!latestPreviewDefinitionUpdate && latestPreviewDefinitionUpdate > planGeneratedAt
+  // Server-authoritative staleness (any impacting change after generation:
+  // instructions, SOP content, skill content, data types incl. children).
+  // The client-side definition-date heuristic is kept as a fallback for
+  // cached agent-type payloads that predate the server flag.
+  const serverPlanStale = agentType?.plan_stale === true
+  const planIsStale = serverPlanStale || (!!planGeneratedAt && !!latestPreviewDefinitionUpdate && latestPreviewDefinitionUpdate > planGeneratedAt)
 
   // Plan generation is explicit-only and gated on the workspace authoring model
   // (and never exists for conversational agents). A partial/legacy gate payload
@@ -319,6 +288,18 @@ export function AgentTypeDetailsDialog({
   const planHasSteps = (agentType?.plan?.plan_steps?.length ?? 0) > 0
   const planGenerationFailed = agentType?.plan?.generation_status === 'failed'
   const planIsEmpty = !agentType?.plan || (planGenerationFailed && !planHasSteps)
+  // ONE consolidated explanation instead of three overlapping warnings.
+  const planNeedsAttention =
+    !isConversationalAgent &&
+    !planIsEmpty &&
+    (planIsStale || planGenerationFailed || planGenerationFailure !== null)
+  const planAttentionReason = planGenerationFailure
+    ? (localizeOptimizationGateReason(
+        t,
+        planGenerationFailure.reason_code,
+        planGenerationFailure.reason,
+      ) ?? t('agents.plan.generationFailedFallback'))
+    : (agentType?.plan?.generation_error ?? null)
   const planGateKnown = typeof planGate?.can_generate_plan === 'boolean'
   const canGeneratePlan = planGateKnown ? planGate?.can_generate_plan === true : true
   const planBlockedReason =
@@ -331,12 +312,13 @@ export function AgentTypeDetailsDialog({
       if (!agentTypeId) {
         throw new Error('Agent type not selected')
       }
-      // Plan generation authoring the full composition can take 60-90s —
-      // the default 30s client timeout is too short. Match the backend's 180s bound.
+      // Plan authoring the full composition routinely takes 2-3 minutes — the
+      // default 30s client timeout is far too short. Keep this in sync with
+      // ``PLAN_GENERATION_TIMEOUT_SECONDS`` (240s) on the backend.
       const { data } = await apiClient.post(
         `/agents/types/${agentTypeId}/regenerate-plan`,
         undefined,
-        { timeout: 180_000 },
+        { timeout: 240_000 },
       )
       return data
     },
@@ -937,13 +919,13 @@ export function AgentTypeDetailsDialog({
                     </Alert>
                   )}
 
-                  {!isConversationalAgent && planGenerationFailure && (
+                  {planNeedsAttention && (
                     <Alert
-                      severity="error"
+                      severity="warning"
                       sx={{ mb: 2 }}
-                      data-testid="plan-generation-failed"
+                      data-testid="plan-needs-attention"
                       action={
-                        planGenerationFailure.reason_code?.startsWith('authoring_model') ? (
+                        planGenerationFailure?.reason_code?.startsWith('authoring_model') ? (
                           <Button
                             color="inherit"
                             size="small"
@@ -956,54 +938,49 @@ export function AgentTypeDetailsDialog({
                       }
                     >
                       <Typography variant="subtitle2" fontWeight={700}>
-                        {t('agents.plan.generationFailedTitle')}
+                        {t('agents.plan.needsAttentionTitle')}
                       </Typography>
                       <Typography variant="body2">
-                        {localizeOptimizationGateReason(
-                          t,
-                          planGenerationFailure.reason_code,
-                          planGenerationFailure.reason,
-                        ) ?? t('agents.plan.generationFailedFallback')}
+                        {planIsStale
+                          ? t('agents.plan.needsAttentionStale')
+                          : t('agents.plan.needsAttentionFailed')}
                       </Typography>
-                      {planHasSteps && (
-                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                          {t('agents.plan.generationFailedKept')}
+                      {planAttentionReason && (
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          display="block"
+                          mt={0.5}
+                        >
+                          {planAttentionReason}
                         </Typography>
                       )}
                     </Alert>
                   )}
 
-                  {/* Server-recorded failure from a previous attempt — the last
-                      successful plan stays visible. */}
-                  {!isConversationalAgent &&
-                    !planGenerationFailure &&
-                    planGenerationFailed &&
-                    agentType?.plan?.generation_error && (
-                      <Alert
-                        severity="error"
-                        sx={{ mb: 2 }}
-                        data-testid="plan-generation-status-failed"
-                      >
-                        <Typography variant="subtitle2" fontWeight={700}>
-                          {t('agents.plan.generationFailedTitle')}
-                        </Typography>
-                        <Typography variant="body2">
-                          {t('agents.plan.generationFailedDetail', {
-                            error: agentType.plan.generation_error,
-                          })}
-                        </Typography>
-                        {planHasSteps && (
-                          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                            {t('agents.plan.generationFailedKept')}
-                          </Typography>
-                        )}
-                      </Alert>
-                    )}
-
-                  {!isConversationalAgent && !planIsEmpty && planIsStale && (
-                    <Alert severity="warning" sx={{ mb: 2 }} data-testid="stale-plan-banner">
-                      {staleDefinitionsMessage}
-                    </Alert>
+                  {!isConversationalAgent && !planIsEmpty && (
+                    <Box
+                      display="flex"
+                      gap={1}
+                      alignItems="center"
+                      mb={1.5}
+                      data-testid="plan-status-row"
+                    >
+                      <Typography variant="caption" color="text.secondary">
+                        {t('agents.plan.statusLabel')}
+                      </Typography>
+                      <Chip
+                        data-testid="plan-status-chip"
+                        size="small"
+                        color={planIsStale ? 'warning' : 'success'}
+                        variant={planIsStale ? 'filled' : 'outlined'}
+                        label={
+                          planIsStale
+                            ? t('agents.plan.statusOutdated')
+                            : t('agents.plan.statusCurrent')
+                        }
+                      />
+                    </Box>
                   )}
 
                   {!isConversationalAgent && !planIsEmpty && (
@@ -1058,6 +1035,15 @@ export function AgentTypeDetailsDialog({
                           >
                             {t('agents.plan.emptyHint')}
                           </Typography>
+                          {planGenerationFailed && (
+                            <Typography
+                              variant="body2"
+                              color="warning.dark"
+                              sx={{ mt: -1, mb: 2, maxWidth: 520, mx: 'auto' }}
+                            >
+                              {t('agents.plan.needsAttentionFailed')}
+                            </Typography>
+                          )}
                           <Button
                             variant="contained"
                             startIcon={<RefreshIcon />}
@@ -1114,13 +1100,24 @@ export function AgentTypeDetailsDialog({
                                 </Typography>
                               </TableCell>
                               <TableCell>
-                                <Chip
-                                  label={t(
-                                    `agents.sessions.status${session.status.replace(/^./, (c: string) => c.toUpperCase())}`,
+                                <Box display="flex" gap={0.5} alignItems="center" flexWrap="wrap">
+                                  <Chip
+                                    label={t(
+                                      `agents.sessions.status${session.status.replace(/^./, (c: string) => c.toUpperCase())}`,
+                                    )}
+                                    color={statusColor(session.status)}
+                                    size="small"
+                                  />
+                                  {session.is_optimization && (
+                                    <Chip
+                                      label={t('agents.sessions.optimization')}
+                                      color="secondary"
+                                      size="small"
+                                      variant="outlined"
+                                      data-testid="session-optimization-chip"
+                                    />
                                   )}
-                                  color={statusColor(session.status)}
-                                  size="small"
-                                />
+                                </Box>
                               </TableCell>
                               <TableCell>
                                 <Typography variant="body2" fontSize={12}>
@@ -1171,6 +1168,7 @@ export function AgentTypeDetailsDialog({
                     <AgentOptimizedPlanTab
                       agentTypeId={agentTypeId}
                       agentTypeName={agentType?.name}
+                      optimizedPlanStale={agentType?.optimized_plan_stale === true}
                       onError={setDialogError}
                       onOpenSystemConfig={() => navigate('/system-config')}
                       onViewScript={(step) =>

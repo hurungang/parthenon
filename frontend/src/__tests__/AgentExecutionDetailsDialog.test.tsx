@@ -207,6 +207,88 @@ describe('AgentExecutionDetailsDialog', () => {
     ).toBeNull()
   })
 
+  it('renders an optimization envelope as its status text, not raw JSON', async () => {
+    if (!Object.prototype.hasOwnProperty.call(Element.prototype, 'scrollIntoView')) {
+      Object.defineProperty(Element.prototype, 'scrollIntoView', {
+        value: () => undefined,
+        writable: true,
+        configurable: true,
+      })
+    }
+    shared.mockGet.mockReset()
+    shared.mockGet
+      .mockResolvedValueOnce({ data: [] })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'sess-opt',
+          agent_type_id: 'at-42',
+          status: 'completed',
+          is_optimization: true,
+          declared_result_type: 'typed',
+          result_validation_status: 'not_applicable',
+          output_data: {
+            envelope_version: 'agent-result/1',
+            status: 'completed',
+            result_type: 'typed',
+            result: { value: 'Optimization complete — plan re-authored and verified.' },
+            validation_status: 'not_applicable',
+            contract: { data_type_id: null, data_type_name: null },
+          },
+        },
+      })
+      .mockResolvedValueOnce({ data: [] })
+
+    render(
+      <AgentExecutionDetailsDialog open sessionId="sess-opt" onClose={vi.fn()} />,
+    )
+
+    const output = await screen.findByTestId('output-result')
+    expect(output.textContent).toContain(
+      'Optimization complete — plan re-authored and verified.',
+    )
+    expect(output.textContent).not.toContain('envelope_version')
+  })
+
+  it('renders a typed envelope without a typed-output record from its result', async () => {
+    if (!Object.prototype.hasOwnProperty.call(Element.prototype, 'scrollIntoView')) {
+      Object.defineProperty(Element.prototype, 'scrollIntoView', {
+        value: () => undefined,
+        writable: true,
+        configurable: true,
+      })
+    }
+    shared.mockGet.mockReset()
+    shared.mockGet
+      .mockResolvedValueOnce({ data: [] })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'sess-typed',
+          agent_type_id: 'at-42',
+          status: 'completed',
+          declared_result_type: 'typed',
+          result_validation_status: 'valid',
+          output_data: {
+            envelope_version: 'agent-result/1',
+            status: 'completed',
+            result_type: 'typed',
+            // Older script-path envelopes stored the script wrapper.
+            result: { result: { pnr: 'ABC123', status: 'booked' } },
+            validation_status: 'valid',
+            contract: { data_type_id: 'dt-1', data_type_name: 'booking-output' },
+          },
+        },
+      })
+      .mockResolvedValueOnce({ data: [] })
+
+    render(
+      <AgentExecutionDetailsDialog open sessionId="sess-typed" onClose={vi.fn()} />,
+    )
+
+    const output = await screen.findByTestId('output-result')
+    expect(output.textContent).toContain('ABC123')
+    expect(output.textContent).not.toContain('envelope_version')
+  })
+
   it('renders a raw string output_data as result text, not a JSON object', async () => {
     if (!Object.prototype.hasOwnProperty.call(Element.prototype, 'scrollIntoView')) {
       Object.defineProperty(Element.prototype, 'scrollIntoView', {

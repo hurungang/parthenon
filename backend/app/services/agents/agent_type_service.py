@@ -70,6 +70,33 @@ class AgentTypeService:
                 dropped_skill,
             )
 
+        # Capture the current membership (for push-stamping only real changes).
+        existing_sop_ids = {
+            row[0]
+            for row in (
+                await db.execute(
+                    select(AgentTypeSopBinding.sop_id).where(
+                        AgentTypeSopBinding.agent_type_id == agent_type_id
+                    )
+                )
+            ).all()
+        }
+        existing_skill_ids = {
+            row[0]
+            for row in (
+                await db.execute(
+                    select(AgentTypeSkillBinding.skill_id).where(
+                        AgentTypeSkillBinding.agent_type_id == agent_type_id
+                    )
+                )
+            ).all()
+        }
+        bindings_changed = existing_sop_ids != {
+            item.sop_id for item in deduped_sop_bindings
+        } or existing_skill_ids != {
+            item.skill_id for item in deduped_skill_bindings
+        }
+
         # Bulk-delete existing bindings (single DELETE per table).
         await db.execute(
             delete(AgentTypeSopBinding).where(
@@ -115,6 +142,14 @@ class AgentTypeService:
         get_shared_permission_manager().invalidate_agent_type(agent_type_id)
 
         await db.flush()
+
+        # Push-stamp only when the binding membership actually changed.
+        if bindings_changed:
+            from app.services.agents.config_change_service import (
+                AgentConfigChangeService,
+            )
+
+            await AgentConfigChangeService.mark_agents(db, [agent_type_id])
         logger.info(
             "Set %d SOP bindings and %d Skill bindings for agent_type=%s",
             len(deduped_sop_bindings),

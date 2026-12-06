@@ -44,7 +44,10 @@ _KNOWLEDGE_ENTRIES: tuple[dict[str, Any], ...] = (
             "the message shown to the user AND the human_intervene "
             "intervention prompt — uses EXACTLY this markdown layout: a bold "
             "title line, then one markdown table with the header "
-            "'| Field | Value |' and one row per field. Title format: "
+            "'| Field | Value |' immediately followed by the GFM delimiter row "
+            "'|-------|-------|' and one row per field. The delimiter row is "
+            "MANDATORY — a markdown table without it does not render as a "
+            "table. Title format: "
             "'**<Operation> <Resource Type>: <Name>**' (e.g. "
             "'**Create Skill: sql-runner**'). Updates list ONLY the changed "
             "fields, with the value showing old → new. For agent-type "
@@ -483,6 +486,118 @@ _KNOWLEDGE_ENTRIES: tuple[dict[str, Any], ...] = (
             "enabled model. Conversational agent types use conversational "
             "model support; typed-output agent types additionally need "
             "provider-native structured output where enforced."
+        ),
+    },
+    {
+        "id": "decision-tools",
+        "topic": (
+            "REFERENCE FACT — decision tools: fast, cheap, typed snap-judgment "
+            "tools (when to use them and how they are consumed)"
+        ),
+        "keywords": [
+            "decision tool", "decision tools", "decision____", "snap judgment",
+            "snap judgement", "classification", "classify", "risk score",
+            "severity score", "scoring", "yes/no", "yes or no", "probability",
+            "confidence", "cheaper", "cheapest", "cost", "faster", "typed output",
+            "guaranteed typed", "guarantee typed", "structured output",
+            "atomic question", "choice", "score", "noul", "decision model",
+            "decision model provider", "enabled decision model",
+            "decision_model_availability_id", "create_decision_tool",
+            "update_decision_tool", "list_decision_tools", "get_decision_tool",
+            "when to use decision tool", "should i use a decision tool",
+            "decision tool vs llm", "decision tool vs model",
+        ],
+        "rule_text": (
+            "DECISION TOOLS (reference fact + suitability rule): a decision "
+            "tool is a tenant-scoped, user-defined tool that evaluates one or "
+            "more PREDEFINED atomic questions against a constructed state and "
+            "returns STRUCTURED TYPED answers — the chosen option "
+            "(question_type choice), a rubric score (score), or a yes/no "
+            "probability (noul) — each with probabilities and a confidence "
+            "value. Because it asks a small decision model instead of running "
+            "a full text-generating agent, it is much CHEAPER and FASTER than "
+            "a normal LLM model for the same judgment, and its output is "
+            "GUARANTEED typed (validated against an Agent Data Type) rather "
+            "than free-form text. USE A DECISION TOOL when the task is a "
+            "repeatable, high-volume, atomic snap judgment whose answer space "
+            "is known in advance — classification, risk/severity scoring, "
+            "approve/reject, yes/no probability — and the input can be "
+            "assembled from an Agent Data Type. DO NOT use one when the task "
+            "needs open-ended reasoning/generation, multi-step planning, "
+            "arbitrary tool use, or conversational interaction — use a normal "
+            "agent type / LLM model for those. "
+            "REQUIREMENTS: (a) a configured Decision Model Provider with an "
+            "ENABLED model — discover the selectable models with "
+            "list_decision_tools (its 'enabled_models' list: availability_id, "
+            "provider, model_name) and set decision_model_availability_id to "
+            "one of those availability_ids; if the list is empty, no decision "
+            "model is available and a decision tool cannot be enabled. "
+            "(b) BOTH input_data_type_id AND output_data_type_id from the "
+            "Agent Data Type registry are required for an ENABLED tool — a "
+            "tool without both is 'not ready' and cannot be enabled (create "
+            "it disabled as a draft, or set the types). (c) 'questions' is "
+            "optional: when omitted, one question is derived 1:1 from each "
+            "output data type field (manual questions override). (d) "
+            "'state_preset' optionally maps state keys to input fields "
+            "({state_key: {source: 'input', key: '<input field>'}}); a key "
+            "with no explicit mapping resolves 1:1 to the same-named input "
+            "field. (e) act_threshold/confirm_threshold (0–1, act ≥ confirm) "
+            "let consumers act automatically, confirm, or escalate by "
+            "confidence. "
+            "LIFECYCLE: create_decision_tool, update_decision_tool, "
+            "list_decision_tools, get_decision_tool. The name is unique per "
+            "tenant and IMMUTABLE after create; deletion is not supported. "
+            "CONSUMPTION (same permission/visibility model as any tool): the "
+            "saved tool surfaces canonically as decision____<name> and is "
+            "consumed EXACTLY like a system tool — bind it to a SKILL "
+            "(create_skill/update_skill 'tool_names': ['decision____<name>'] "
+            "or its tool_ids), grant that skill to roles, and associate it to "
+            "agent types. A decision tool that is not bound into a skill (and "
+            "granted/associated) cannot be used by an agent. When creating an "
+            "agent for a suitable scenario, propose the decision tool + skill "
+            "path (it is cheaper and returns typed output); otherwise use the "
+            "normal model. Decision-tool management is permission-gated by "
+            "system::decision_tools (create / update / read) — if the "
+            "create_decision_tool / list_decision_tools tools are absent from "
+            "list_management_tools, the signed-in user lacks that permission. "
+            "Never echo provider credentials."
+        ),
+    },
+    {
+        "id": "decision-model-providers",
+        "topic": (
+            "REFERENCE FACT — Decision Model Providers catalogue and enabled "
+            "models"
+        ),
+        "keywords": [
+            "decision model provider", "decision model providers", "decision model",
+            "enabled model", "enabled models", "model catalogue", "model catalog",
+            "vendor", "provider credential", "provider disabled", "model disabled",
+            "availability_id", "decision_model_availability_id",
+            "no decision model configured", "decision provider",
+            "which models support decision tools", "models that support decision tools",
+            "decision model support", "supported decision models",
+            "model", "models", "provider", "providers",
+        ],
+        "rule_text": (
+            "DECISION MODEL PROVIDERS (reference fact): a multi-vendor, "
+            "per-tenant catalogue of decision-model vendors and their models "
+            "(formerly 'System One Providers'; identifiers unchanged). Each "
+            "provider has encrypted credentials and a model catalogue; "
+            "administrators enable/disable individual models, and disabling a "
+            "vendor cascades to all its models. Only ENABLED models (provider "
+            "enabled AND model enabled) are selectable when authoring decision "
+            "tools; a decision tool references one enabled model by "
+            "decision_model_availability_id. Changing the selection takes "
+            "effect on the next evaluation. If a referenced model is later "
+            "disabled, evaluation fails with an actionable error. Decision "
+            "usage is metered on execution results but is NOT yet rolled into "
+            "Model Usage Posture spend reporting. Manage providers and "
+            "enablement in System Config → Decision Model Providers. From the "
+            "assistant, list_decision_tools returns the current "
+            "'enabled_models' (availability_id, provider, model_name): use "
+            "one of those ids; if the list is empty, tell the user a Decision "
+            "Model Provider/model must be configured and enabled first."
         ),
     },
     {

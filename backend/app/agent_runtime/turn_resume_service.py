@@ -474,12 +474,25 @@ class ConversationTurnResumeService:
                 )
                 continue
             if renewed.status != "acquired":
+                reason = (
+                    renewed.resume.terminal_reason_code
+                    if renewed.resume is not None
+                    else None
+                )
                 logger.warning(
-                    "Resume %s: claim lost (%s, holder=%s) — aborting",
+                    "Resume %s: claim lost (%s, holder=%s, reason=%s) — aborting",
                     conv_session_id,
                     renewed.status,
                     renewed.holder_instance_id,
+                    reason,
                 )
+                if renewed.status == "terminal" and reason == "superseded":
+                    # The resumed turn paused AGAIN: registering the new pause
+                    # supersedes our record, so the renewal legitimately sees a
+                    # terminal record. This is not contention — stop renewing
+                    # and let the turn finish so its "paused" outcome is
+                    # reported instead of a false resume_failed.
+                    return
                 contention.set()
                 return
 

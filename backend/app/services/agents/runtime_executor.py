@@ -36,6 +36,10 @@ if TYPE_CHECKING:
     from app.agent_runtime.comm_hub_client import CommHubToolClient
     from app.agent_runtime.data_client import ControlCenterDataClient
 
+from app.agent_runtime.typed_output import (
+    persist_typed_output_from_envelope,
+    raw_output_for_failed_validation as _raw_output_for_failed_validation,
+)
 from app.db.models.agents import AgentJob, AgentJobStatus, AgentInputType
 from app.schemas.result_envelope import (
     EnvelopeError,
@@ -243,22 +247,6 @@ def _command_skill_instructions(command: str | None) -> str:
             if instructions:
                 parts.append(f"## Loaded skill: {skill_name}\n\n{instructions}")
     return "\n\n".join(parts)
-
-
-def _raw_output_for_failed_validation(payload: Any) -> str:
-    """Return the raw-output fallback for a typed result that failed validation.
-
-    A plain-text result is wrapped as ``{"value": text}`` for schema
-    validation. Keep the text itself so the Result tab can render the real
-    message (e.g. an optimization summary) instead of a Python dict repr.
-    """
-    if (
-        isinstance(payload, dict)
-        and list(payload.keys()) == ["value"]
-        and isinstance(payload["value"], str)
-    ):
-        return payload["value"]
-    return str(payload)
 
 
 # ── Result envelope helpers (unified-agent-io-contract tasks 3.2–3.4) ────────
@@ -2292,87 +2280,27 @@ class AgentRuntimeExecutor:
         session_id: uuid.UUID,
         data_client: "ControlCenterDataClient",
     ) -> None:
-        """Validate and persist the typed output record from the envelope (task 3.3).
+        """Delegate to the shared typed-output persistence helper.
 
-        The typed field dict lives in ``envelope.result``; the verdict and the
-        typed-output link are written back onto the envelope
-        (``validation_status``, ``contract.errors``, ``contract.raw_payload``,
-        ``contract.typed_output_id``). Business fields are never copied to the
-        payload's top level — the completion payload IS the envelope.
+        The SAME helper runs on the sandboxed-script completion path, so both
+        execution paths create/link an AgentOutput identically. Command runs
+        (``optimize-and-verify``) skip business validation entirely.
         """
-        output_data_type_id = (
-            context.get("output_data_type_id") if isinstance(context, dict) else None
+        input_data = job_data.get("input_data") or {}
+        await persist_typed_output_from_envelope(
+            envelope=envelope,
+            session_id=session_id,
+            agent_type_id=job_data["agent_type_id"],
+            data_client=data_client,
+            is_command=(
+                isinstance(input_data, dict) and bool(input_data.get("__command"))
+            ),
+            fallback_data_type_id=(
+                context.get("output_data_type_id")
+                if isinstance(context, dict)
+                else None
+            ),
         )
-        if not output_data_type_id:
-            return
-        if envelope.result_type is not DeclaredResultType.typed:
-            return
-        if not isinstance(envelope.result, dict):
-            logger.warning(
-                "Typed contract for session %s but the envelope result is not a "
-                "JSON object — skipping typed persistence",
-                session_id,
-            )
-            return
-        try:
-            data_type_id = uuid.UUID(output_data_type_id)
-
-            # Step 1: validate the typed field dict against the output data type.
-            validation_result = await data_client.validate_typed_output(
-                data_type_id=data_type_id,
-                payload=envelope.result,
-            )
-            is_valid = bool(validation_result.get("valid", False))
-            validation_errors = validation_result.get("errors") or []
-
-            # Step 2: record the verdict on the envelope; keep the raw fallback
-            # on validation failure so the result stays renderable.
-            raw_output: str | None = None
-            if is_valid:
-                envelope.validation_status = EnvelopeValidationStatus.valid
-            else:
-                envelope.validation_status = EnvelopeValidationStatus.validation_error
-                raw_output = _raw_output_for_failed_validation(envelope.result)
-                envelope.contract.raw_payload = raw_output
-                envelope.contract.errors = [
-                    EnvelopeFieldError(
-                        field=str(err.get("field", "unknown")),
-                        message=str(err.get("message", "does not match the contract")),
-                    )
-                    for err in validation_errors
-                    if isinstance(err, dict)
-                ]
-
-            # Step 3: persist the typed output record (even on validation
-            # failure — the raw fallback is stored on the record).
-            typed_response = await data_client.persist_typed_output(
-                data_type_id=data_type_id,
-                agent_type_id=uuid.UUID(job_data["agent_type_id"]),
-                session_id=session_id,
-                field_values=envelope.result if is_valid else None,
-                validation_status="valid" if is_valid else "validation_error",
-                raw_output=raw_output,
-            )
-            typed_output_id = typed_response.get("id") if isinstance(typed_response, dict) else None
-            if typed_output_id:
-                try:
-                    envelope.contract.typed_output_id = uuid.UUID(str(typed_output_id))
-                except (TypeError, ValueError):
-                    logger.warning(
-                        "Invalid typed output id for session %s: %s",
-                        session_id, typed_output_id,
-                    )
-
-            logger.info(
-                "Typed output for session %s: valid=%s output_id=%s",
-                session_id, is_valid, typed_output_id,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Typed output persistence failed for session %s: %s — "
-                "continuing with envelope completion",
-                session_id, exc,
-            )
 
     async def _run_task_loop_ar(
         self,
@@ -2873,6 +2801,18 @@ class AgentRuntimeExecutor:
                 ),
             )
 
+        # ── Typed contract flag (thinking-disable decision for the factory) ──
+        # A typed contract NEEDS provider-native structured output. Thinking
+        # models served by vLLM-style OpenAI-compat endpoints enable thinking
+        # by default, which rejects forced tool_choice — so thinking must be
+        # DISABLED for those models when the typed contract is enforced.
+        # The ``chat_template_kwargs`` extension only exists on such servers:
+        # NEVER send it to models that don't use a thinking template (e.g.
+        # gpt-5-mini via the OpenAI API rejects the parameter with a 400).
+        _typed_contract_enforced = bool(output_json_schema)
+        _prov_type = model_config_dict.get("provider_type", "")
+        _is_thinking_target = _is_thinking_mode_model(_prov_type, model_id)
+
         # ── Build LangChain model ─────────────────────────────────────────────
         from app.services.agents.langchain_model_factory import LangChainModelFactory
 
@@ -2881,7 +2821,7 @@ class AgentRuntimeExecutor:
             _llm = _factory.get_model_from_config_dict(
                 model_id=model_id,
                 model_config_dict=model_config_dict,
-                disable_thinking=_typed_contract_enforced,
+                disable_thinking=_typed_contract_enforced and _is_thinking_target,
             )
         except Exception as _model_exc:
             logger.error(
@@ -2911,13 +2851,10 @@ class AgentRuntimeExecutor:
         # does NOT support forced tool_choice.  ToolStrategy internally forces
         # tool_choice on a hidden response tool, so we must skip it for these
         # models and fall back to prompt-based output instead.
-        _prov_type = model_config_dict.get("provider_type", "")
-        # A typed contract NEEDS provider-native structured output. DeepSeek
-        # (and other OpenAI-compat thinking models) enable thinking by
-        # default, which rejects forced tool_choice — so we DISABLE thinking
-        # for supported providers whenever the typed contract is enforced.
-        _typed_contract_enforced = bool(output_json_schema)
-        _is_thinking_model = _is_thinking_mode_model(_prov_type, model_id) and not _typed_contract_enforced
+        # _typed_contract_enforced / _prov_type / _is_thinking_target are
+        # computed BEFORE the factory call above. With thinking disabled at
+        # the provider level, a thinking-capable model can take ToolStrategy.
+        _is_thinking_model = _is_thinking_target and not _typed_contract_enforced
         if output_json_schema and not _is_thinking_model:
             from langchain.agents.structured_output import ToolStrategy
 
@@ -4421,7 +4358,7 @@ class AgentRuntimeExecutor:
         _resume_ttl = float(
             max(
                 30,
-                int(getattr(_settings, "conversation_turn_resume_ttl_seconds", 900)),
+                int(getattr(_settings, "conversation_turn_resume_ttl_seconds", 86400)),
             )
         )
         expires_at = datetime.now(timezone.utc) + timedelta(

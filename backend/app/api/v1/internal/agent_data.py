@@ -312,35 +312,27 @@ async def get_agent_plan(
             detail=f"No successful plan found for agent_type {agent_type_id}",
         )
 
-    # Staleness gate: the agent configuration (instructions, bindings, data
-    # types) changed after this plan was generated → the plan is retired
-    # until the operator regenerates it. The execution proceeds WITHOUT plan
-    # injection rather than following an outdated composition.
-    from app.services.agents.plan_generation_service import PlanGenerationService
+    # Staleness gate: PUSH-STAMPED ``config_changed_at`` is set by every
+    # impacting configuration write, so this is an O(1) comparison — the
+    # execution proceeds WITHOUT plan injection rather than following an
+    # outdated composition.
+    from app.services.agents.config_change_service import AgentConfigChangeService
 
-    agent_type_row = (
-        await db.execute(
-            select(AgentType)
-            .options(
-                selectinload(AgentType.input_data_type),
-                selectinload(AgentType.output_data_type),
-            )
-            .where(AgentType.id == agent_type_id)
+    agent_type_row = await db.get(AgentType, agent_type_id)
+    config_changed_at = (
+        getattr(agent_type_row, "config_changed_at", None)
+        if agent_type_row is not None
+        else None
+    )
+    if AgentConfigChangeService.plan_is_stale(plan, config_changed_at):
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"The implementation plan for agent_type {agent_type_id} is "
+                "stale: the agent configuration changed after it was "
+                "generated. Regenerate the plan to use it again."
+            ),
         )
-    ).scalar_one_or_none()
-    if agent_type_row is not None and plan.agent_config_hash:
-        current_signature = await PlanGenerationService.compute_config_signature(
-            db, agent_type_row
-        )
-        if plan.agent_config_hash != current_signature:
-            raise HTTPException(
-                status_code=404,
-                detail=(
-                    f"The implementation plan for agent_type {agent_type_id} is "
-                    "stale: the agent configuration changed after it was "
-                    "generated. Regenerate the plan to use it again."
-                ),
-            )
 
     return AgentPlanResponse(
         agent_type_id=plan.agent_type_id,

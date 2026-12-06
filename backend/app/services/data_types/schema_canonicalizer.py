@@ -58,7 +58,7 @@ SCHEMA_VERSION_BACKFILLED = 1
 SCHEMA_VERSION_AUTHORED = 2
 
 SUPPORTED_PRIMITIVE_TYPES = frozenset(
-    {"string", "number", "boolean", "enum", "date", "text"}
+    {"string", "number", "boolean", "enum", "date", "datetime", "text"}
 )
 GUIDED_FIELD_TYPES = SUPPORTED_PRIMITIVE_TYPES | {"child"}
 
@@ -258,6 +258,8 @@ def _primitive_property(field_type: str, entry: dict[str, Any]) -> dict[str, Any
         return prop
     if field_type == "date":
         return {"type": "string", "format": "date"}
+    if field_type == "datetime":
+        return {"type": "string", "format": "date-time"}
     if field_type == "text":
         return {"type": "string", MULTILINE_KEY: True}
     if field_type in ("string", "number", "boolean"):
@@ -321,6 +323,8 @@ def _field_from_pointer(
     if json_type == "string":
         if source.get("format") == "date":
             field["type"] = "date"
+        elif source.get("format") == "date-time":
+            field["type"] = "datetime"
         elif isinstance(source.get("enum"), list):
             field["type"] = "enum"
             described = source.get(ENUM_VALUES_KEY)

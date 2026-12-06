@@ -12,7 +12,7 @@ Update this table whenever new components are added or new log events are instru
 |-----------|------------|
 | **Platform API** | Auth token validation pass/fail; admin configuration mutations (create, update, delete); OIDC client provisioning calls; inbound request errors (4xx, 5xx) |
 | **Agent Engine** | Instance creation and destruction; instance limit rejection (max_instances reached); LLM provider call start, end, and error; skill dispatch start and end |
-| **Skill Engine** | Skill resolution success and failure; SOP step execution (each step start and result); agent delegation events |
+| **Skill Engine** | Skill resolution success and failure; SOP step execution (each step start and result); direct-child agent delegation lifecycle events scoped to the emitting session (deeper chain activity is reached by drilling into the delegated agent's log; no recursive/chain-wide aggregation) |
 | **MCP Hub** | Tool server registration; tool sync results (tools added, updated, removed); session credential resolution (no credential values logged); tool call dispatch and result (error details only, never payload data) |
 | **Agent Gateway** | Lifecycle protocol events (init, request, question, answer, close); session handle issuance; consumer authentication failures |
 | **Agent Runtime — SessionDispatcher** | Dispatcher poll cycles (`dispatcher.poll`); session dispatched to executor; stalled session warnings (`dispatcher.stalled`); max concurrency reached events |

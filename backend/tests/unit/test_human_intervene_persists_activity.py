@@ -48,3 +48,17 @@ async def test_human_intervene_persists_waiting_for_human(db_session, monkeypatc
     assert activity.state == ActivityState.waiting_for_human
     assert activity.pending_intervene_request_id == uuid.UUID(request_id)
     assert activity.is_terminal is False
+
+    # The confirmation carries the answerable-window deadline (default 24h) so
+    # the UI can count down and expire proactively without waiting for a click.
+    from datetime import UTC, datetime
+
+    from app.db.models.intervene import InterveneRequest
+
+    request_row = await db_session.get(InterveneRequest, uuid.UUID(request_id))
+    assert request_row is not None and request_row.expires_at is not None
+    expires_at = request_row.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    remaining = (expires_at - datetime.now(UTC)).total_seconds()
+    assert 86_000 < remaining <= 86_400

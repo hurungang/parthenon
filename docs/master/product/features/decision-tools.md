@@ -21,7 +21,7 @@ Decision Tools let users define their own fast, structured snap-judgment tools t
   - **Questions** — one or more atomic questions, each of type **Choice** (options list; returns chosen option, probabilities, confidence), **Score** (ordered rubric legend; returns score, legend, probabilities, confidence), or **Yes/No probability** (returns a probability value).
   - **Per-question instructions and criteria/options** appropriate to the question type.
   - **State preset** — a guided mapping of user input and/or agent data into the context evaluated by the model.
-  - **Input and output schemas selected from the [Agent Data Type Registry](agent-data-types.md)** — authors choose existing data types rather than hand-writing schemas; chosen types can be viewed read-only inside the definition dialog.
+  - **Input and output schemas selected from the [Agent Data Type Registry](agent-data-types.md)** — authors choose existing data types rather than hand-writing schemas; chosen types can be viewed read-only inside the definition dialog, and inherit the registry's structure (one level of child data types, list fields, and field descriptions). Selection stays a read-only registry choice: no ad-hoc schema is authored in the tool.
 - Definition follows a natural order: tool name, description, then input/output data types as the first definable rows, followed by questions and state mapping.
 - State mapping is guided: instruction text explains context injection, the system auto-detects context path placeholders used in question instructions, and selecting the input data type automatically populates the mapping property selectors.
 - An AI generation button — the same mechanism used to draft agent skill instructions — produces a first draft of questions and state mapping from the tool description and chosen data types, for the author to review and adjust.
@@ -42,7 +42,7 @@ Decision Tools let users define their own fast, structured snap-judgment tools t
 
 ## User Stories
 - As a **decision tool author**, I want a guided form for defining questions with instructions and criteria, so that I can capture snap judgments without technical knowledge.
-- As a **decision tool author**, I want to pick existing Agent Data Types for input and output instead of hand-writing schemas, so that definition stays simple and reuses the platform's typed-schema catalogue.
+- As a **decision tool author**, I want to pick existing Agent Data Types for input and output instead of hand-writing schemas, so that definition stays simple and reuses the platform's typed-schema catalogue, including its child and list structures.
 - As a **decision tool author**, I want an AI generation button that drafts questions and state mapping from my description, so that I start from a good draft instead of a blank form.
 - As a **decision tool author**, I want the tool description generated for me, so that skills and agents can select and use the tool correctly.
 - As a **decision tool author**, I want tool names unique within my tenant only, so that my team can use natural names even when other tenants use the same ones.
@@ -56,7 +56,8 @@ Decision Tools let users define their own fast, structured snap-judgment tools t
 - Tool names are unique within the tenant; duplicate names are rejected with a clear message, and a name freed by deletion can be reused.
 - When creating or editing a decision tool, the system verifies an enabled decision model exists in the Decision Model Providers catalogue; if none exists, the user is clearly informed and cannot proceed. The definition form reflects the configured model's interface requirements.
 - The definition form presents fields in a fixed order: tool name, description, input data type, output data type, then questions and state mapping.
-- Input and output schemas are selected from existing Agent Data Types; chosen data types can be viewed read-only inside the dialog without leaving the form.
+- Input and output schemas are selected from existing Agent Data Types; chosen data types can be viewed read-only inside the dialog without leaving the form, showing the same fields, allowed values, and child/list structure the registry defines.
+- A data type used by a decision tool cannot be deleted while it is still referenced, and the deletion message names the decision tool as a dependent.
 - Question instructions support context path placeholders, which the form auto-detects; after selecting the input data type, its properties populate the mapping property selectors automatically.
 - The AI generation button drafts questions and state mapping from the description and chosen data types; drafts are always shown for author review and adjustment before saving.
 - Each question has a type (Choice, Score, or Yes/No probability) with instructions and criteria/options appropriate to the type; at least one question is required.

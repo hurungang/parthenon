@@ -32,6 +32,7 @@ class DataTypeFieldType(str, Enum):
     number = "number"
     boolean = "boolean"
     date = "date"
+    datetime = "datetime"
     enum = "enum"
     child = "child"
 

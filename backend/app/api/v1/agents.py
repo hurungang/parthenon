@@ -1550,8 +1550,14 @@ async def list_agent_types(
     )
     agents = list(result.scalars().all())
     reads = [AgentTypeRead.model_validate(a) for a in agents]
+    # One grouped query for the whole page instead of one per agent (N+1).
+    latest_ready = await _latest_ready_optimized_at(
+        db, [agent.id for agent in agents]
+    )
     for read, agent in zip(reads, agents):
-        read.plan_stale = _plan_stale_for(agent)
+        read.plan_stale, read.optimized_plan_stale = _staleness_flags(
+            agent, latest_ready.get(agent.id)
+        )
     return reads
 
 
@@ -1730,22 +1736,75 @@ async def create_agent_type(
 
 
 
-def _plan_stale_for(agent_type: AgentType) -> bool:
-    """True when the stored implementation plan predates the current config."""
-    from app.services.agents.plan_generation_service import PlanGenerationService
+def _staleness_flags(
+    agent_type: AgentType,
+    latest_ready_optimized_at: Any,
+) -> tuple[bool, bool]:
+    """Cheap, pure staleness flags from PUSH-STAMPED ``config_changed_at``.
 
+    ``latest_ready_optimized_at`` is the newest ``updated_at`` among the
+    agent's ``ready`` optimized plans (``None`` when there is none). No config
+    surface is traversed — the write paths stamped every impacting change.
+    """
+    from sqlalchemy.orm import attributes
+
+    from app.services.agents.config_change_service import AgentConfigChangeService
+
+    if "plan" in attributes.instance_state(agent_type).unloaded:
+        return False, False  # advisory check — never triggers lazy IO
     plan = agent_type.plan
-    if plan is None or not plan.agent_config_hash:
-        return False
-    stamps: list[str] = []
-    for dt in (agent_type.input_data_type, agent_type.output_data_type):
-        if dt is not None:
-            stamps.append(f"{dt.id}@{dt.updated_at.isoformat()}")
-    try:
-        current = PlanGenerationService._compute_config_hash(agent_type, stamps)
-    except Exception:  # noqa: BLE001 — advisory
-        return False
-    return plan.agent_config_hash != current
+    config_changed_at = getattr(agent_type, "config_changed_at", None)
+    implementation_stale = AgentConfigChangeService.plan_is_stale(
+        plan, config_changed_at
+    )
+    optimized_stale = bool(
+        latest_ready_optimized_at is not None
+        and AgentConfigChangeService.changed_after(
+            config_changed_at, latest_ready_optimized_at
+        )
+    )
+    return implementation_stale, optimized_stale
+
+
+async def _latest_ready_optimized_at(
+    db: AsyncSession,
+    agent_type_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, Any]:
+    """One grouped query for the newest READY optimized plan per agent type."""
+    from app.db.models.optimized_plan import (
+        OptimizedImplementationPlan,
+        OptimizedPlanStatus,
+    )
+
+    ids = [agent_id for agent_id in agent_type_ids if agent_id]
+    if not ids:
+        return {}
+    result = await db.execute(
+        select(
+            OptimizedImplementationPlan.agent_type_id,
+            func.max(OptimizedImplementationPlan.updated_at),
+        )
+        .where(
+            OptimizedImplementationPlan.agent_type_id.in_(ids),
+            OptimizedImplementationPlan.status == OptimizedPlanStatus.ready,
+        )
+        .group_by(OptimizedImplementationPlan.agent_type_id)
+    )
+    return {row[0]: row[1] for row in result.all() if row[1] is not None}
+
+
+async def _plan_staleness(db: AsyncSession, agent_type: AgentType) -> tuple[bool, bool]:
+    """Return (implementation_plan_stale, optimized_plan_stale).
+
+    PUSH-BASED: ``agent_type.config_changed_at`` is stamped by the write paths
+    when any impacting configuration surface changes (agent fields, bindings,
+    bound SOP/skill content, role content/bindings, input/output data types and
+    their children). Staleness is therefore a cheap timestamp comparison — no
+    config-surface traversal per agent read. Outdated plans are never
+    auto-regenerated; the user regenerates them manually.
+    """
+    latest_ready = await _latest_ready_optimized_at(db, [agent_type.id])
+    return _staleness_flags(agent_type, latest_ready.get(agent_type.id))
 
 
 @AgentTypeRouter.get("/{type_id}", response_model=AgentTypeRead)
@@ -1769,7 +1828,7 @@ async def get_agent_type(
     if not agent_type:
         raise HTTPException(status_code=404, detail="Agent type not found")
     read = AgentTypeRead.model_validate(agent_type)
-    read.plan_stale = _plan_stale_for(agent_type)
+    read.plan_stale, read.optimized_plan_stale = await _plan_staleness(db, agent_type)
     return read
 
 
@@ -1944,10 +2003,35 @@ async def update_agent_type(
     update_data.pop("sop_bindings", None)
     update_data.pop("skill_bindings", None)
 
+    # Snapshot the plan-validity fields BEFORE applying the update so the
+    # push-stamp only fires on a REAL change (a no-op save must not mark the
+    # plans outdated). Bindings are compared inside ``set_bindings``.
+    impacting_fields = {
+        "role_id",
+        "system_instruction",
+        "input_type",
+        "output_type",
+        "input_data_type_id",
+        "output_data_type_id",
+    }
+
+    def _norm(value: Any) -> Any:
+        return getattr(value, "value", value)
+
+    prior_config_values = {
+        field: _norm(getattr(agent_type, field, None)) for field in impacting_fields
+    }
+
     for field, value in update_data.items():
         setattr(agent_type, field, value)
 
     await db.flush()
+
+    config_fields_changed = any(
+        field in update_data
+        and _norm(update_data[field]) != prior_config_values.get(field)
+        for field in impacting_fields
+    )
 
     # Update bindings if provided — use raw Pydantic model objects (not dicts)
     if sop_bindings_provided or skill_bindings_provided:
@@ -1975,32 +2059,28 @@ async def update_agent_type(
     if "role_id" in update_data:
         _permission_manager.invalidate_agent_type(agent_type.id)
 
-    # Plan staleness: if the configuration signature changed, retire the
-    # optimized plan (the dispatcher serves nothing) — the base implementation
-    # plan is kept for reference but is gated out of executions by its hash
-    # mismatch until the operator regenerates it.
-    try:
-        from app.services.agents.optimized_plan_service import OptimizedPlanService
-        from app.services.agents.plan_generation_service import (
-            PlanGenerationService,
-        )
+    # Plan staleness is PUSH-STAMPED at the write path: an impacting field
+    # change stamps ``config_changed_at`` so later reads are O(1). The ready
+    # optimized plan is retired immediately (kept for reference) so no serving
+    # path can use the pre-change composition. Binding changes are stamped by
+    # ``set_bindings`` itself (only when the membership actually changed).
+    if config_fields_changed:
+        try:
+            from app.services.agents.config_change_service import (
+                AgentConfigChangeService,
+            )
+            from app.services.agents.optimized_plan_service import (
+                OptimizedPlanService,
+            )
 
-        current_signature = await PlanGenerationService.compute_config_signature(
-            db, agent_type
-        )
-        plan_result = await db.execute(
-            select(AgentPlan).where(AgentPlan.agent_type_id == agent_type.id)
-        )
-        existing_plan = plan_result.scalar_one_or_none()
-        plan_went_stale = bool(
-            existing_plan
-            and existing_plan.agent_config_hash
-            and existing_plan.agent_config_hash != current_signature
-        )
-        if plan_went_stale:
+            await AgentConfigChangeService.mark_agents(db, [agent_type.id])
             await OptimizedPlanService().retire_optimized_plan(db, agent_type.id)
-    except Exception as exc:  # noqa: BLE001 — staleness is advisory
-        logger.warning("Plan staleness check failed for agent type %s: %s", agent_type.id, exc)
+        except Exception as exc:  # noqa: BLE001 — staleness is advisory
+            logger.warning(
+                "Plan staleness marking failed for agent type %s: %s",
+                agent_type.id,
+                exc,
+            )
 
     # Recursion/dead-loop validation (may block in strict_block mode)
     claims = get_current_claims(request)
@@ -2133,7 +2213,9 @@ async def regenerate_agent_type_plan(
         )
     )
     agent_type = result.scalar_one()
-    return AgentTypeRead.model_validate(agent_type)
+    read = AgentTypeRead.model_validate(agent_type)
+    read.plan_stale, read.optimized_plan_stale = await _plan_staleness(db, agent_type)
+    return read
 
 
 class OptimizePlanRetireResponse(BaseModel):
@@ -2195,7 +2277,17 @@ async def get_agent_type_optimization_gate(
     ``can_generate_plan`` gates the explicit Plan Preview generation (authoring
     model + non-conversational); the execution count does not apply to it.
     """
-    agent_type = await db.get(AgentType, type_id)
+    agent_result = await db.execute(
+        select(AgentType)
+        .where(AgentType.id == type_id)
+        .options(
+            selectinload(AgentType.sop_bindings),
+            selectinload(AgentType.skill_bindings),
+            selectinload(AgentType.input_data_type),
+            selectinload(AgentType.output_data_type),
+        )
+    )
+    agent_type = agent_result.scalar_one_or_none()
     if not agent_type:
         raise HTTPException(status_code=404, detail="Agent type not found")
     gate = await _session_service.get_optimization_gate(
@@ -2220,6 +2312,7 @@ async def get_agent_type_optimization_gate(
         optimizer_model_id=gate.optimizer_model_id,
         optimizer_model_source=gate.optimizer_model_source,
         optimizer_model_reason_code=gate.optimizer_model_reason_code,
+        optimization_in_flight=gate.optimization_in_flight,
     )
 
 

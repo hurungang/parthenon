@@ -86,12 +86,12 @@ describe('TypedOutputRenderer', () => {
     const fields = [
       { name: 'created', type: 'date' as const, required: false },
     ]
-    const values = { created: '2026-06-15T10:00:00Z' }
+    const values = { created: '2026-06-15' }
 
     render(<TypedOutputRenderer fields={fields} values={values} />)
 
-    // Should render a formatted date
-    expect(screen.getByText(/Jun/)).toBeDefined()
+    // Fixed, locale-independent format (the picker's stored form).
+    expect(screen.getByText('2026-06-15')).toBeDefined()
   })
 
   it('renders number field with formatting', () => {

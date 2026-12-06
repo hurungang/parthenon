@@ -67,6 +67,13 @@ sequenceDiagram
 
 Control Center persists the Software 3.0 script framework — the script registry (draft → verified → compiled → retired lifecycle, sandbox validation), the `OptimizedImplementationPlan` compositions authored by the separated Optimize action and its optimization-mode conversations, `CommandPrompt` mission storage, per-execution records, and `LLMMockRecording` test data (written only in test/recording modes). Re-optimization never reopens a plan — a new one is authored and the prior one is retired. Its REST APIs serve the registry to Agent Runtime exclusively over mTLS; its internal recording endpoint stores mock LLM interactions (prompt + response + usage only). The semantic-bridge endpoint is served by the mock layer in test modes, so model-backed script steps run zero-LLM in tests. See [Sandboxed Scripting](../sandboxed-scripting.md).
 
+### Reference Execution & Step Contracts
+
+- **`get_execution_log`** returns the reference execution's actual result **and its declared contract** (declared result type plus data type), so the optimizer reasons from what the run really produced instead of a predicted final format.
+- **`generate_optimized_plan`** validates every step contract and every hand-off boundary, and rejects a `fully_scripted` claim when any step or hand-off is `text` or `markdown` — that boundary needs a model step.
+- **Replay verification** stays replay-only by default and additionally checks the produced result against the declared output contract.
+- **Only Control Center confirms scriptability** — per-boundary verdicts follow the declared result types, but the binding verdict on a `fully_scripted` claim is issued here, so no Agent Runtime path can assert it alone.
+
 ### Plan Status
 
 | Status | Meaning |

@@ -117,6 +117,14 @@ class AgentRoleService:
         await db.flush()
         await db.refresh(role, ["sop_assignments", "skill_assignments"])
 
+        # Push-stamp: role content/binding edits make authored plans of every
+        # agent using this role outdated (O(1) reads afterwards).
+        from app.services.agents.config_change_service import (
+            AgentConfigChangeService,
+        )
+
+        await AgentConfigChangeService.mark_role_changed(db, role_id)
+
         # Validate MCP session coverage after assignment changes
         coverage = await self.validate_mcp_session_coverage(role_id, db)
         if not coverage["covered"]:

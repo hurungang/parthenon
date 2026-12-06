@@ -455,3 +455,97 @@ Test files added (verified present):
 - `backend/tests/integration/test_multitenant_auth_chain.py` — end-to-end auth chain with signed tenant headers
 
 E2E: N/A — backend-only change.
+
+---
+
+## Delegation Depth Is Configuration-Only (remove-delegation-depth-cap, 2026-11)
+
+The agent type's **configured Max Delegation Depth** is now the only depth limit. The input-type branch that forced a single delegated level is removed; the platform guardrail default applies only when no value is configured.
+
+**What to test:**
+- Guardrail state resolution returns the configured maximum unchanged for **both** task (non-conversational) and conversational agent types; tree depth and delegation depth are seeded from the same resolved starting depth.
+- Starting-depth provenance: a delegated child run begins at its persisted job depth; the persisted depth wins over the legacy `input_data` key when both are present; the legacy key alone still resolves; neither present resolves to 0 (root behaviour unchanged).
+- The three enforcement sites — task-loop delegation guard, runtime hard-limit check, guardrail callback — compare the same configured maximum against the same chain depth. A hop that would exceed the maximum is blocked; a hop reaching exactly the maximum is allowed; the pre-existing guardrail reason is retained.
+- A blocked delegation records a depth-blocked execution event and returns the blocked tool result, naming the configured maximum reached. No message, event payload or assistant-facing field description implies a fixed one-level rule or a numeric ceiling.
+- Delegation-status API returns the session agent type's configured maximum (two agent types with different values return different maximums), falls back to the platform default when the agent type cannot be resolved, and keeps the response shape and pending-intervention scoping unchanged.
+- Internal session payload exposes the persisted delegation depth as a required integer (no construction site left unpopulated); A2A parent-link derivation records child depth = parent depth + 1 at enqueue.
+- Guardrail validation bounds: REST create, REST update and the assistant-managed path all accept any non-negative integer including values above the former 32 ceiling, reject negatives with structured per-field errors, and produce identical accept/reject outcomes for the same values; no other guardrail bound changed.
+- Adjacent guardrails (cycle detection, dead-loop detection, delegated-step budget, iteration ceiling, timeout, token budget) behave exactly as before — highest-risk collateral area because depth plumbing sits in the same task-loop and fallback constructions.
+
+**Critical scenarios:**
+- **WHEN** a task agent type is configured with depth 3 **THEN** the resolved maximum is 3 (not 1) and both the task-loop context and fallback guardrail state carry 3; the conversational outcome for the same configuration is identical.
+- **WHEN** an agent type has no configured depth **THEN** the platform default resolves and stored/displayed values are unchanged.
+- **WHEN** a run at depth 2 with maximum 3 delegates **THEN** the hop is allowed (reaches the last permitted level); at depth 3 with maximum 3 the hop is blocked.
+- **WHEN** a blocked delegation occurs **THEN** the execution event and blocked tool result it produces are attributable to policy and state the limit reached.
+- **WHEN** a child payload carries recorded depth 2 (or only the legacy key) **THEN** the run starts at that depth, and nested delegation is evaluated from there.
+- **WHEN** the status API is queried for sessions of agent types configured 3 and 7 **THEN** each returns its own maximum, never a constant.
+- **WHEN** depth 64/1000 is submitted through any write path **THEN** it is accepted and persisted unchanged; negative values are rejected with a field error.
+- **WHEN** an existing agent type already configured with a value is read **THEN** the stored value is unchanged — only the hidden override stops applying.
+
+**Edge cases & risks:**
+
+| Edge case | Expected behaviour | Why it matters |
+|---|---|---|
+| Configured depth `0` | First delegation blocked with limit stated as 0; never treated as "unset" | Zero is valid and must not fall back to the default |
+| Very large depth (e.g. 1000) | Accepted by both validators and both config inputs, honoured at runtime | Any residual constant here is a silent cap |
+| Missing/unknown agent type on status API | Platform-default fallback, response shape intact, no 500 | Must not fall back to a one-level constant |
+| Legacy key + recorded depth both present | Recorded job depth wins | Stale payloads must not inflate or deflate depth |
+| Field absent (older producer) | Resolves 0 without error | Additive field must not crash in-flight payloads |
+| Parallel sibling delegations | Each child = parent depth + 1, evaluated independently | A shared mutable counter would mis-block siblings |
+| Two enforcement sites drift | Same maximum vs same chain depth at both | Divergence blocks what another site allows |
+| Stale one-level wording | No event/message/description implies a platform cap | Operators must attribute every block to configuration |
+
+**Acceptance criteria:**
+- Any permitted configured depth is honoured as the only limit on any agent type and is never silently reduced.
+- Over-deep delegations are blocked, recorded, and reported against the configured limit, distinguishable from functional failures.
+- Cycle/dead-loop/steps/iterations/timeout/token guardrails are unchanged.
+- Agent types that never configured a depth keep their current effective default with no stored-value or UI change.
+- No test may assert a platform-imposed one-level delegation depth after this change.
+
+**Test files (verified present):**
+- `backend/tests/unit/test_delegation_depth_guard.py` — resolution for task/conversational agents, starting-depth provenance, act-phase blocked event payload
+- `backend/tests/unit/test_agent_runtime_executor.py` — `_build_guardrail_state` / `_build_agent_type_guardrail_state`, task-loop context depth
+- `backend/tests/unit/test_guardrail_callback.py` — callback depth check (equal-to-maximum allowed, above blocked)
+- `backend/tests/unit/test_langchain_tool_wrapper.py` — pre-dispatch hop guard, blocked result payload, no A2A dispatch on block
+- `backend/tests/unit/test_agent_schemas.py` — REST create/update depth bounds and negative rejection
+- `backend/tests/unit/test_delegation_depth_status_api.py` — internal payload depth field, status API configured maximum (3 vs 7), platform-default fallback
+- `backend/tests/integration/test_management_tool_full_field_parity.py` — assistant-managed ↔ REST accept/reject parity
+- `backend/tests/integration/test_agent_type_rest_create_guardrails.py` — REST create persists guardrails; update accepts large values, rejects negatives
+- Regression: `backend/tests/unit/test_agent_guardrails.py`, `backend/tests/unit/test_task_delegation_status_events.py`, `backend/tests/unit/test_hitl_delegation_status_events.py`, `backend/tests/unit/test_ws_delegation_visibility.py`, `backend/tests/integration/test_a2a_tenant_delegation.py`, `backend/tests/integration/test_data_clients.py`, `backend/tests/integration/test_agent_execution_logs.py`, `backend/tests/api/test_agents_api.py`
+
+---
+
+## Universal Agent Result Envelope — Runtime Producers (unified-agent-io-contract, 2026-11)
+
+Agent Runtime is the producer of the single **Agent Result Envelope** and the place where the declared result type shapes the payload.
+
+**What to test:**
+- LLM loop emits the same envelope keys for `text`, `markdown`, `json` and `typed`; business fields appear only inside the payload; guardrail/token/model bookkeeping appears only in producer telemetry.
+- Typed persistence: exactly one typed output record, linked by the envelope; validation status identical on envelope and row; raw fallback retained on validation failure.
+- Fully-scripted dispatch: a matching step contract yields a `fully_scripted` success envelope; a mismatch records an explicit fallback reason, routes to the LLM path and the run ends `completed` (never `failed`).
+- Delegation: child input is validated before dispatch; the child envelope plus declared result type reach the parent; a failed child is relayed as a failed envelope (never a bare payload dump).
+- Conversational turn: exactly one internal envelope per turn (including failures), visible in logs/diagnostics only; chat presentation and retry behaviour unchanged.
+- Failure/termination: envelope with no payload, readable error message, matching error category, retained stop reason/attribution.
+- Envelope validation rejects a business field placed at envelope level (or an envelope key reused in the payload) and names the offending key.
+- Structural segregation: Agent Runtime imports no database session/query; the contract module holds no datastore dependency; the Communication Hub gains no payload interpretation.
+
+**Critical scenarios:**
+- **WHEN** a typed run completes **THEN** validation status is `valid`, the contract source is the data type with id/slug/name and version, and one typed output is linked.
+- **WHEN** validation fails **THEN** the run still completes, records `validation_error` with field-level errors and the raw payload, and no record is presented as valid.
+- **WHEN** a markdown child is delegated to **THEN** the parent receives the declared type and readable markdown, and the optimizer later refuses a fully-scripted claim across that boundary.
+- **WHEN** a provider/guardrail/script failure or a termination occurs **THEN** the persisted result is an envelope with no payload and a readable reason.
+- **WHEN** a raw outcome tries to flatten a business field into the envelope **THEN** the result is rejected as a producer defect rather than persisted.
+
+**Edge cases:** empty payload/empty required list, markdown-looking `text` staying text, JSON-looking `text` staying text, double-encoded payload, failure before any payload exists, mid-run data-type edit (immutable snapshot wins).
+
+**Test files (verified present):**
+- `backend/tests/agent_runtime/test_runtime_output_envelope.py` — LLM producers (text/markdown/json/typed), no flattening, telemetry placement
+- `backend/tests/agent_runtime/test_script_step_contracts.py` — fully-scripted step contracts, mismatch → fallback
+- `backend/tests/agent_runtime/test_delegation_envelope_contract.py` — delegation envelope, child input validation, no session on invalid input
+- `backend/tests/agent_runtime/test_failed_run_envelope.py` — failed/terminated envelopes, error categories, stop attribution
+- `backend/tests/agent_runtime/test_conversation_turn_envelope.py` — conversational envelope, fixed markdown, internal-only
+- `backend/tests/communication_hub/test_a2a_envelope_passthrough.py` — hub relays completed/failed envelopes, stores nothing
+- `backend/tests/api/v1/internal/test_session_envelope_persistence.py` — CC persists result type + validation status, termination guard
+- `backend/tests/unit/test_agent_runtime_executor.py` — envelope built after the loop for all four types
+- `backend/tests/unit/conversations/test_conversation_activity_schema.py` — turn envelope recorded internally
+- `backend/tests/test_service_segregation_structure.py` — structural segregation including the pure contract module

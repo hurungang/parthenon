@@ -171,3 +171,18 @@ Test files added (verified present):
 - `backend/tests/communication_hub/test_internal_http_egress.py` — internal HTTP egress carries signed tenant headers
 
 E2E: N/A — backend-only change.
+
+---
+
+## unified-agent-io-contract Update (2026-11)
+
+The hub stays **transport-only** while relaying the universal Agent Result Envelope: it forwards delegation hand-offs and session results byte-identically and interprets no payload semantics.
+
+- A completed or failed delegation envelope crosses the hub unchanged (shape-preserving relay), and the hub stores no result state of its own.
+- The delegated **declared result type** travels with the hand-off so the parent can classify the boundary without parsing.
+- Child input is validated before dispatch upstream; an invalid child input never creates a session.
+- No database access, no contract interpretation, and no tenant-header minting are introduced (forward-only receiver).
+
+**Test files (verified present):**
+- `backend/tests/communication_hub/test_a2a_envelope_passthrough.py` — completed + failed envelope pass-through, no stored state
+- `backend/tests/test_service_segregation_structure.py` — structural proof that the hub holds no DB/contract dependency

@@ -38,6 +38,8 @@ erDiagram
     Scheduling ||--o{ Agents : "triggers"
 ```
 
+**Source**: `backend/app/db/models/`
+
 **Cross-domain invariants** (detail per module):
 
 - **Strict tenant containment:** every business entity belongs to exactly one
@@ -63,7 +65,7 @@ erDiagram
 | IAM & Policy | Roles, policy statements, groups, tags, access requests | [`modules/iam/entities.md`](modules/iam/entities.md) |
 | MCP Hub | MCP servers/sessions/tools, tool grants, decision tools + providers | [`modules/mcp-hub/entities.md`](modules/mcp-hub/entities.md) |
 | Skills & SOPs | Skills, tool bindings, SOP steps, A2A permissions | [`modules/skills/entities.md`](modules/skills/entities.md) |
-| Agents | Agent types/roles/identities, plans, live tests, clients — plus [`runtime control & guardrails`](modules/agents/runtime-control.md) and [`Software 3.0 scripting`](modules/agents/scripting.md) | [`modules/agents/entities.md`](modules/agents/entities.md) |
+| Agents | Agent types/roles/identities, plans, live tests, clients; registry data types are the single **input + output contract** unit (one-level child references, list fields) — plus [`runtime control & guardrails`](modules/agents/runtime-control.md) and [`Software 3.0 scripting`](modules/agents/scripting.md) | [`modules/agents/entities.md`](modules/agents/entities.md) |
 | Workflow Compilation | Script registry, versions, verification, fallback/repair evidence | [`modules/workflow-compilation/entities.md`](modules/workflow-compilation/entities.md) |
 | Communication | Conversation sessions/turns, activity state, resume records, interventions | [`modules/communication/entities.md`](modules/communication/entities.md) |
 | Operations | Results, decision executions, notification delivery, script execution/mock logs | [`modules/operations/entities.md`](modules/operations/entities.md) |

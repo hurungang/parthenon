@@ -87,6 +87,8 @@ class OptimizationGate:
     optimizer_model_id: str | None = None
     optimizer_model_source: str | None = None
     optimizer_model_reason_code: str | None = None
+    #: An optimization run is queued/running/paused right now.
+    optimization_in_flight: bool = False
 
 
 #: ``reason_code`` values shared by the gate, the optimize trigger, and the
@@ -252,6 +254,36 @@ class AgentSessionService:
         )
         return int(result.scalar_one() or 0)
 
+    async def is_optimization_in_flight(
+        self, db: AsyncSession, agent_type_id: uuid.UUID
+    ) -> bool:
+        """True when an ``optimize-and-verify`` run is queued/running/paused.
+
+        Used by the optimization gate so the UI can show live progress (and
+        keep the trigger disabled) while a run is in flight — including a run
+        started from another surface.
+        """
+        from app.services.agents.command_prompts import OPTIMIZE_AND_VERIFY_SLUG
+
+        result = await db.execute(
+            select(AgentJob.id)
+            .where(
+                AgentJob.agent_type_id == agent_type_id,
+                AgentJob.status.in_(
+                    [
+                        AgentJobStatus.queued,
+                        AgentJobStatus.running,
+                        AgentJobStatus.waiting_for_human,
+                    ]
+                ),
+                AgentJob.input_data["__command"].as_string()
+                == OPTIMIZE_AND_VERIFY_SLUG,
+            )
+            .limit(1)
+        )
+        # Materialize rows: the tenant-scoping audit proxy wraps results.
+        return bool(result.all())
+
     async def _last_successful_execution_at(
         self, db: AsyncSession, agent_type_id: uuid.UUID
     ) -> Any:
@@ -265,25 +297,6 @@ class AgentSessionService:
             )
         )
         return result.scalar_one()
-
-    @staticmethod
-    def _config_changed_at(agent_type: AgentType) -> Any:
-        """Latest touch across the agent configuration surface.
-
-        Covers the agent type row (instructions, data-type assignments,
-        output vocabulary), its SOP/skill bindings, and the content stamps of
-        the referenced data types where loaded.
-        """
-        stamps = [getattr(agent_type, "updated_at", None)]
-        for binding in (
-            getattr(agent_type, "sop_bindings", None) or []
-        ) + (getattr(agent_type, "skill_bindings", None) or []):
-            stamps.append(getattr(binding, "created_at", None))
-        input_dt = getattr(agent_type, "input_data_type", None)
-        output_dt = getattr(agent_type, "output_data_type", None)
-        for dt in (input_dt, output_dt):
-            stamps.append(getattr(dt, "updated_at", None))
-        return max((s for s in stamps if s is not None), default=None)
 
     async def get_optimization_gate(
         self,
@@ -340,16 +353,25 @@ class AgentSessionService:
             )
         else:
             # A config change after the latest successful execution means the
-            # reference run predates the CURRENT instructions/bindings/data
-            # types — the optimizer must learn from a fresh run.
-            config_changed_at = self._config_changed_at(agent_type)
+            # reference run predates the CURRENT configuration — instructions,
+            # bindings, SOP content, skill content and data types (incl.
+            # children). The optimizer must learn from a fresh run.
+            #
+            # ``config_changed_at`` is PUSH-STAMPED at every impacting config
+            # write (see ``AgentConfigChangeService``), so this is an O(1)
+            # comparison — no traversal of the config surface per gate read.
+            config_changed_at = (
+                getattr(agent_type, "config_changed_at", None) if agent_type else None
+            )
             last_run_at = await self._last_successful_execution_at(
                 db, agent_type_id
             )
-            if (
-                config_changed_at is not None
-                and last_run_at is not None
-                and config_changed_at > last_run_at
+            from app.services.agents.config_change_service import (
+                AgentConfigChangeService,
+            )
+
+            if AgentConfigChangeService.changed_after(
+                config_changed_at, last_run_at
             ):
                 reason_code = REASON_CONFIG_CHANGED_SINCE_LAST_EXECUTION
                 reason = (
@@ -378,6 +400,9 @@ class AgentSessionService:
         )
 
         return OptimizationGate(
+            optimization_in_flight=await self.is_optimization_in_flight(
+                db, agent_type_id
+            ),
             can_optimize=can_optimize,
             successful_executions=successful,
             reason=reason,

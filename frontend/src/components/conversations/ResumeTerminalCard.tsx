@@ -8,8 +8,11 @@ interface ResumeTerminalCardProps {
   referenceId: string | null
   /** Builds the dialog-scoped `data-testid` value. */
   testId: (suffix: string) => string
-  onAskAgain: () => void
+  /** Ask the assistant to verify current state and resume/re-raise. */
+  onReevaluate: () => void
   onDismiss: () => void
+  /** Expired confirmations only: abandon the pending work. */
+  onCancelWork?: () => void
 }
 
 /**
@@ -26,10 +29,12 @@ export function ResumeTerminalCard({
   reason,
   referenceId,
   testId,
-  onAskAgain,
+  onReevaluate,
   onDismiss,
+  onCancelWork,
 }: ResumeTerminalCardProps) {
   const { t } = useTranslation()
+  const isExpired = reason === 'expired'
   const bodyKey =
     reason === 'expired'
       ? 'conversations.sessions.terminalCard.bodyExpired'
@@ -72,7 +77,9 @@ export function ResumeTerminalCard({
         </Box>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="subtitle2" fontWeight={700}>
-            {t('conversations.sessions.terminalCard.title')}
+            {isExpired
+              ? t('conversations.sessions.terminalCard.titleExpired')
+              : t('conversations.sessions.terminalCard.title')}
           </Typography>
           <Typography variant="caption" color="text.secondary" display="block">
             {referenceId
@@ -103,7 +110,9 @@ export function ResumeTerminalCard({
           <Box component="span" fontWeight={700} sx={{ mr: 0.75 }}>
             {t('conversations.sessions.terminalCard.nextStepLabel')}
           </Box>
-          {t('conversations.sessions.terminalCard.nextStep')}
+          {isExpired
+            ? t('conversations.sessions.terminalCard.nextStepExpired')
+            : t('conversations.sessions.terminalCard.nextStep')}
         </Typography>
       </Box>
 
@@ -111,19 +120,31 @@ export function ResumeTerminalCard({
         <Button
           size="small"
           variant="contained"
-          data-testid={testId('terminal-card-ask-again')}
-          onClick={onAskAgain}
+          data-testid={testId('terminal-card-reevaluate')}
+          onClick={onReevaluate}
         >
-          {t('conversations.sessions.terminalCard.askAgain')}
+          {t('conversations.sessions.terminalCard.reevaluate')}
         </Button>
-        <Button
-          size="small"
-          variant="outlined"
-          data-testid={testId('terminal-card-dismiss')}
-          onClick={onDismiss}
-        >
-          {t('conversations.sessions.terminalCard.dismiss')}
-        </Button>
+        {isExpired && onCancelWork ? (
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            data-testid={testId('terminal-card-cancel-work')}
+            onClick={onCancelWork}
+          >
+            {t('conversations.sessions.terminalCard.cancelWork')}
+          </Button>
+        ) : (
+          <Button
+            size="small"
+            variant="outlined"
+            data-testid={testId('terminal-card-dismiss')}
+            onClick={onDismiss}
+          >
+            {t('conversations.sessions.terminalCard.dismiss')}
+          </Button>
+        )}
       </Stack>
     </Paper>
   )

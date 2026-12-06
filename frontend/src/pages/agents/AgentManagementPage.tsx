@@ -460,6 +460,7 @@ export function AgentManagementPage() {
                         agentTypeName={at.name}
                         disabled={!at.is_active}
                         isConversational={at.input_type === 'conversation'}
+                        deferGate
                         onTriggered={(sessionId) => {
                           setSelectedSessionId(sessionId)
                           setExecutionDetailsDialogOpen(true)

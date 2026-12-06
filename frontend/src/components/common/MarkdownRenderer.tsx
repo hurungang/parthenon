@@ -11,6 +11,58 @@ interface MarkdownRendererProps {
   sx?: SxProps<Theme>
 }
 
+const _TABLE_ROW_RE = /^\s*\|.*\|\s*$/
+const _TABLE_DELIMITER_RE =
+  /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/
+
+function _isTableRow(line: string | undefined): boolean {
+  return line !== undefined && _TABLE_ROW_RE.test(line)
+}
+
+function _isTableDelimiter(line: string | undefined): boolean {
+  return line !== undefined && _TABLE_DELIMITER_RE.test(line)
+}
+
+function _tableColumnCount(line: string): number {
+  const inner = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+  return Math.max(1, inner.split('|').length)
+}
+
+/**
+ * Make pipe tables GFM-valid even when the author omitted the delimiter row.
+ *
+ * Confirmation previews are emitted by the LLM as:
+ *
+ *     | Field | Value |
+ *     | name  | x     |
+ *
+ * Without the `|---|---|` row GFM does not recognise a table at all, so the
+ * preview rendered as raw pipe text (or a plain box). Insert the delimiter
+ * after a header candidate (a pipe row that follows a non-row and is followed
+ * by another pipe row) without touching already-valid tables.
+ */
+export function normalizeMarkdownTables(markdown: string): string {
+  if (!markdown || !markdown.includes('|')) return markdown
+  const lines = markdown.split(/\r?\n/)
+  const out: string[] = []
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    out.push(line)
+    const previousIsRow = i > 0 && _isTableRow(lines[i - 1])
+    if (
+      _isTableRow(line) &&
+      !previousIsRow &&
+      !_isTableDelimiter(line) &&
+      _isTableRow(lines[i + 1]) &&
+      !_isTableDelimiter(lines[i + 1])
+    ) {
+      const columns = _tableColumnCount(line)
+      out.push(`| ${Array.from({ length: columns }, () => '---').join(' | ')} |`)
+    }
+  }
+  return out.join('\n')
+}
+
 /**
  * Shared markdown renderer for agent session results / outputs.
  *
@@ -42,7 +94,9 @@ export function MarkdownRenderer({ content, sx }: MarkdownRendererProps) {
         ...((typeof sx === 'object' ? sx : {}) as object),
       }}
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+        {normalizeMarkdownTables(content)}
+      </ReactMarkdown>
     </Box>
   )
 }

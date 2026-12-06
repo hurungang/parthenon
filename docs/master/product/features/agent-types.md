@@ -12,18 +12,21 @@ Agent Types define how organizations standardize agent behavior, governance, and
 - Defines distinct execution policy boundaries per Agent Type
 - Applies cycle prevention for delegated execution chains
 - Applies bounded execution policy for iteration, delegation, and timeout controls
+- Applies **Max Delegation Depth** as the sole delegation depth limit for every agent type — conversational and task alike — never silently reducing a configured value; any non-negative depth is accepted (no platform ceiling), while the setting's location and default are unchanged
 - Supports token-budget policy behavior for supported non-conversational and automated runs
 - Supports clear visibility of guardrail usage and policy outcomes in execution summaries
 - Validates SOP/delegation configuration for **recursive delegation risk** at create and update entry points, blocking recursion-prone submissions
 - Validates **recursion/dead-loop risk** at run initiation and prevents execution when risk conditions are detected
 - The model picker in the Agent Type form is sourced from the centrally managed [Model Configurations](./model-configurations.md) catalogue and grows automatically as new providers and models are configured
-- The configured `output_type` (`auto`, `markdown`, `typed`) is actively enforced for non-conversational agents via system prompt injection — markdown agents receive formatting instructions, typed agents receive schema-driven JSON instructions, auto agents receive no extra guidance
+- The agent type's **declared result type** is an explicit setting for non-conversational agent types — **typed** (validated against an assigned data type) or **text** — rather than something inferred from whichever setting happens to win. It is enforced at execution and shapes the guidance the agent receives; legacy `auto`, `markdown`, and `json` values remain readable and are presented as text (text results still render as markdown), while new and edited configurations choose an explicit value
+- Conversational agent types expose no result-type or data-type selector: every conversational turn is declared text automatically (rendered as markdown), and a typed contract cannot be attached to a conversational agent
 - Supports binding multiple SOPs and skills to an Agent Type as an ordered list of entries, where each entry references either an SOP or a skill; bindings define the curated capability set used for system instruction generation and Agent Plan Mode
-- Non-conversational agent types can optionally be assigned an output data type from the [Agent Data Type Registry](./agent-data-types.md). When a data type is selected, the agent type's output is validated against that schema at execution time, stored with the schema reference, and rendered as a structured field-by-field view in execution logs. Conversational agent types do not support data type assignment
-- The agent type details dialog preview shows the unified agent topology view — the same presentation used in the agent management panel — for ALL agent types (both typed and conversational). There is no separate or divergent preview topology diagram; users see one identical composition graph in both locations, including zoom in/out. Text size is capped, so zooming and fullscreen reveal more topology content rather than magnifying text, and input/output slots display the same editor-dialog labels (None/Auto) instead of empty placeholders
+- A registered [data type](./agent-data-types.md) is the single contract unit for both input and output on non-conversational agent types: the same registry entry may be assigned as the **input contract**, the **output contract**, or both. "Typed" requires a data type and a data type may only be attached to a typed result; either state cannot be saved. Assigning an input data type makes structured input mandatory for that agent, and conversational agent types carry no contracts at all
+- A non-conversational agent's input mode is explicit: **none** (the operator supplies the task as a prompt), **typed** (structured input described by an assigned data type), or **text** (free-form input described by a required input description that labels the launch form). Conversational agent types use the chat input instead
+- The agent type details dialog preview shows the unified agent topology view — the same presentation used in the agent management panel — for ALL agent types (both typed and conversational). There is no separate or divergent preview topology diagram; users see one identical composition graph in both locations, including zoom in/out. Text size is capped, so zooming and fullscreen reveal more topology content rather than magnifying text, and contract slots display the same editor-dialog labels (input: none or conversation; output: the declared result type) instead of empty placeholders
 - Agent types provided by the platform (such as the [Control Center Assistant](control-center-assistant.md)) are marked as system-provided and are protected from user editing and deletion, mirroring system-provided skills and roles
 - An agent type is only considered complete and functional when it has a working model and either an identity or a role, in addition to its capability bindings; the Agent Types area and conversational creation both follow this expectation
-- Every part of an agent type's configuration that the forms support — role assignment, identity, input and output definitions, output data type, system instruction, guardrails, and SOP/skill bindings — can also be created and updated through conversation with the [Control Center Assistant](control-center-assistant.md), at the same parity and under the same approval and permission rules
+- Every part of an agent type's configuration that the forms support — role assignment, identity, input contract, declared result type, output data type, system instruction, guardrails, and SOP/skill bindings — can also be created and updated through conversation with the [Control Center Assistant](control-center-assistant.md), at the same parity and under the same approval and permission rules
 - The agent type's configured model is for **execution only**. Plan authoring and optimization are driven by the workspace's approved authoring (optimizer) model, so a small runtime model never limits plan quality (see [Agent Plan Mode](agent-plan-mode.md))
 - Conversational agent types have no implementation-plan generation and no one-shot Optimize action; their only plan/optimization path is the interactive optimization conversation (see [Sandboxed Scripting & Model-Authored Composition](sandboxed-scripting.md))
 - The optimization conversation is a distinct conversation channel on an existing agent type: it creates or alters no agent type, role, identity, or permission, and the agent's business behaviour outside it is unchanged
@@ -65,6 +68,7 @@ Agent Types define how organizations standardize agent behavior, governance, and
 - Each Agent Type has a distinct guardrail profile
 - Delegation cycle prevention applies to direct and indirect recursion paths
 - Iteration, delegation boundary, and timeout policies are enforced per Agent Type
+- **Max Delegation Depth is the only delegation depth limit, applies to conversational and task agent types alike, is honoured exactly as configured, and accepts any non-negative value with no platform upper bound**
 - Conversational runs keep current-session token usage visible
 - Conversational runs are not hard-stopped solely by token budget thresholds
 - Non-conversational and automated runs enforce token budgets when supported, with transparent fallback when unsupported
@@ -78,13 +82,17 @@ Agent Types define how organizations standardize agent behavior, governance, and
 - **Save button is disabled when no bindings are defined**
 - **System instruction generator and Agent Plan Mode use only explicitly bound SOPs and skills**
 - **Binding list is visible and editable in the Agent Type editor UI**
-- **Non-conversational agent types include an output data type selector sourced from the Agent Data Type Registry**
-- **Conversational agent types do not show the output data type field**
-- **When an output data type is assigned, the agent type's output type badge in list views displays the data type name**
-- **After selecting a data type, the output type is set to `typed` and the schema is linked for validation at execution time**
+- **Non-conversational agent types can be assigned an input data type, an output data type, or both, chosen from the Agent Data Type Registry**
+- **Conversational agent types show no result-type or data-type field and are always declared text**
+- **A non-conversational agent type has an explicit declared result type of typed or text; typed cannot be saved without a data type, and a data type cannot be attached to a text result — the user is told which field must change**
+- **When a typed result has a data type, the agent type's result badge in list views shows the data type name**
+- **Assigning an input data type makes structured input mandatory for that agent; agents without one keep free-prompt input**
+- **A task agent's input mode is explicit — none, typed, or text; choosing text requires an input description that labels the launch form, and an empty submission is blocked**
+- **Improving a data type is reflected everywhere it is used — the agent type dialog, structured input entry, decision tools, and result rendering — without re-entering the definition**
+- **Legacy `auto`, `markdown`, and `json` values remain readable and are presented as text; a legacy value is never reclassified as typed and nothing stored is rewritten**
 - **The agent type details dialog preview displays the unified agent topology view, identical to the management panel topology, for all agent types (typed and conversational)**
 - **Zoom in and out is available in the details dialog preview topology and behaves the same as in the management panel**
-- **Input and output slots in the topology show the editor-dialog labels (None/Auto) rather than empty placeholders**
+- **Contract slots in the topology show the editor-dialog labels (input none/conversation; output the declared result type) rather than empty placeholders**
 - **No separate preview-specific topology diagram appears anywhere in the UI — the preview shows the unified view only**
 - **System-provided agent types are visibly marked and their edit/delete controls are unavailable**
 - **An agent type is only presented as complete when it has a working model and either an identity or a role plus its bindings; incomplete agent types are not created conversationally**
@@ -98,6 +106,8 @@ Agent Types define how organizations standardize agent behavior, governance, and
 ## Out of Scope
 - Technical implementation design or service internals
 - Provider-specific model optimization strategy
+- Result types beyond the explicit text/typed choice, and any extra result-type vocabulary in selectors or badges
+- Arbitrary or deeply nested contract structures beyond one child data type level
 
 ## Dependencies & Constraints
 - Requires consistent policy governance in Control Center
@@ -107,7 +117,9 @@ Agent Types define how organizations standardize agent behavior, governance, and
 - SOP/skill binding validation depends on accurate role-permission resolution
 - Binding UI must be keyboard-accessible and internationalised
 - The output data type selector depends on the [Agent Data Type Registry](./agent-data-types.md); data types must exist before they can be assigned to agent types
-- Only non-conversational agent types support output data type assignment; conversational types are excluded by design
+- The input and output contracts share the registry's definition model, including one level of child data type references and list fields
+- Only non-conversational agent types support input and output contracts; conversational types are excluded by design
+- Legacy result-type values must remain readable, so history is never rewritten or retroactively revalidated
 
 ## Multi-Tenancy Note
 

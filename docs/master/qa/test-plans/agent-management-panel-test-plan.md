@@ -182,7 +182,25 @@ Run is execution-only; a **separate, gate-aware Optimize action** now sits besid
 
 **Test files:** `frontend/src/__tests__/AgentManagementPanelPage.test.tsx`, `e2e/tests/agent-management-panel.spec.ts`. Full lifecycle: `optimizer-test-plan.md`.
 
-## 9. Related Test Plans
+## 9. Guardrail Depth Ceiling Removed (remove-delegation-depth-cap, 2026-11)
+
+The panel's "Execution Guardrails" section previously capped Max Delegation Depth. The ceiling is gone; the configured value is honoured end to end.
+
+- The depth input accepts a value above the former 32 ceiling (e.g. 40), advertises no maximum, keeps `min=0`, and the single PUT carries the typed value unchanged.
+- Other guardrail inputs keep their constraints and defaults; the panel's draft save behaviour is unaffected.
+- Conversational and task agent types both accept the same depth input.
+- **Test files:** `frontend/src/__tests__/delegationDepthInputs.test.tsx`, `frontend/src/__tests__/agentTypeToDraftComposition.test.ts`, `e2e/tests/delegation-depth-scoping.spec.ts` (create dialog + Agent Properties panel journeys), `e2e/tests/delegation-depth-scoping.real-backend.spec.ts` (server-side persistence).
+
+---
+
+## 10. Contract Slots & Registry-Created Data Types (unified-agent-io-contract, 2026-11)
+
+- The input data type slot accepts a registry-created data type (created inline through the real `DataTypeFormDialog`) and the output slot is enabled only while the result type is `typed`; conversational agents keep a locked output slot.
+- Creating a data type inline with list and one-level child references is immediately selectable on the draft; the preview/detail surfaces show the new shape on next load.
+- A data type referenced by an agent type cannot be deleted from any panel-reachable path (blocked delete names dependents).
+- **Test files:** `frontend/src/__tests__/EquipmentSlots.test.tsx`, `frontend/src/__tests__/useAgentDraftComposition.test.tsx`, `frontend/src/__tests__/ResourcePickerDialog.test.tsx`, `e2e/tests/agent-management-panel-slots.spec.ts`, `e2e/tests/data-types-crud.spec.ts`.
+
+## 11. Related Test Plans
 
 - **[Agents UI Test Plan](agents-ui-test-plan.md)** — the module pages whose dialogs the panel reuses; source-side behavior baseline
 - **[Agent Runtime Test Plan](agent-runtime-test-plan.md)** — agent types, roles, identities, model configs backend contracts consumed by the panel

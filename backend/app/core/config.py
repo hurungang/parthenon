@@ -352,8 +352,8 @@ class Settings(BaseSettings):
     # answerable after it reports ``waiting_for_human`` (the resume index
     # ``expires_at`` horizon). Must agree with the intervention window so the
     # UI never shows a waiting turn that is already unanswerable.
-    # Default 15 minutes; clamped to >= 30 seconds.
-    conversation_turn_resume_ttl_seconds: int = 900
+    # Default 24 hours; clamped to >= 30 seconds.
+    conversation_turn_resume_ttl_seconds: int = 86400
     # Durable paused-turn checkpoint payload cap (opaque agent-framework state,
     # never secrets). Larger payloads are rejected before they reach the store.
     # Default 2 MB; clamped to >= 1 KiB.

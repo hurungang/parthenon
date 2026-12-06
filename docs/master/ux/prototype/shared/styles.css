@@ -499,6 +499,85 @@ select.form-control{appearance:none;background-image:url("data:image/svg+xml,%3C
 /* Count badge */
 .count-badge{background:var(--primary-light);color:var(--primary);font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;display:inline-block}
 
+/* ══════════════════════════════════════════════════════════════════════════
+   UNIFIED AGENT I/O CONTRACT  (unified-agent-io-contract)
+   Result-type vocabulary is typed / text; text renders as markdown. Data
+   types carry a guided projection plus a canonical schema source, one level
+   of child references and list flags.
+   ══════════════════════════════════════════════════════════════════════════ */
+/* Result type / declared contract badge (typed = violet, text = green) */
+.result-type-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600}
+.result-type-chip.t-typed{background:#DBEAFE;color:#1D4ED8}
+.result-type-chip.t-text{background:#DCFCE7;color:#15803D}
+.result-type-chip.t-legacy{background:#FEF3C7;color:#92400E}
+
+/* Read-only contract / schema preview table */
+.schema-table{width:100%;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden}
+.schema-table td{padding:6px 10px;font-size:12px;border-bottom:1px solid #F1F5F9;vertical-align:top}
+.schema-table tr:last-child td{border-bottom:none}
+.schema-table .st-name{font-weight:600;font-family:'Courier New',monospace;font-size:11.5px;white-space:nowrap}
+.schema-table .st-type{color:var(--text-secondary)}
+.schema-table .st-desc{color:var(--text-secondary);font-size:11.5px;width:44%}
+.schema-table .st-head td{background:#F8FAFC;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary)}
+.schema-table .st-sub td{background:#F8FAFC;color:var(--text-secondary);padding-left:26px}
+.schema-table .st-sub .st-name{font-weight:500}
+.schema-cap{font-size:11px;color:var(--text-secondary);padding:6px 10px;background:#F8FAFC;border-top:1px solid var(--border)}
+
+/* Data type editor tabs / source view */
+.source-area{width:100%;font-family:'Courier New',monospace;font-size:12px;line-height:1.6;min-height:260px;resize:vertical;white-space:pre}
+.field-sub{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;margin:4px 0 10px 18px;padding:8px 10px;background:#F8FAFC;border-left:3px solid var(--primary-light);border-radius:0 var(--radius-sm) var(--radius-sm) 0}
+.field-sub .fs-label{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;color:var(--text-secondary);align-self:center;white-space:nowrap}
+.field-sub .form-control{flex:1;min-width:140px;padding:5px 8px;font-size:12px}
+.field-sub .form-hint{flex-basis:100%;margin:0}
+.field-row-new .field-list-col{flex:0 0 52px;text-align:center;font-size:11px;color:var(--text-secondary)}
+.field-row-new .field-list-col input{accent-color:var(--primary);width:14px;height:14px}
+.field-desc-line{font-size:11px;color:var(--text-secondary);margin-top:2px}
+.consumer-warn{font-size:12px;line-height:1.55;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;border-radius:var(--radius-sm);padding:10px 12px;margin-bottom:12px}
+
+/* Field label + description in structured input (name AND description shown) */
+.si-field-label{font-size:12.5px;font-weight:600;margin-bottom:2px}
+.si-field-desc{font-size:11.5px;color:var(--text-secondary);margin-bottom:5px;line-height:1.45}
+.si-list-box{border:1px solid var(--border);border-radius:var(--radius);padding:12px;background:#F8FAFC}
+.si-list-head{display:grid;gap:8px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);margin-bottom:6px;padding:0 2px}
+.si-list-row{display:grid;gap:8px;margin-bottom:8px;align-items:start}
+.si-list-row .form-control{background:#fff}
+.si-child-box{border:1px dashed #CBD5E1;border-radius:var(--radius-sm);padding:8px 10px;background:#fff}
+
+/* Result envelope strip */
+.env-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--border);border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;margin-bottom:14px}
+.env-cell{background:#F8FAFC;padding:7px 10px;min-width:0}
+.env-cell .k{display:block;font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary)}
+.env-cell .v{font-size:12px;font-weight:600;font-family:'Courier New',monospace;word-break:break-word}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   DELEGATION DEPTH (remove-delegation-depth-cap)
+   The delegation card renders the child's DIRECT probe only; the child's own
+   delegation is reached by drill-in ("View Execution Logs").
+   ══════════════════════════════════════════════════════════════════════════ */
+.deleg-card{border:1px solid #C7D2FE;background:#FAFAFF;border-left:4px solid #6366F1;border-radius:var(--radius);padding:13px 14px;margin:10px 0}
+.deleg-card.blocked{border-color:#FCA5A5;background:#FFFBFB;border-left-color:#EF4444}
+.deleg-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.deleg-title{font-size:13px;font-weight:600;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.deleg-title .ent{font-family:'Courier New',monospace;font-size:11.5px;font-weight:500;background:#EEF2FF;border:1px solid #E0E7FF;color:#3730A3;border-radius:3px;padding:0 5px}
+.deleg-sub{font-size:11.5px;color:var(--text-secondary);margin-top:3px}
+.deleg-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.deleg-peek{margin-top:10px;border-top:1px dashed #E0E7FF;padding-top:8px}
+.deleg-peek-title{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);margin-bottom:6px}
+.deleg-peek-row{display:grid;grid-template-columns:58px 8px minmax(0,1fr);gap:8px;align-items:center;padding:2px 0;font-size:11.5px}
+.deleg-peek-row .t{font-family:'Courier New',monospace;font-size:10px;color:var(--text-secondary)}
+.deleg-peek-row .dotx{width:7px;height:7px;border-radius:50%;background:#94A3B8}
+.deleg-boundary{display:flex;align-items:flex-start;gap:8px;border:1px dashed #CBD5E1;border-radius:6px;background:#FCFDFE;padding:8px 11px;margin:10px 0 4px;font-size:11.5px;color:var(--text-secondary);line-height:1.5}
+.guard-metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.guard-metric{border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 9px;background:#fff;min-width:0}
+.guard-metric .gm-label{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.35px;color:var(--text-secondary)}
+.guard-metric .gm-value{font-size:12.5px;font-weight:700;font-family:'Courier New',monospace;margin:3px 0}
+.guard-metric .gm-bar{height:5px;border-radius:999px;background:#E2E8F0;overflow:hidden}
+.guard-metric .gm-bar > span{display:block;height:100%;background:var(--primary)}
+.guard-metric.is-near .gm-bar > span{background:var(--warning)}
+.guard-metric.is-over .gm-bar > span{background:var(--error)}
+.guard-metric .gm-foot{font-size:10px;color:var(--text-secondary);margin-top:3px}
+@media(max-width:900px){.env-strip,.guard-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
 /* Data type dropdown option */
 .dt-dropdown-option{padding:8px 12px;cursor:pointer;display:flex;align-items:center;gap:8px;transition:background var(--transition);font-size:13px}
 .dt-dropdown-option:hover{background:var(--primary-light)}

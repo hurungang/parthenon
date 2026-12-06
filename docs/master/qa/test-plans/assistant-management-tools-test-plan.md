@@ -16,10 +16,12 @@ resolution serve the in-app chatbot and any external MCP client using the user's
 In scope: management MCP toolset (`cc____` namespace) with exact REST permission parity; role,
 agent-type and skill ↔ tool bindings with the zero-binding guard and additive-merge semantics;
 typed per-family parameter schemas and structured self-correctable validation; per-resource-family
-UI field parity; permission-denial parity for both transports; the no-delete invariant; the Control
-Center MCP entity invariants (system-managed, sessionless, permission-gated); OAuth bearer
-authentication on `/mcp`; inherent self-context/optimization tool surface; credential-non-echo
-reads; tenant-scoped id-or-name resolution.
+UI field parity; decision-tool authoring (create/update/list/get with `system::decision_tools`
+parity, decision-model discovery, and `decision____<name>` skill bindings); permission-denial parity
+for both transports; the no-delete invariant; the Control Center MCP entity invariants
+(system-managed, sessionless, permission-gated); OAuth bearer authentication on `/mcp`; inherent
+self-context/optimization tool surface; credential-non-echo reads; tenant-scoped id-or-name
+resolution.
 
 Out of scope: chat entry, session lifecycle, confirmation-before-write transport, turn supervision
 and knowledge corpus ([hub page](control-center-assistant-test-plan.md)), resource deletion (no
@@ -31,7 +33,8 @@ workflows (unchanged).
 ## Coverage Areas
 
 ### 1. Management MCP Toolset (`cc____` namespace)
-- Nine resource families × create/update/list/get = 36 management tools with stable reserved ids; every tool declares a stable OpenAI-function schema.
+- Ten resource families × create/update/list/get = 40 management tools with stable reserved ids; every tool declares a stable OpenAI-function schema.
+- Decision tools (`create/update/list/get_decision_tool`, parity `system::decision_tools`) accept the Decision Tools UI field set (purpose, input/output Agent Data Types, state preset, act/confirm thresholds, enabled decision-model selection, optional questions); `list_decision_tools` also returns the tenant's **enabled decision models** (`enabled_models`) as the authoring catalogue; created tools surface canonically as `decision____<name>` and bind to skills by that name or their virtual tool id.
 - Canonical names carry the reserved `cc____` slug (`cc____create_skill`, `cc____invoke_management_tool`, …); general system tools stay in `system____` (`system____save_data`, `system____human_intervene`).
 - No delete verb is registered anywhere in the catalog; delete-shaped calls are declined in-band without writing.
 - Request/response validation: name validation, duplicate identifiers rejected, required-field violations produce structured errors and zero partial writes.
@@ -43,6 +46,7 @@ workflows (unchanged).
 - [backend/tests/unit/test_cc_seeder_migration.py](../../../../backend/tests/unit/test_cc_seeder_migration.py)
 - [backend/tests/unit/test_cc_tool_registry_bridge.py](../../../../backend/tests/unit/test_cc_tool_registry_bridge.py)
 - [backend/tests/integration/test_management_toolset_end_to_end.py](../../../../backend/tests/integration/test_management_toolset_end_to_end.py)
+- [backend/tests/integration/test_decision_tool_management_end_to_end.py](../../../../backend/tests/integration/test_decision_tool_management_end_to_end.py)
 
 ### 2. Permission Parity & Grants
 - `get_parity_map()` equals the authoritative REST `require_permission` pairs: skills → `agent::skills`, SOPs → `agent::sops`, schedules → `agent::schedules`, data types → `agent::data_types`, MCP Hub → `integration::mcp_hub`, agent types/roles/identities/model configs → bare `agent`; every type/action is declared in the manifest and the map is deny-by-default.
@@ -82,7 +86,7 @@ workflows (unchanged).
 - [e2e/tests/control-center-chatbot-mcp.spec.ts](../../../../e2e/tests/control-center-chatbot-mcp.spec.ts)
 
 ### 4. Control Center MCP Entity Invariants
-- A dedicated per-tenant "Control Center" MCP server row (slug `cc`, deterministic id) holds the management tools and meta tools (41 entries: 36 management + 5 meta) and zero general system tools; `system` and `decision` entities are separate.
+- A dedicated per-tenant "Control Center" MCP server row (slug `cc`, deterministic id) holds the management tools and meta tools (45 entries: 40 management + 5 meta) and zero general system tools; `system` and `decision` entities are separate.
 - The `cc` entity is **system-managed**: update / delete / sync / OAuth-authorize return a structured 403 (`code=system_managed_integration`) even with `integration::control_center:manage` or wildcard grants; the seeder refreshes drifted fields idempotently without creating rows.
 - The `cc` entity is **sessionless**: session create/update/delete return 403 "not supported"; existing-session listing stays 200; non-`cc` session creation is unaffected.
 - The entity is **permission-gated** by `integration::control_center` (read + manage): list omits `cc` without read and includes it with read; detail returns 404-without-leak; tool grants on `cc` tools require manage; management-tool reads (`list_mcp_servers` / `get_mcp_server`) respect the same trigger-user permission.
@@ -133,6 +137,17 @@ workflows (unchanged).
 - **Read parity & credential hygiene**: list/get serializers return UI-detail-level data (guardrails, role assignments, grant lists, field definitions, output-data-type name) and never echo `api_key`, tokens or decrypted credentials — including inside validation errors.
 - **Invariant preservation**: tenant-scoped id-or-name resolution (an identically named resource in another tenant never resolves), stable `mcp_hub_id`s, seeder-owned `cc` entity, CC-only DB writes.
 - Regression: previously supported families and the REST surface behave unchanged.
+
+### 8. Conversational Data-Type & Agent-Contract Parity (unified-agent-io-contract)
+- Conversational creation/update of a data type preserves the full definition model: canonical schema (guided fields), list flags, and one-level child references — including same-tenant child selection and the one-level/self-reference rejections.
+- Invalid definitions (duplicate field name, empty field list, cross-tenant child, typed agent without an output data type, data type on a non-typed result type) return structured, field-level errors the assistant can correct on retry, with no partial write.
+- Agent-type tooling accepts `input_data_type_id` and enforces the same result-type invariants as REST; conversational agent types reject any result type other than markdown and any data-type assignment.
+- Preview-and-approval and the no-deletion invariant are unchanged.
+
+**Test files:**
+- [backend/tests/integration/test_management_tool_full_field_parity.py](../../../../backend/tests/integration/test_management_tool_full_field_parity.py) — data-type canonical definition/child/list parity, agent-type input contract + invariant parity, structured errors
+- [backend/tests/test_contract_matrix_regression.py](../../../../backend/tests/test_contract_matrix_regression.py) — resolution matrix and legacy states through the REST path (shared invariant definitions with the tool path)
+- [e2e/tests/control-center-chatbot-agent-type-update.spec.ts](../../../../e2e/tests/control-center-chatbot-agent-type-update.spec.ts) — confirm-before-write regression
 
 **Test files:**
 - [backend/tests/unit/test_management_payload_validator.py](../../../../backend/tests/unit/test_management_payload_validator.py)
@@ -197,8 +212,8 @@ Conversation-side risks (approval durability, watchdog, topology) are on the
 
 ## Acceptance Criteria
 
-- Assistant is scoped to `agent::*` + `integration::mcp_hub`; other scopes and deletion are declined with clear messages.
-- Create/update/read through the assistant produce the same resources and validation results as the manual UI, visible without a page reload, across all nine management families.
+- Assistant is scoped to `agent::*` + `integration::mcp_hub` + `system::decision_tools`; other scopes and deletion are declined with clear messages.
+- Create/update/read through the assistant produce the same resources and validation results as the manual UI, visible without a page reload, across all ten management families.
 - `POST /mcp` accepts only valid user OAuth tokens; `tools/list` is permission-filtered; `tools/call` enforces exact REST parity; actions are attributed to the authenticated user.
 - An external MCP client using the user's credentials is bound to the same security layer as the in-app assistant.
 - The Control Center MCP entity is system-managed, sessionless and permission-gated.
@@ -239,3 +254,4 @@ Conversation-surface suites are reported on the
 |--------|-------------|-------|
 | control-center-chatbot | OAuth-authenticated management MCP toolset (`cc____`), exact REST permission parity, skill/role/agent-type bindings, `cc` MCP entity invariants (system-managed, sessionless, permission-gated), inherent skills, sensitive-data boundary | 2026-11-02 |
 | cc-assistant-management-tool-coverage | Full UI field parity across all nine management families, typed per-family tool schemas, structured self-correctable validation errors, positive/negative permission parity, additive-merge bindings, no-delete invariant, credential-non-echo read parity, and the mocked assistant agent-type-update journey (`control-center-chatbot-agent-type-update.spec.ts`) | 2026-11 |
+| decision-tool management tools | Tenth management family: `create/update/list/get_decision_tool` with `system::decision_tools` parity, decision-model discovery through `list_decision_tools.enabled_models`, decision-tool knowledge corpus + seeder guidance (when a decision tool is cheaper/typed vs a normal LLM), and `decision____<name>` skill bindings | 2026-12 |

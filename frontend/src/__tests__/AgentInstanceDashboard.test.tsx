@@ -45,6 +45,7 @@ const MOCK_SESSIONS = [
     output_data: null,
     error_message: null,
     created_at: '2026-01-01T01:00:00Z',
+    is_optimization: true,
   },
   {
     id: 'sess-ccc-333-failed',
@@ -73,6 +74,16 @@ describe('AgentInstanceDashboardPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGet.mockResolvedValue({ data: MOCK_SESSIONS })
+  })
+
+  it('flags optimization command runs in the session list', async () => {
+    const { AgentInstanceDashboardPage } = await import('../pages/agents/AgentInstanceDashboardPage')
+    render(<AgentInstanceDashboardPage />, { wrapper })
+
+    await screen.findByText('sess-bbb…')
+    const chips = screen.getAllByTestId('session-optimization-chip')
+    expect(chips).toHaveLength(1)
+    expect(chips[0].textContent).toBe('agents.sessions.optimization')
   })
 
   it('renders all instances from the API in the table', async () => {

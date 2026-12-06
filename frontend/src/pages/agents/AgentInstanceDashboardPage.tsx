@@ -243,11 +243,22 @@ export function AgentInstanceDashboardPage({ agentTypeId: agentTypeIdProp }: Age
                           </Typography>
                         </TableCell>
                     <TableCell>
-                      <Chip
-                        label={t(`agents.sessions.status${session.status.replace(/^./, (c: string) => c.toUpperCase())}`)}
-                        color={statusColor(session.status)}
-                        size="small"
-                      />
+                      <Box display="flex" gap={0.5} alignItems="center" flexWrap="wrap">
+                        <Chip
+                          label={t(`agents.sessions.status${session.status.replace(/^./, (c: string) => c.toUpperCase())}`)}
+                          color={statusColor(session.status)}
+                          size="small"
+                        />
+                        {session.is_optimization && (
+                          <Chip
+                            label={t('agents.sessions.optimization')}
+                            color="secondary"
+                            size="small"
+                            variant="outlined"
+                            data-testid="session-optimization-chip"
+                          />
+                        )}
+                      </Box>
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2">

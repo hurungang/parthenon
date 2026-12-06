@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Agents — Data Types, Outputs & Results</title>
 <link rel="stylesheet" href="../shared/styles.css">
+<style>
+#results-saved-panel td:nth-child(6),#results-saved-panel td:nth-child(7){white-space:nowrap}
+</style>
 </head>
 <body data-page="data-results" data-default-view="agent-outputs">
 
@@ -132,52 +135,64 @@
   <!-- MAIN CONTENT -->
   <div class="main-content">
 
-<!-- ═══════════════════════════════ VIEW: DATA TYPES (NEW — enhance-agent-output-system) ═══════════════ -->
+<!-- ═══════════════════════════════ VIEW: DATA TYPES ═══════════════════════════════ -->
 <div id="view-data-types" class="view">
   <div class="view-header">
-    <div><h2>Agent Data Types</h2><div class="view-desc">Define reusable typed schemas for agent outputs</div></div>
+    <div>
+      <h2>Agent Data Types</h2>
+      <div class="view-desc">One registry defines both input and output contracts — guided fields and a canonical schema source over the same definition.</div>
+    </div>
     <button class="btn btn-primary" onclick="dtOpenCreate()">+ Create Data Type</button>
   </div>
+  <div class="ut-note"><span>ℹ</span><span><b>Contract unit.</b> A data type can be assigned as an agent's <b>input</b> contract, its <b>output</b> contract, or both. Fields may be primitives, a multi-line <span class="font-mono">text</span> value, or one child data type (single or list) — one level only, same tenant. Deleting is blocked while anything references the definition; the dialog names every dependent.</span></div>
   <div class="table-wrap" id="dtTableWrap">
     <table>
-      <thead><tr><th>Name</th><th>Slug</th><th>Fields</th><th>Used By</th><th>Created</th><th style="text-align:right">Actions</th></tr></thead>
+      <thead><tr><th>Name</th><th>Slug</th><th>Fields</th><th>Children</th><th>Referenced by</th><th>Created</th><th style="text-align:right">Actions</th></tr></thead>
       <tbody id="dtTableBody"></tbody>
     </table>
   </div>
   <div class="empty-state" id="dtEmptyState" style="display:none">
     <div class="empty-icon">📐</div>
     <div style="font-weight:600;color:var(--text-primary);margin-bottom:6px">No data types yet</div>
-    <div style="font-size:12px;color:var(--text-secondary);margin-bottom:20px;max-width:360px">Create your first data type to define a reusable schema for agent outputs.</div>
+    <div style="font-size:12px;color:var(--text-secondary);margin-bottom:20px;max-width:380px">Register a data type to define what an agent accepts or returns. Typed agents cannot be saved without one.</div>
     <button class="btn btn-primary" onclick="dtOpenCreate()">+ Create Data Type</button>
   </div>
 </div>
 
-<!-- ═══════════════════════════════ VIEW: AGENT OUTPUTS (NEW — enhance-agent-output-system) ═══════════════ -->
+<!-- ═══════════════════════════════ VIEW: AGENT OUTPUTS ═══════════════════════════════ -->
 <div id="view-agent-outputs" class="view">
   <div class="view-header">
-    <div><h2>Agent Outputs</h2><div class="view-desc">Browse, filter, and export past typed agent execution results</div></div>
+    <div><h2>Agent Outputs</h2><div class="view-desc">Typed and non-typed results in the universal envelope — filter by result type and validation status, then export.</div></div>
     <button class="btn btn-primary" onclick="aoExportCsv()">📥 Export CSV</button>
   </div>
   <div class="filter-bar">
     <div class="form-group" style="margin-bottom:0"><label style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary)">Data Type</label>
-      <select class="form-control" id="aoFilterDataType" onchange="aoApplyFilters()" style="min-width:180px">
+      <select class="form-control" id="aoFilterDataType" onchange="aoApplyFilters()" style="min-width:170px">
         <option value="">All data types</option><option value="IncidentReport">IncidentReport</option>
         <option value="EnrichmentResult">EnrichmentResult</option><option value="ComplianceReport">ComplianceReport</option>
       </select></div>
     <div class="form-group" style="margin-bottom:0"><label style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary)">Agent Type</label>
-      <select class="form-control" id="aoFilterAgentType" onchange="aoApplyFilters()" style="min-width:180px">
+      <select class="form-control" id="aoFilterAgentType" onchange="aoApplyFilters()" style="min-width:170px">
         <option value="">All agent types</option><option value="Incident Analyzer">Incident Analyzer</option>
         <option value="Data Enrichment Agent">Data Enrichment Agent</option><option value="Compliance Auditor">Compliance Auditor</option>
       </select></div>
+    <div class="form-group" style="margin-bottom:0"><label style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary)">Result Type</label>
+      <select class="form-control" id="aoFilterResultType" onchange="aoApplyFilters()" style="min-width:130px">
+        <option value="">All types</option><option value="typed">Typed</option><option value="text">Text</option>
+      </select></div>
+    <div class="form-group" style="margin-bottom:0"><label style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary)">Validation</label>
+      <select class="form-control" id="aoFilterValidation" onchange="aoApplyFilters()" style="min-width:150px">
+        <option value="">All statuses</option><option value="valid">Valid</option><option value="validation_error">Validation Error</option><option value="not_applicable">Not applicable</option>
+      </select></div>
     <div class="form-group" style="margin-bottom:0"><label style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary)">From</label>
-      <input type="date" class="form-control" id="aoFilterDateFrom" value="2026-01-01" onchange="aoApplyFilters()" style="min-width:150px"></div>
+      <input type="date" class="form-control" id="aoFilterDateFrom" value="2026-01-01" onchange="aoApplyFilters()" style="min-width:140px"></div>
     <div class="form-group" style="margin-bottom:0"><label style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary)">To</label>
-      <input type="date" class="form-control" id="aoFilterDateTo" value="2026-01-31" onchange="aoApplyFilters()" style="min-width:150px"></div>
+      <input type="date" class="form-control" id="aoFilterDateTo" value="2026-12-31" onchange="aoApplyFilters()" style="min-width:140px"></div>
     <button class="btn btn-sm btn-secondary" onclick="aoClearFilters()" style="margin-top:16px">Clear</button>
   </div>
   <div class="table-wrap" id="aoTableWrap">
     <table>
-      <thead><tr id="aoTableHead"><th>Timestamp</th><th>Agent Type</th><th>Data Type</th><th>Priority</th><th>Summary</th><th>Status</th></tr></thead>
+      <thead><tr id="aoTableHead"><th>Timestamp</th><th>Agent Type</th><th>Data Type</th><th>Result Type</th><th>Validation</th><th>Summary</th></tr></thead>
       <tbody id="aoTableBody"></tbody>
     </table>
     <div class="empty-state" id="aoEmptyState" style="display:none">
@@ -187,6 +202,7 @@
       <button class="btn btn-secondary" onclick="aoClearFilters()">Clear Filters</button>
     </div>
   </div>
+  <div class="ut-note"><span>ℹ</span><span>Rows without a typed record are still real results: they render from the envelope's payload with the declared result type. A validation error keeps the raw result as the fallback and is never reinterpreted.</span></div>
 </div>
 
 <!-- ═══════════════════════════════ VIEW: RESULTS ═══════════════════════════════ -->
@@ -210,15 +226,23 @@
       <option>All Agents</option>
       <option>data-analyst</option><option>pr-reviewer</option><option>report-generator</option><option>incident-bot</option>
     </select>
+    <select class="form-control" id="resFilterResultType" style="width:150px" onchange="resApplyFilters()" aria-label="Filter by result type">
+      <option value="">All result types</option><option value="typed">Typed</option><option value="text">Text</option>
+    </select>
+    <select class="form-control" id="resFilterValidation" style="width:170px" onchange="resApplyFilters()" aria-label="Filter by validation status">
+      <option value="">All statuses</option><option value="valid">Valid</option><option value="not_applicable">Not applicable</option>
+    </select>
   </div>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Title</th><th>Source Agent</th><th>SOP / Skill</th><th>Saved At</th><th>Size</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Title</th><th>Source Agent</th><th>Result Type</th><th>Validation</th><th>Content Type</th><th>Saved At</th><th>Size</th><th>Actions</th></tr></thead>
       <tbody>
-        <tr>
+        <tr data-rt="text" data-val="not_applicable">
           <td><strong>Q3 Sales Analysis</strong></td>
           <td>data-analyst</td>
-          <td><span class="chip chip-gray">db-report</span></td>
+          <td><span class="result-type-chip t-text">Text</span></td>
+          <td><span class="chip chip-gray">Not applicable</span></td>
+          <td><span class="font-mono text-sm">text/markdown</span></td>
           <td class="text-secondary">Today 14:35</td>
           <td>4.2 KB</td>
           <td class="actions-cell">
@@ -227,10 +251,12 @@
             <button class="btn-icon-sm">🗑️</button>
           </td>
         </tr>
-        <tr>
+        <tr data-rt="text" data-val="not_applicable">
           <td><strong>PR #142 Review Report</strong></td>
           <td>pr-reviewer</td>
-          <td><span class="chip chip-gray">pr-review-workflow</span></td>
+          <td><span class="result-type-chip t-text">Text</span></td>
+          <td><span class="chip chip-gray">Not applicable</span></td>
+          <td><span class="font-mono text-sm">text/markdown</span></td>
           <td class="text-secondary">Today 11:20</td>
           <td>2.1 KB</td>
           <td class="actions-cell">
@@ -239,22 +265,26 @@
             <button class="btn-icon-sm">🗑️</button>
           </td>
         </tr>
-        <tr>
+        <tr data-rt="text" data-val="not_applicable">
           <td><strong>Weekly Performance Summary</strong></td>
           <td>report-generator</td>
-          <td><span class="chip chip-gray">daily-report-gen</span></td>
+          <td><span class="result-type-chip t-text">Text</span></td>
+          <td><span class="chip chip-gray">Not applicable</span></td>
+          <td><span class="font-mono text-sm">text/plain</span></td>
           <td class="text-secondary">Yesterday</td>
           <td>8.7 KB</td>
           <td class="actions-cell">
             <button class="btn btn-xs btn-secondary" onclick="openResultDetail()">👁 View</button>
             <button class="btn btn-xs btn-secondary">⬇ Download</button>
-            <button class="btn-icon-sm">��️</button>
+            <button class="btn-icon-sm">🗑️</button>
           </td>
         </tr>
-        <tr>
+        <tr data-rt="typed" data-val="valid">
           <td><strong>API Timeout Incident Report</strong></td>
           <td>incident-bot</td>
-          <td><span class="chip chip-gray">incident-response</span></td>
+          <td><span class="result-type-chip t-typed">IncidentReport</span></td>
+          <td><span class="stat-badge stat-valid">Valid</span></td>
+          <td><span class="font-mono text-sm">application/json</span></td>
           <td class="text-secondary">2 days ago</td>
           <td>3.4 KB</td>
           <td class="actions-cell">
@@ -263,10 +293,12 @@
             <button class="btn-icon-sm">🗑️</button>
           </td>
         </tr>
-        <tr>
+        <tr data-rt="typed" data-val="valid">
           <td><strong>Q2 Data Reconciliation</strong></td>
-          <td>data-analyst</td>
-          <td><span class="chip chip-gray">db-report</span></td>
+          <td>ledger-auditor</td>
+          <td><span class="result-type-chip t-typed">ComplianceReport</span></td>
+          <td><span class="stat-badge stat-valid">Valid</span></td>
+          <td><span class="font-mono text-sm">application/json</span></td>
           <td class="text-secondary">3 days ago</td>
           <td>5.1 KB</td>
           <td class="actions-cell">
@@ -370,44 +402,74 @@
 </div><!-- /app-shell -->
 
 <!-- ═══════════════════════════════ ENHANCE AGENT OUTPUT SYSTEM: DIALOGS ═══════════════════════════════ -->
-<!-- Data Type Create / Edit Dialog -->
+<!-- Data Type Create / Edit Dialog — one definition, two views -->
 <div class="modal-overlay" id="dtDialog" onclick="if(event.target===this)dtCloseDialog()">
-  <div class="modal modal-lg" style="max-width:660px">
+  <div class="modal modal-lg" style="max-width:780px">
     <div class="modal-header"><h3 id="dtDlgTitle">Create Data Type</h3><button class="modal-close" onclick="dtCloseDialog()">×</button></div>
     <div class="modal-body">
+      <div id="dtConsumerWarn" class="consumer-warn" style="display:none"></div>
+      <div id="dtLegacyNote" class="alert alert-info" style="display:none">
+        <div><strong>Legacy free-text schema retained.</strong> This data type still carries a free-text schema from before the unified contract. It stays readable and keeps validating results as it does today; the structured fields below are the definition consumers read from. Nothing already recorded is rewritten.</div>
+      </div>
       <div class="form-row">
         <div class="form-group"><label>Name</label><input class="form-control" id="dtDlgName" placeholder="e.g. Incident Report"><div class="inline-form-error" id="dtDlgNameErr"></div></div>
-        <div class="form-group"><label>Slug</label><input class="form-control" id="dtDlgSlug" placeholder="e.g. incident-report"><div class="form-hint">Auto-generated from name, editable</div><div class="inline-form-error" id="dtDlgSlugErr"></div></div>
+        <div class="form-group"><label>Slug</label><input class="form-control" id="dtDlgSlug" placeholder="e.g. incident-report"><div class="form-hint">Auto-generated from name, editable · unique per tenant</div><div class="inline-form-error" id="dtDlgSlugErr"></div></div>
       </div>
       <div class="form-group"><label>Description</label><textarea class="form-control" id="dtDlgDesc" rows="2" placeholder="Describe the purpose of this data type"></textarea></div>
-      <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;margin-top:8px"><span>Fields</span><button class="btn btn-sm btn-secondary" onclick="dtAddField()">+ Add Field</button></div>
-      <div class="form-hint" style="margin-bottom:8px">At least one field is required.</div>
-      <div class="inline-form-error" id="dtDlgFieldsErr" style="margin-bottom:8px"></div>
-      <div style="display:flex;align-items:center;gap:10px;padding:6px 0;font-size:11px;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid var(--border)">
-        <div style="flex:2">Field Name</div><div style="flex:2">Type</div><div style="flex:0 0 80px;text-align:center">Required</div><div style="flex:0 0 40px"></div>
+
+      <div class="tabs" style="margin-bottom:14px">
+        <div class="tab active" id="dtTabFields" onclick="dtTab('fields')">Fields</div>
+        <div class="tab" id="dtTabSource" onclick="dtTab('source')">Schema source</div>
       </div>
-      <div id="dtFieldsContainer"></div>
-      <div class="fields-empty-state" id="dtFieldsEmpty">No fields yet. Click "Add Field" to define the schema.</div>
+
+      <div id="dtFieldsPanel">
+        <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;margin-top:0"><span>Fields</span><button class="btn btn-sm btn-secondary" onclick="dtAddField()">+ Add Field</button></div>
+        <div class="form-hint" style="margin-bottom:8px">At least one field is required. A field may be a list, and one field may reference another data type as a child — one level only.</div>
+        <div class="inline-form-error" id="dtDlgFieldsErr" style="margin-bottom:8px"></div>
+        <div style="display:flex;align-items:center;gap:8px;padding:6px 0;font-size:10.5px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid var(--border)">
+          <div style="flex:2;min-width:0">Field name</div><div style="flex:2;min-width:0">Type</div><div style="flex:0 0 52px;text-align:center">List</div><div style="flex:0 0 72px;text-align:center">Required</div><div style="flex:0 0 38px"></div>
+        </div>
+        <div id="dtFieldsContainer"></div>
+        <div class="fields-empty-state" id="dtFieldsEmpty">No fields yet. Click "Add Field" to define the contract.</div>
+        <div class="preview-title" style="margin-top:16px">Resolved schema <span class="chip chip-gray">live</span></div>
+        <pre class="code" id="dtResolvedPreview" style="max-height:220px;white-space:pre-wrap"></pre>
+      </div>
+
+      <div id="dtSourcePanel" style="display:none">
+        <div id="dtSourceMsg"></div>
+        <div class="form-group">
+          <label>Canonical definition (JSON Schema)</label>
+          <textarea class="form-control source-area" id="dtSourceText" spellcheck="false" oninput="dtSourceEdited()" aria-label="Canonical JSON schema source"></textarea>
+          <div class="form-hint">Paste or edit the canonical definition. Validate before applying — the guided fields are regenerated from the validated definition, so switching views never silently discards content.</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-sm btn-secondary" onclick="dtValidateSource()">Validate</button>
+          <button class="btn btn-sm btn-secondary" onclick="dtApplySource()">Apply</button>
+          <button class="btn btn-sm btn-secondary" onclick="dtCopySource()">Copy</button>
+        </div>
+      </div>
     </div>
     <div class="modal-footer">
+      <span class="text-xs text-secondary" style="margin-right:auto">Both views update the same definition.</span>
       <button class="btn btn-secondary" onclick="dtCloseDialog()">Cancel</button>
       <button class="btn btn-primary" onclick="dtSave()">Save Data Type</button>
     </div>
   </div>
 </div>
 
-<!-- Data Type Delete Confirmation Dialog -->
+<!-- Data Type Delete Confirmation Dialog — blocked while dependents exist -->
 <div class="modal-overlay" id="dtDeleteDialog" onclick="if(event.target===this)dtCloseDelete()">
-  <div class="modal" style="max-width:440px">
+  <div class="modal" style="max-width:480px">
     <div class="modal-header"><h3>Delete Data Type</h3><button class="modal-close" onclick="dtCloseDelete()">×</button></div>
     <div class="modal-body">
       <div style="display:flex;align-items:flex-start;gap:12px">
         <span style="font-size:32px;flex-shrink:0">⚠️</span>
-        <div>
+        <div style="flex:1">
           <div style="font-size:15px;font-weight:600;margin-bottom:6px">Delete '<span id="dtDeleteName">—</span>'?</div>
-          <div style="font-size:13px;color:var(--text-secondary)">This cannot be undone. Agent outputs keep their schema snapshot.</div>
-          <div id="dtDeleteRefWarn" style="display:none;margin-top:10px;padding:10px;background:#FFF5F5;border:1px solid #FECACA;border-radius:var(--radius-sm);font-size:12px;color:#B91C1C">
-            🚫 <span id="dtDeleteRefText"></span>
+          <div style="font-size:13px;color:var(--text-secondary)">This cannot be undone. Historical results keep their recorded payload. After deletion the name becomes available again.</div>
+          <div id="dtDeleteRefWarn" style="display:none;margin-top:10px">
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:6px">This data type cannot be deleted while it is referenced. Remove these dependents first:</div>
+            <ul id="dtDeleteRefList" style="margin:0 0 0 18px;font-size:12.5px;line-height:1.65"></ul>
           </div>
         </div>
       </div>
@@ -455,6 +517,8 @@
     <div style="margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--border)">
       <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--text-secondary)">
         <span>Agent: <strong style="color:var(--text-primary)">data-analyst</strong></span>
+        <span>Result type: <strong style="color:var(--text-primary)">Text</strong></span>
+        <span>Validation: <strong style="color:var(--text-primary)">Not applicable</strong></span>
         <span>SOP: <strong style="color:var(--text-primary)">db-report</strong></span>
         <span>Saved: <strong style="color:var(--text-primary)">2025-04-23 14:35:42</strong></span>
         <span>Trace: <span class="font-mono" style="color:var(--text-primary)">a3f2c1b9...</span></span>
@@ -593,188 +657,430 @@ Recommendations:
 <!-- ═══ agent-outputs + data-types ═══ -->
 <script>
 (function(){
-  // ── DATA ──
+  // ═══════════ DATA ═══════════
   var dataTypes = [
-    { id:'dt-1', name:'IncidentReport', slug:'incident-report', description:'Schema for incident analysis results', fields:[
-      { name:'priority', type:'enum', enumValues:['high','medium','low'], required:true },
-      { name:'incident_date', type:'date', required:true },
-      { name:'summary', type:'string', required:true },
-      { name:'resolved', type:'boolean', required:true },
-      { name:'category', type:'enum', enumValues:['infrastructure','security','application','network'], required:false }
-    ], created:'2026-01-10', usedBy:['Incident Analyzer'] },
-    { id:'dt-2', name:'EnrichmentResult', slug:'enrichment-result', description:'Schema for data enrichment agent results', fields:[
-      { name:'source_field', type:'string', required:true },
-      { name:'enriched_value', type:'string', required:true },
-      { name:'confidence', type:'number', required:true },
-      { name:'processed_at', type:'date', required:true }
-    ], created:'2026-01-12', usedBy:['Data Enrichment Agent'] },
-    { id:'dt-3', name:'ComplianceReport', slug:'compliance-report', description:'Schema for compliance audit agent outputs', fields:[
-      { name:'check_name', type:'string', required:true },
-      { name:'status', type:'enum', enumValues:['pass','fail','warning'], required:true },
-      { name:'details', type:'string', required:false },
-      { name:'checked_at', type:'date', required:true }
-    ], created:'2026-01-14', usedBy:[] }
+    { id:'dt-1', name:'IncidentReport', slug:'incident-report', description:'Schema for incident analysis results', created:'2026-01-10', fields:[
+      { name:'priority', type:'enum', enumValues:['high','medium','low'], required:true, description:'Triage priority for the incident.' },
+      { name:'incident_date', type:'date', required:true, description:'When the incident started.' },
+      { name:'summary', type:'string', required:true, description:'Short human-readable description.' },
+      { name:'resolved', type:'boolean', required:true, description:'Whether service has been restored.' },
+      { name:'category', type:'enum', enumValues:['infrastructure','security','application','network'], required:false, description:'Owning operational category.' }
+    ]},
+    { id:'dt-2', name:'EnrichmentResult', slug:'enrichment-result', description:'Schema for data enrichment agent results', created:'2026-01-12', fields:[
+      { name:'source_field', type:'string', required:true, description:'Field that was enriched.' },
+      { name:'enriched_value', type:'string', required:true, description:'Resolved value.' },
+      { name:'confidence', type:'number', required:true, description:'Model confidence (0–1).' },
+      { name:'processed_at', type:'date', required:true, description:'When enrichment ran.' }
+    ]},
+    { id:'dt-3', name:'ComplianceReport', slug:'compliance-report', description:'Schema for compliance audit agent outputs', created:'2026-01-14', legacy:true, fields:[
+      { name:'check_name', type:'string', required:true, description:'Name of the compliance check.' },
+      { name:'status', type:'enum', enumValues:['pass','fail','warning'], required:true, description:'Outcome of the check.' },
+      { name:'details', type:'string', required:false, description:'Narrative detail for auditors.' },
+      { name:'checked_at', type:'date', required:true, description:'Date the check completed.' }
+    ]},
+    { id:'dt-4', name:'ContractParty', slug:'contract-party', description:'One party named in a contract under review.', created:'2026-11-24', fields:[
+      { name:'name', type:'string', required:true, description:'Registered legal name of the party.' },
+      { name:'role', type:'enum', enumValues:['buyer','seller','guarantor'], required:true, description:'Role this party plays in the agreement.' },
+      { name:'jurisdiction', type:'string', required:false, description:'Incorporation jurisdiction.' }
+    ]},
+    { id:'dt-5', name:'ContractReviewRequest', slug:'contract-review-request', description:'Structured input for a contract review run.', created:'2026-11-24', fields:[
+      { name:'contract_title', type:'string', required:true, description:'Commercial name of the agreement under review.' },
+      { name:'effective_date', type:'date', required:true, description:'Date the agreement takes effect.' },
+      { name:'governing_law', type:'enum', enumValues:['NSW','VIC','QLD','Federal'], required:true, description:'Jurisdiction whose law governs the contract.' },
+      { name:'parties', type:'child', child:'dt-4', list:true, required:true, description:'Every party named in the agreement.' },
+      { name:'instructions', type:'text', required:false, description:'Free-text focus areas for the reviewer (multi-line).' },
+      { name:'urgent', type:'boolean', required:false, description:'Escalate to the on-call legal queue.' }
+    ]}
   ];
-  var fieldTypes = ['string','number','boolean','date','enum'];
-  var editingDtId = null;
+  var fieldTypes = ['string','text','number','boolean','date','enum','child'];
+
+  /* Agent types that consume a registry definition (sample data, master pages). */
+  var AGENT_CONSUMERS = [
+    { name:'data-analyst', input:'ContractReviewRequest', output:'ComplianceReport' },
+    { name:'ledger-auditor', input:'ContractReviewRequest', output:'ComplianceReport' },
+    { name:'contract-analyst', input:'ContractReviewRequest', output:'ComplianceReport' },
+    { name:'incident-bot', input:null, output:'IncidentReport' },
+    { name:'report-generator', input:'EnrichmentResult', output:null }
+  ];
+  var DECISION_TOOLS = [ { name:'contract-risk-review', dt:'ContractReviewRequest' } ];
 
   var agentOutputs = [
-    { id:'out-1', timestamp:'2026-01-15 14:32:18', agentType:'Incident Analyzer', dataType:'IncidentReport', status:'valid', fields:{priority:'high',incident_date:'2026-01-15',summary:'Database server db-01 high CPU usage and connection timeouts.',resolved:false,category:'infrastructure'} },
-    { id:'out-2', timestamp:'2026-01-15 13:10:05', agentType:'Incident Analyzer', dataType:'IncidentReport', status:'valid', fields:{priority:'medium',incident_date:'2026-01-15',summary:'API rate limit exceeded on payment gateway.',resolved:true,category:'application'} },
-    { id:'out-3', timestamp:'2026-01-14 09:22:44', agentType:'Data Enrichment Agent', dataType:'EnrichmentResult', status:'valid', fields:{source_field:'user.email',enriched_value:'john@acme.com',confidence:0.97,processed_at:'2026-01-14'} },
-    { id:'out-4', timestamp:'2026-01-14 07:15:30', agentType:'Incident Analyzer', dataType:'IncidentReport', status:'validation_error', fields:{priority:'critical',incident_date:'2026-01-14',summary:'Security breach detected — unauthorised admin panel access.',resolved:false,category:'security'} },
-    { id:'out-5', timestamp:'2026-01-13 16:45:12', agentType:'Incident Analyzer', dataType:'IncidentReport', status:'valid', fields:{priority:'low',incident_date:'2026-01-13',summary:'SSL certificate expiring in 14 days.',resolved:false,category:'infrastructure'} },
-    { id:'out-6', timestamp:'2026-01-12 08:05:22', agentType:'Incident Analyzer', dataType:'IncidentReport', status:'valid', fields:{priority:'high',incident_date:'2026-01-12',summary:'Production deployment failed — build timeout.',resolved:true,category:'infrastructure'} }
+    { id:'out-1', timestamp:'2026-01-15 14:32:18', agentType:'Incident Analyzer', dataType:'IncidentReport', resultType:'typed', status:'valid', fields:{priority:'high',incident_date:'2026-01-15',summary:'Database server db-01 high CPU usage and connection timeouts.',resolved:false,category:'infrastructure'} },
+    { id:'out-2', timestamp:'2026-01-15 13:10:05', agentType:'Incident Analyzer', dataType:'IncidentReport', resultType:'typed', status:'valid', fields:{priority:'medium',incident_date:'2026-01-15',summary:'API rate limit exceeded on payment gateway.',resolved:true,category:'application'} },
+    { id:'out-3', timestamp:'2026-01-14 09:22:44', agentType:'Data Enrichment Agent', dataType:'EnrichmentResult', resultType:'typed', status:'valid', fields:{source_field:'user.email',enriched_value:'john@acme.com',confidence:0.97,processed_at:'2026-01-14'} },
+    { id:'out-4', timestamp:'2026-01-14 07:15:30', agentType:'Incident Analyzer', dataType:'IncidentReport', resultType:'typed', status:'validation_error', raw:'{"priority":"critical","incident_date":"2026-01-14","summary":"Security breach detected — unauthorised admin panel access.","resolved":false,"category":"security"}', fields:{priority:'critical',incident_date:'2026-01-14',summary:'Security breach detected — unauthorised admin panel access.',resolved:false,category:'security'} },
+    { id:'out-5', timestamp:'2026-01-13 16:45:12', agentType:'Incident Analyzer', dataType:'IncidentReport', resultType:'typed', status:'valid', fields:{priority:'low',incident_date:'2026-01-13',summary:'SSL certificate expiring in 14 days.',resolved:false,category:'infrastructure'} },
+    { id:'out-6', timestamp:'2026-01-12 08:05:22', agentType:'Report Generator', dataType:'', resultType:'text', status:'not_applicable', text:'Weekly summary: two engineering delays exceeded 90 minutes; rebooking volumes stayed within the seasonal band. No escalations were required.' }
   ];
 
-  function makeSlug(name) { return name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''); }
-  function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  var editingDtId = null, activeTab = 'fields', sourceDirty = false, sourceText = '', sourceBlocked = false;
 
-  // ── DATA TYPES RENDERING ──
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function makeSlug(name) { return String(name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''); }
+  function dtById(id) { return dataTypes.filter(function(d){ return d.id === id; })[0] || null; }
+  function dtByName(n) { return dataTypes.filter(function(d){ return d.name === n; })[0] || null; }
+  function typeLabel(f) {
+    var base = f.type === 'child' ? ((dtById(f.child) || {}).name || 'Child data type')
+      : f.type === 'text' ? 'Text (multi-line)'
+      : f.type.charAt(0).toUpperCase() + f.type.slice(1);
+    if (f.type === 'enum' && f.enumValues) base += ' (' + f.enumValues.join(' / ') + ')';
+    return (f.list ? 'List of ' : '') + base;
+  }
+  function usedAsChild(id) { return dataTypes.some(function(d){ return d.id !== id && d.fields.some(function(f){ return f.type === 'child' && f.child === id; }); }); }
+  function hasChild(id) { var d = dtById(id); return !!d && d.fields.some(function(f){ return f.type === 'child'; }); }
+
+  function usageOf(id) {
+    var d = dtById(id); if (!d) return { parents:[], inputs:[], outputs:[], tools:[], total:0 };
+    var parents = dataTypes.filter(function(x){ return x.id !== id && x.fields.some(function(f){ return f.type === 'child' && f.child === id; }); })
+      .map(function(x){
+        var f = x.fields.filter(function(ff){ return ff.type === 'child' && ff.child === id; })[0];
+        return { text: x.name + ' (field “' + f.name + '”' + (f.list ? ' · list' : '') + ')' };
+      });
+    var inputs = AGENT_CONSUMERS.filter(function(a){ return a.input === d.name; }).map(function(a){ return { text: a.name + ' (input contract)' }; });
+    var outputs = AGENT_CONSUMERS.filter(function(a){ return a.output === d.name; }).map(function(a){ return { text: a.name + ' (output contract)' }; });
+    var tools = DECISION_TOOLS.filter(function(t){ return t.dt === d.name; }).map(function(t){ return { text: t.name + ' (decision tool)' }; });
+    return { parents:parents, inputs:inputs, outputs:outputs, tools:tools, total: parents.length + inputs.length + outputs.length + tools.length };
+  }
+
+  function fieldsToSchema(fields) {
+    var props = {}, required = [];
+    (fields || []).forEach(function(f){
+      if (!f.name) return;
+      var node;
+      if (f.type === 'child') {
+        var child = dtById(f.child);
+        var ref = '#/definitions/' + (child ? child.name : 'Child');
+        node = f.list ? { type:'array', items:{ '$ref':ref } } : { '$ref':ref };
+      } else if (f.type === 'text') {
+        node = f.list ? { type:'array', items:{ type:'string', 'x-parthenon-multiline':true } } : { type:'string', 'x-parthenon-multiline':true };
+      } else if (f.type === 'enum') {
+        node = { type:'string', enum:(f.enumValues || []).slice() };
+        if (f.list) node = { type:'array', items:node };
+      } else {
+        node = { type:f.type };
+        if (f.list) node = { type:'array', items:node };
+      }
+      if (f.description) node.description = f.description;
+      props[f.name] = node;
+      if (f.required) required.push(f.name);
+    });
+    var out = { type:'object', properties:props };
+    if (required.length) out.required = required;
+    return out;
+  }
+
+  function parseSource(text) {
+    var obj;
+    try { obj = JSON.parse(text); } catch (e) { return { error:'The source is not valid JSON — ' + e.message }; }
+    if (!obj || typeof obj !== 'object') return { error:'Schema source must be a JSON object.' };
+    var fields = [];
+    if (Array.isArray(obj.fields)) {
+      fields = obj.fields.map(function(f){ return normalizeField(f); });
+    } else if (obj.properties && typeof obj.properties === 'object') {
+      var req = Array.isArray(obj.required) ? obj.required : [];
+      fields = Object.keys(obj.properties).map(function(name){
+        var node = obj.properties[name] || {};
+        var list = node.type === 'array';
+        var base = list ? (node.items || {}) : node;
+        var type = base.type || 'string';
+        var f = { name:name, required:req.indexOf(name) !== -1, description:node.description || base.description || '' };
+        if (base['$ref']) {
+          var refName = String(base['$ref']).split('/').pop();
+          var target = dtByName(refName);
+          if (!target) return { error:'Field “' + name + '” references unknown child data type “' + refName + '”.' };
+          f.type = 'child'; f.child = target.id; f.list = list;
+          return f;
+        }
+        if (base['x-parthenon-multiline'] || type === 'text') { f.type = 'text'; f.list = list; return f; }
+        if (base.enum || (base.items && base.items.enum)) { f.type = 'enum'; f.enumValues = (base.enum || (base.items && base.items.enum) || []).slice(); f.list = list; return f; }
+        if (['string','number','boolean','date'].indexOf(type) === -1) return { error:'Field “' + name + '” has unsupported type “' + type + '”. Supported: string, text, number, boolean, date, enum, child object.' };
+        f.type = type; f.list = list; return f;
+      });
+    } else {
+      return { error:'The definition must contain a “properties” object (JSON Schema) or a “fields” array.' };
+    }
+    var bad = fields.filter(function(f){ return f && f.error; })[0];
+    if (bad) return { error: bad.error };
+    if (!fields.length) return { error:'At least one field is required.' };
+    var seen = {};
+    for (var i=0;i<fields.length;i++) {
+      var f = fields[i];
+      if (!f.name) return { error:'Field ' + (i+1) + ' is missing a name.' };
+      if (seen[f.name.toLowerCase()]) return { error:'Duplicate field name “' + f.name + '”. Field names must be unique.' };
+      seen[f.name.toLowerCase()] = 1;
+      if (f.type === 'child' && usedAsChild(f.child)) return { error:'Field “' + f.name + '” references a data type that is itself used as a child — one level only.' };
+      if (f.type === 'child' && hasChild(f.child)) return { error:'Field “' + f.name + '” references a data type that already has a child — one level only.' };
+    }
+    return { fields: fields, name: obj.title || obj.name, slug: obj.slug, description: obj.description, representable: true };
+  }
+  function normalizeField(f) {
+    var o = { name:(f && f.name) || '', type:(f && f.type) || 'string', required:!!(f && f.required), description:(f && f.description) || '', list:!!(f && f.list) };
+    if (o.type === 'enum') o.enumValues = ((f && f.enumValues) || []).slice();
+    if (o.type === 'child') { var target = dtByName(f.child) || dtById(f.child); if (!target) return { error:'Unknown child data type ' + f.child }; o.child = target.id; }
+    return o;
+  }
+
+  function syncSourceFromFields() {
+    var d = { title: (document.getElementById('dtDlgName')||{}).value || '', slug:(document.getElementById('dtDlgSlug')||{}).value || '', description:(document.getElementById('dtDlgDesc')||{}).value || '' };
+    var schema = fieldsToSchema(dtGetFields());
+    schema.title = d.title; schema.slug = d.slug; schema.description = d.description;
+    sourceText = JSON.stringify(schema, null, 2);
+    var ta = document.getElementById('dtSourceText'); if (ta && !sourceDirty) ta.value = sourceText;
+    var pre = document.getElementById('dtResolvedPreview'); if (pre) pre.textContent = sourceText;
+  }
+
+  // ═══════════ DATA TYPES LIST ═══════════
   function dtRender() {
     var body = document.getElementById('dtTableBody'), empty = document.getElementById('dtEmptyState'), wrap = document.getElementById('dtTableWrap');
     if (!body) return;
-    if (dataTypes.length === 0) { empty.style.display = ''; wrap.style.display = 'none'; return; }
+    if (!dataTypes.length) { empty.style.display = ''; wrap.style.display = 'none'; return; }
     empty.style.display = 'none'; wrap.style.display = '';
     body.innerHTML = dataTypes.map(function(d){
-      return '<tr><td style="font-weight:600">'+esc(d.name)+'</td><td><code style="font-size:12px;background:#F1F5F9;padding:2px 6px;border-radius:3px">'+esc(d.slug)+'</code></td>'+
-        '<td><span class="count-badge">'+d.fields.length+' field'+(d.fields.length!==1?'s':'')+'</span></td>'+
-        '<td style="font-size:12px;color:var(--text-secondary)">'+(d.usedBy.length?d.usedBy.join(', '):'—')+'</td>'+
-        '<td style="font-size:13px">'+d.created+'</td>'+
-        '<td class="actions-cell" style="text-align:right"><button class="btn btn-sm btn-secondary" onclick="dtOpenEdit(\''+d.id+'\')">Edit</button><button class="btn btn-sm btn-secondary" style="color:var(--error)" onclick="dtOpenDelete(\''+d.id+'\')">Delete</button></td></tr>';
+      var u = usageOf(d.id), childCount = d.fields.filter(function(f){ return f.type === 'child'; }).length;
+      var refs = u.parents.concat(u.inputs, u.outputs, u.tools).map(function(x){ return x.text; });
+      var refText = refs.length ? refs.slice(0,3).join(', ') + (refs.length > 3 ? ' +' + (refs.length-3) + ' more' : '') : '<span class="text-secondary">—</span>';
+      return '<tr><td><div style="font-weight:600">' + esc(d.name) + '</div>' +
+          (d.description ? '<div style="font-size:11.5px;color:var(--text-secondary);max-width:280px">' + esc(d.description) + '</div>' : '') +
+          (d.legacy ? '<span class="chip chip-yellow" style="margin-top:3px">Legacy free-text schema · readable</span>' : '') + '</td>' +
+        '<td style="white-space:nowrap"><code style="font-size:12px;background:#F1F5F9;padding:2px 6px;border-radius:3px">' + esc(d.slug) + '</code></td>' +
+        '<td><span class="count-badge">' + d.fields.length + ' field' + (d.fields.length === 1 ? '' : 's') + '</span>' +
+          '<div style="font-size:11px;color:var(--text-secondary);margin-top:3px">' + d.fields.slice(0,3).map(function(f){ return esc(f.name) + (f.list ? '[]' : ''); }).join(', ') + (d.fields.length > 3 ? '…' : '') + '</div></td>' +
+        '<td>' + (childCount ? '<span class="chip chip-purple">' + childCount + ' child ref' + (childCount === 1 ? '' : 's') + '</span>' : '<span class="text-secondary">—</span>') + '</td>' +
+        '<td style="font-size:12px;color:var(--text-secondary);max-width:300px">' + refText + '</td>' +
+        '<td style="font-size:13px;white-space:nowrap">' + esc(d.created) + '</td>' +
+        '<td class="actions-cell" style="text-align:right"><button class="btn btn-sm btn-secondary" onclick="dtOpenEdit(\'' + d.id + '\')">Edit</button><button class="btn btn-sm btn-secondary" style="color:var(--error)" onclick="dtOpenDelete(\'' + d.id + '\')">Delete</button></td></tr>';
     }).join('');
   }
 
-  // ── DATA TYPE DIALOG ──
+  // ═══════════ DIALOG ═══════════
   function dtOpenCreate() {
-    editingDtId = null; document.getElementById('dtDialog').style.display = 'flex';
+    editingDtId = null; activeTab = 'fields'; sourceDirty = false; sourceBlocked = false;
+    document.getElementById('dtDialog').style.display = 'flex';
     document.getElementById('dtDlgTitle').textContent = 'Create Data Type';
     document.getElementById('dtDlgName').value = ''; document.getElementById('dtDlgSlug').value = '';
     document.getElementById('dtDlgDesc').value = ''; document.getElementById('dtDlgNameErr').textContent = '';
     document.getElementById('dtDlgSlugErr').textContent = ''; document.getElementById('dtDlgFieldsErr').textContent = '';
-    dtRenderFields();
+    document.getElementById('dtConsumerWarn').style.display = 'none';
+    document.getElementById('dtLegacyNote').style.display = 'none';
+    dtTab('fields');
+    dtRenderFields([{ name:'', type:'string', required:true, description:'' }]);
   }
   function dtOpenEdit(id) {
-    var d = dataTypes.find(function(x){return x.id===id}); if(!d) return;
-    editingDtId = id; document.getElementById('dtDialog').style.display = 'flex';
-    document.getElementById('dtDlgTitle').textContent = 'Edit Data Type — '+d.name;
+    var d = dtById(id); if (!d) return;
+    editingDtId = id; activeTab = 'fields'; sourceDirty = false; sourceBlocked = false;
+    document.getElementById('dtDialog').style.display = 'flex';
+    document.getElementById('dtDlgTitle').textContent = 'Edit Data Type — ' + d.name;
     document.getElementById('dtDlgName').value = d.name; document.getElementById('dtDlgSlug').value = d.slug;
-    document.getElementById('dtDlgDesc').value = d.description||''; document.getElementById('dtDlgNameErr').textContent = '';
-    document.getElementById('dtDlgSlugErr').textContent = ''; document.getElementById('dtDlgFieldsErr').textContent = '';
+    document.getElementById('dtDlgDesc').value = d.description || '';
+    document.getElementById('dtDlgNameErr').textContent = ''; document.getElementById('dtDlgSlugErr').textContent = ''; document.getElementById('dtDlgFieldsErr').textContent = '';
+    var u = usageOf(id);
+    var warn = document.getElementById('dtConsumerWarn');
+    if (u.total) {
+      warn.style.display = '';
+      warn.innerHTML = '<b>This data type has ' + u.total + ' consumer(s) — every change affects all of them.</b><br>' +
+        u.parents.concat(u.inputs, u.outputs, u.tools).map(function(x){ return esc(x.text); }).join(' · ') +
+        '<br><span style="font-weight:400">Historical results keep their recorded payload; consumers reflect the change on next load.</span>';
+    } else warn.style.display = 'none';
+    document.getElementById('dtLegacyNote').style.display = d.legacy ? '' : 'none';
+    dtTab('fields');
     dtRenderFields(d.fields);
   }
   function dtCloseDialog() { document.getElementById('dtDialog').style.display = 'none'; }
-  document.addEventListener('keydown', function(e){ if(e.key==='Escape'&&document.getElementById('dtDialog')&&document.getElementById('dtDialog').style.display==='flex') dtCloseDialog(); });
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && document.getElementById('dtDialog') && document.getElementById('dtDialog').style.display === 'flex') dtCloseDialog(); });
+
+  function dtTab(tab) {
+    if (tab === 'source' && !sourceDirty) { syncSourceFromFields(); }
+    activeTab = tab;
+    document.getElementById('dtTabFields').classList.toggle('active', tab === 'fields');
+    document.getElementById('dtTabSource').classList.toggle('active', tab === 'source');
+    document.getElementById('dtFieldsPanel').style.display = tab === 'fields' ? '' : 'none';
+    document.getElementById('dtSourcePanel').style.display = tab === 'source' ? '' : 'none';
+    if (tab === 'source') { var ta = document.getElementById('dtSourceText'); if (ta) ta.value = sourceText; }
+    document.getElementById('dtSourceMsg').innerHTML = sourceBlocked
+      ? '<div class="alert alert-warning"><div><strong>The guided editor cannot fully display this definition.</strong> Edit it in the source view; saving writes the source definition so nothing is lost.</div></div>'
+      : '';
+  }
 
   function dtRenderFields(fields) {
+    if (fields) dtSetDraft(fields.map(function(f){ return JSON.parse(JSON.stringify(f)); }));
     var container = document.getElementById('dtFieldsContainer'), empty = document.getElementById('dtFieldsEmpty');
     var f = fields || [];
-    if (f.length === 0) { empty.style.display = ''; container.innerHTML = ''; return; }
+    if (!f.length) { empty.style.display = ''; container.innerHTML = ''; syncSourceFromFields(); return; }
     empty.style.display = 'none';
     container.innerHTML = f.map(function(ff, idx){
-      var topts = fieldTypes.map(function(t){ return '<option value="'+t+'"'+(ff.type===t?' selected':'')+'>'+t.charAt(0).toUpperCase()+t.slice(1)+'</option>'; }).join('');
-      var chk = ff.required ? ' checked' : '';
-      var en = ff.type==='enum'? '<div class="enum-editor">' + dtEnumRowsHtml(idx, ff.enumValues) + '</div>' : '';
-      return '<div class="field-row-new" data-fi="'+idx+'"><div class="field-name-col"><input type="text" class="form-control" value="'+(ff.name||'')+'" placeholder="Field name" style="font-size:13px;padding:6px 8px">'+en+'</div>'+
-        '<div class="field-type-col"><select class="form-control" onchange="dtFieldTypeChange('+idx+',this.value)" style="font-size:13px;padding:6px 8px">'+topts+'</select></div>'+
-        '<div class="field-req-col"><label class="toggle"><input type="checkbox"'+(ff.required?' checked':'')+' style="margin:0 auto"><span class="toggle-slider"></span></label></div>'+
-        '<div class="field-act-col"><button class="btn-icon-sm" onclick="dtRemoveField('+idx+')">🗑️</button></div></div>';
-    }).join('');
-  }
-  function dtAddField() {
-    var c = document.getElementById('dtFieldsContainer'), empty = document.getElementById('dtFieldsEmpty');
-    empty.style.display = 'none';
-    var idx = c.querySelectorAll('.field-row-new').length;
-    var topts = fieldTypes.map(function(t){ return '<option value="'+t+'">'+t.charAt(0).toUpperCase()+t.slice(1)+'</option>'; }).join('');
-    var row = document.createElement('div'); row.className = 'field-row-new'; row.dataset.fi = idx;
-    row.innerHTML = '<div class="field-name-col"><input type="text" class="form-control" placeholder="Field name" style="font-size:13px;padding:6px 8px"></div>'+
-      '<div class="field-type-col"><select class="form-control" onchange="dtFieldTypeChange('+idx+',this.value)" style="font-size:13px;padding:6px 8px">'+topts+'</select></div>'+
-      '<div class="field-req-col"><label class="toggle"><input type="checkbox" checked style="margin:0 auto"><span class="toggle-slider"></span></label></div>'+
-      '<div class="field-act-col"><button class="btn-icon-sm" onclick="dtRemoveField('+idx+')">🗑️</button></div>';
-    c.appendChild(row);
-  }
-  function dtRemoveField(idx) { var r = document.querySelector('#dtFieldsContainer .field-row-new[data-fi="'+idx+'"]'); if(r) r.remove(); if(!document.querySelectorAll('#dtFieldsContainer .field-row-new').length) document.getElementById('dtFieldsEmpty').style.display = ''; }
-  function dtFieldTypeChange(idx, val) {
-    var rows = document.querySelectorAll('#dtFieldsContainer .field-row-new'); var row = rows[idx]; if(!row) return;
-    var nc = row.querySelector('.field-name-col'), ex = nc.querySelector('.enum-editor'); if(ex) ex.remove();
-    if(val==='enum'){ var d=document.createElement('div');d.className='enum-editor';d.innerHTML=dtEnumRowsHtml(idx, null); nc.appendChild(d); }
-  }
-  /* Nested enum values editor (strict-tenant-isolation as-built — EnumValuesEditor.tsx):
-     one row per value, each with an optional description passed to the model. */
-  function dtEnumRowsHtml(idx, values){
-    var vs = (values||[]).map(function(v){ return typeof v==='string' ? {value:v,description:''} : {value:(v&&v.value)||'',description:(v&&v.description)||''}; });
-    var rows = vs.map(function(v){ return dtEnumRowHtml(v.value, v.description); }).join('');
-    return '<div class="form-hint" style="margin-bottom:4px">Enum values — each value may carry a description passed to the model</div>' + rows +
-      '<button class="btn btn-xs btn-secondary" style="margin-top:4px" onclick="dtAddEnumRow(this)">+ Add Value</button>';
-  }
-  function dtEnumRowHtml(value, description){
-    return '<div class="enum-row" style="display:flex;gap:8px;align-items:center;margin:5px 0">' +
-      '<input type="text" class="form-control dt-enum-val" placeholder="value" value="'+(value||'')+'" style="font-size:12px;padding:5px 8px;flex:1;min-width:100px">' +
-      '<input type="text" class="form-control dt-enum-desc" placeholder="Description (e.g. review within 30 days)" value="'+(description||'')+'" style="font-size:12px;padding:5px 8px;flex:2;min-width:160px">' +
-      '<button class="btn-icon-sm" onclick="this.parentNode.remove()" title="Remove value">🗑️</button></div>';
-  }
-  function dtAddEnumRow(btn){ btn.insertAdjacentHTML('beforebegin', dtEnumRowHtml('','')); }
-  function dtSetEnum(idx, val) { /* committed at save time from rows */ }
-  function dtGetFields() {
-    var fields = []; var rows = document.querySelectorAll('#dtFieldsContainer .field-row-new');
-    rows.forEach(function(row, idx){
-      var n = row.querySelector('.field-name-col input[type="text"]'), t = row.querySelector('.field-type-col select'), r = row.querySelector('.field-req-col input[type="checkbox"]');
-      var f = { name: n?n.value:'', type: t?t.value:'string', required: r?r.checked:true };
-      if (f.type==='enum') {
-        var evs = []; row.querySelectorAll('.enum-editor .enum-row').forEach(function(er){
-          var v = (er.querySelector('.dt-enum-val')||{value:''}).value.trim();
-          if(!v) return; var d = (er.querySelector('.dt-enum-desc')||{value:''}).value.trim();
-          evs.push(d ? {value:v, description:d} : v);
-        });
-        f.enumValues = evs;
+      var topts = fieldTypes.map(function(t){
+        var label = t === 'text' ? 'Text (multi-line)' : t.charAt(0).toUpperCase() + t.slice(1);
+        return '<option value="' + t + '"' + (ff.type === t ? ' selected' : '') + '>' + label + '</option>';
+      }).join('');
+      var sub = '';
+      if (ff.type === 'enum') {
+        sub = '<div class="field-sub"><span class="fs-label">Allowed values</span><input class="form-control" value="' + esc((ff.enumValues || []).join(', ')) + '" placeholder="adult, child, infant" onchange="dtEnumChange(' + idx + ',this.value)"><div class="form-hint">Comma separated. Enum fields offer only these values; at least one is required.</div></div>';
+      } else if (ff.type === 'child') {
+        var opts = dataTypes.filter(function(d){ return d.id !== editingDtId; }).map(function(d){
+          var blocked = hasChild(d.id);
+          return '<option value="' + d.id + '"' + (!blocked && ff.child === d.id ? ' selected' : '') + (blocked ? ' disabled' : '') + '>' + esc(d.name) + (blocked ? ' — already has a child (one level only)' : '') + '</option>';
+        }).join('');
+        sub = '<div class="field-sub"><span class="fs-label">Child data type</span><select class="form-control" onchange="dtChildChange(' + idx + ',this.value)"><option value="">Select a data type…</option>' + opts + '</select><div class="form-hint">One level only — a data type that already references a child cannot be selected.</div></div>';
       }
-      if (f.name) fields.push(f);
-    });
-    return fields;
+      if (usedAsChild(editingDtId)) {
+        sub = '<div class="alert alert-warning" style="margin:6px 0 0 18px;font-size:12px"><div>This data type is used as a child, so it cannot reference another data type. Child references are one level only.</div></div>';
+      }
+      return '<div class="field-block" style="margin-bottom:10px"><div class="field-row-new" data-fi="' + idx + '">' +
+        '<div class="field-name-col"><input type="text" class="form-control" value="' + esc(ff.name) + '" placeholder="field_name" style="font-size:13px;padding:6px 8px" onchange="dtFieldName(' + idx + ',this.value)">' +
+          '<input type="text" class="form-control" value="' + esc(ff.description || '') + '" placeholder="Description shown to the model" style="font-size:12px;padding:5px 8px;margin-top:4px" oninput="dtFieldDesc(' + idx + ',this.value)"></div>' +
+        '<div class="field-type-col"><select class="form-control" onchange="dtFieldTypeChange(' + idx + ',this.value)" style="font-size:13px;padding:6px 8px"' + (usedAsChild(editingDtId) ? ' disabled' : '') + '>' + topts + '</select></div>' +
+        '<div class="field-list-col"><input type="checkbox"' + (ff.list ? ' checked' : '') + ' onchange="dtFieldList(' + idx + ',this.checked)" title="Is list"></div>' +
+        '<div class="field-req-col"><label class="toggle"><input type="checkbox"' + (ff.required ? ' checked' : '') + ' style="margin:0 auto" onchange="dtFieldReq(' + idx + ',this.checked)"><span class="toggle-slider"></span></label></div>' +
+        '<div class="field-act-col"><button class="btn-icon-sm" onclick="dtRemoveField(' + idx + ')" title="Remove field">🗑️</button></div></div>' + sub + '</div>';
+    }).join('');
+    syncSourceFromFields();
   }
-  function dtSave() {
-    var name = (document.getElementById('dtDlgName').value||'').trim(), slug = (document.getElementById('dtDlgSlug').value||'').trim(), desc = (document.getElementById('dtDlgDesc').value||'').trim(), fields = dtGetFields(), err = false;
-    if (!name) { document.getElementById('dtDlgNameErr').textContent = 'Name is required'; err = true; }
-    if (dataTypes.some(function(d){ return d.name.toLowerCase()===name.toLowerCase() && d.id!==editingDtId; })) { document.getElementById('dtDlgNameErr').textContent = 'Duplicate name'; err = true; }
-    if (!slug) { document.getElementById('dtDlgSlugErr').textContent = 'Slug is required'; err = true; }
-    if (!fields.length) { document.getElementById('dtDlgFieldsErr').textContent = 'At least one field is required'; err = true; }
-    if (fields.some(function(f){ return !f.name; })) { document.getElementById('dtDlgFieldsErr').textContent = 'All fields must have a name'; err = true; }
-    if (err) return;
-    if (editingDtId) { var d = dataTypes.find(function(x){ return x.id===editingDtId; }); if(d){ d.name=name; d.slug=slug; d.description=desc; d.fields=fields; } }
-    else { dataTypes.push({ id:'dt-'+Date.now(), name:name, slug:slug, description:desc, fields:fields, created: new Date().toISOString().split('T')[0], usedBy:[] }); }
-    dtCloseDialog(); dtRender(); schedToast('Data type saved','sched-success');
+  function dtCurrentFields() {
+    // Read the in-memory field draft (kept in data-* on the container rows is
+    // not enough; keep a module-scope draft instead).
+    return window.__dtDraft || [];
+  }
+  function dtSetDraft(fields) { window.__dtDraft = fields; }
+  function dtAddField() {
+    var f = dtCurrentFields(); f.push({ name:'', type:'string', required:false, description:'' }); dtSetDraft(f); dtRenderFields(f);
+  }
+  function dtRemoveField(idx) { var f = dtCurrentFields(); f.splice(idx,1); dtSetDraft(f); dtRenderFields(f); }
+  function dtFieldName(idx, v) { var f = dtCurrentFields(); f[idx].name = v; syncSourceFromFields(); }
+  function dtFieldDesc(idx, v) { var f = dtCurrentFields(); f[idx].description = v; syncSourceFromFields(); }
+  function dtFieldReq(idx, v) { var f = dtCurrentFields(); f[idx].required = v; syncSourceFromFields(); }
+  function dtFieldList(idx, v) { var f = dtCurrentFields(); f[idx].list = v; syncSourceFromFields(); }
+  function dtFieldTypeChange(idx, val) {
+    var f = dtCurrentFields(); var ff = f[idx]; ff.type = val;
+    if (val === 'enum') { if (!ff.enumValues || !ff.enumValues.length) ff.enumValues = ['option_a','option_b']; }
+    else delete ff.enumValues;
+    if (val === 'child') {
+      var cand = dataTypes.filter(function(d){ return d.id !== editingDtId && !hasChild(d.id); })[0];
+      if (cand) ff.child = cand.id;
+    } else delete ff.child;
+    dtRenderFields(f);
+  }
+  function dtEnumChange(idx, v) { var f = dtCurrentFields(); f[idx].enumValues = String(v||'').split(',').map(function(s){ return s.trim(); }).filter(Boolean); syncSourceFromFields(); }
+  function dtChildChange(idx, id) { var f = dtCurrentFields(); f[idx].child = id || undefined; syncSourceFromFields(); }
+
+  function dtGetFields() { return (window.__dtDraft || []).filter(function(f){ return f.name && String(f.name).trim(); }); }
+
+  function dtSourceEdited() { sourceDirty = true; }
+
+  function dtValidateSource() {
+    var text = document.getElementById('dtSourceText').value;
+    var res = parseSource(text);
+    var msg = document.getElementById('dtSourceMsg');
+    if (res.error) { sourceBlocked = true; msg.innerHTML = '<div class="alert alert-error"><div><strong>Cannot use this definition.</strong> ' + esc(res.error) + '</div></div>'; return; }
+    sourceBlocked = false;
+    msg.innerHTML = '<div class="alert alert-success"><div><strong>Definition is valid.</strong> ' + res.fields.length + ' field(s). Switch to Fields or Apply to regenerate the guided editor.</div></div>';
+  }
+  function dtApplySource() {
+    var text = document.getElementById('dtSourceText').value;
+    var res = parseSource(text);
+    var msg = document.getElementById('dtSourceMsg');
+    if (res.error) { msg.innerHTML = '<div class="alert alert-error"><div><strong>Cannot apply.</strong> ' + esc(res.error) + '</div></div>'; return; }
+    sourceText = text; sourceDirty = false;
+    if (res.name) document.getElementById('dtDlgName').value = res.name;
+    if (res.slug) document.getElementById('dtDlgSlug').value = res.slug;
+    if (res.description != null) document.getElementById('dtDlgDesc').value = res.description;
+    dtSetDraft(res.fields.map(function(f){ return JSON.parse(JSON.stringify(f)); }));
+    dtRenderFields(window.__dtDraft);
+    dtTab('fields');
+    msg.innerHTML = '<div class="alert alert-success"><div><strong>Applied.</strong> The guided editor now reflects the source definition.</div></div>';
+  }
+  function dtCopySource() {
+    var ta = document.getElementById('dtSourceText');
+    if (!ta) return;
+    ta.select();
+    try { document.execCommand('copy'); schedToast('Schema copied to clipboard','sched-success'); }
+    catch (e) { schedToast('Copy is unavailable in this browser','sched-warning'); }
   }
 
-  // ── DELETE GUARD ──
+  function dtValidateForm() {
+    var name = (document.getElementById('dtDlgName').value||'').trim(), slug = (document.getElementById('dtDlgSlug').value||'').trim(), fields = dtGetFields(), err = false;
+    document.getElementById('dtDlgNameErr').textContent = ''; document.getElementById('dtDlgSlugErr').textContent = ''; document.getElementById('dtDlgFieldsErr').textContent = '';
+    if (!name) { document.getElementById('dtDlgNameErr').textContent = 'Name is required'; err = true; }
+    if (dataTypes.some(function(d){ return d.name.toLowerCase() === name.toLowerCase() && d.id !== editingDtId; })) { document.getElementById('dtDlgNameErr').textContent = 'Another data type already uses this name'; err = true; }
+    if (!slug) { document.getElementById('dtDlgSlugErr').textContent = 'Slug is required'; err = true; }
+    if (!fields.length) { document.getElementById('dtDlgFieldsErr').textContent = 'At least one field is required'; err = true; }
+    var seen = {};
+    fields.forEach(function(f){
+      if (!f.name.trim()) { document.getElementById('dtDlgFieldsErr').textContent = 'All fields must have a name'; err = true; }
+      if (seen[f.name.toLowerCase()]) { document.getElementById('dtDlgFieldsErr').textContent = 'Duplicate field name “' + f.name + '”'; err = true; }
+      seen[f.name.toLowerCase()] = 1;
+      if (f.type === 'enum' && (!f.enumValues || !f.enumValues.length)) { document.getElementById('dtDlgFieldsErr').textContent = 'Enum field “' + f.name + '” needs at least one value'; err = true; }
+      if (f.type === 'child' && !f.child) { document.getElementById('dtDlgFieldsErr').textContent = 'Child field “' + f.name + '” must reference a data type'; err = true; }
+      if (f.type === 'child' && f.child && hasChild(f.child)) { document.getElementById('dtDlgFieldsErr').textContent = 'Nested child reference — “' + (dtById(f.child)||{}).name + '” already references a child'; err = true; }
+    });
+    if (usedAsChild(editingDtId) && fields.some(function(f){ return f.type === 'child'; })) {
+      document.getElementById('dtDlgFieldsErr').textContent = 'This data type is used as a child, so it cannot reference another data type (one level only)'; err = true;
+    }
+    return !err;
+  }
+  function dtSave() {
+    if (!dtValidateForm()) return;
+    var name = document.getElementById('dtDlgName').value.trim(), slug = document.getElementById('dtDlgSlug').value.trim(), desc = document.getElementById('dtDlgDesc').value.trim(), fields = dtGetFields().map(function(f){ return JSON.parse(JSON.stringify(f)); });
+    if (activeTab === 'source' && sourceDirty) {
+      var res = parseSource(document.getElementById('dtSourceText').value);
+      if (res.error) { document.getElementById('dtSourceMsg').innerHTML = '<div class="alert alert-error"><div><strong>Cannot use this definition.</strong> ' + esc(res.error) + '</div></div>'; return; }
+      fields = res.fields;
+    }
+    if (editingDtId) {
+      var d = dtById(editingDtId); if (d) { d.name = name; d.slug = slug; d.description = desc; d.fields = fields; }
+    } else {
+      dataTypes.push({ id:'dt-' + Date.now(), name:name, slug:slug, description:desc, fields:fields, created:new Date().toISOString().split('T')[0], legacy:false });
+    }
+    dtCloseDialog(); dtRender(); schedToast('Data type saved — every consumer reflects it on next load','sched-success');
+  }
+
+  // ═══════════ DELETE ═══════════
   function dtOpenDelete(id) {
-    var d = dataTypes.find(function(x){ return x.id===id; }); if(!d) return;
+    var d = dtById(id); if (!d) return;
+    var u = usageOf(id);
     document.getElementById('dtDeleteName').textContent = d.name;
-    document.getElementById('dtDeleteRefText').textContent = d.usedBy&&d.usedBy.length>0 ? 'Cannot delete: referenced by '+d.usedBy.length+' agent type(s): '+d.usedBy.join(', ')+'.' : '';
-    document.getElementById('dtDeleteRefWarn').style.display = d.usedBy&&d.usedBy.length>0 ? '' : 'none';
-    document.getElementById('dtDeleteBtn').disabled = d.usedBy&&d.usedBy.length>0;
-    document.getElementById('dtDeleteBtn').style.opacity = d.usedBy&&d.usedBy.length>0 ? '0.5' : '1';
+    var list = document.getElementById('dtDeleteRefList');
+    var deps = u.parents.concat(u.inputs, u.outputs, u.tools);
+    list.innerHTML = deps.map(function(x){ return '<li>' + esc(x.text) + '</li>'; }).join('');
+    document.getElementById('dtDeleteRefWarn').style.display = deps.length ? '' : 'none';
+    var btn = document.getElementById('dtDeleteBtn');
+    btn.disabled = deps.length > 0;
+    btn.style.opacity = deps.length ? '0.5' : '1';
+    btn.title = deps.length ? 'Resolve dependents first' : 'Delete this data type';
     document.getElementById('dtDeleteDialog').style.display = 'flex';
     document.getElementById('dtDeleteDialog').dataset.delId = id;
   }
   function dtCloseDelete() { document.getElementById('dtDeleteDialog').style.display = 'none'; }
   function dtConfirmDelete() {
-    var id = document.getElementById('dtDeleteDialog').dataset.delId, d = dataTypes.find(function(x){ return x.id===id; }); if(!d) return;
-    if (d.usedBy&&d.usedBy.length>0) { schedToast('Cannot delete: data type is in use','sched-error'); return; }
-    dataTypes = dataTypes.filter(function(x){ return x.id!==id; }); dtCloseDelete(); dtRender(); schedToast('Data type deleted','sched-success');
+    var id = document.getElementById('dtDeleteDialog').dataset.delId, d = dtById(id); if (!d) return;
+    if (usageOf(id).total) { schedToast('Cannot delete: data type is in use','sched-error'); return; }
+    dataTypes = dataTypes.filter(function(x){ return x.id !== id; });
+    dtCloseDelete(); dtRender(); schedToast('Data type deleted — the name is available again','sched-success');
   }
 
   // Slug auto-gen
   (function setupSlugGen(){
-    var ni=document.getElementById('dtDlgName'); if(ni) ni.addEventListener('input', function(){ var si=document.getElementById('dtDlgSlug'); if(si&&!si.dataset.manual) si.value=makeSlug(this.value); });
-    var si=document.getElementById('dtDlgSlug'); if(si) si.addEventListener('input', function(){ this.dataset.manual='1'; });
+    var ni = document.getElementById('dtDlgName'); if (ni) ni.addEventListener('input', function(){ var si = document.getElementById('dtDlgSlug'); if (si && !si.dataset.manual) si.value = makeSlug(this.value); syncSourceFromFields(); });
+    var si = document.getElementById('dtDlgSlug'); if (si) si.addEventListener('input', function(){ this.dataset.manual = '1'; });
   })();
 
-  // ── AGENT OUTPUTS ──
+  // ═══════════ AGENT OUTPUTS ═══════════
+  function resultChip(type) {
+    return type === 'typed' ? '<span class="result-type-chip t-typed">Typed</span>' : '<span class="result-type-chip t-text">Text</span>';
+  }
+  function validationBadge(v) {
+    if (v === 'valid') return '<span class="stat-badge stat-valid">Valid</span>';
+    if (v === 'validation_error') return '<span class="stat-badge stat-error">Validation Error</span>';
+    return '<span class="chip chip-gray">Not applicable</span>';
+  }
   function aoApplyFilters() {
     var dtf = document.getElementById('aoFilterDataType').value, atf = document.getElementById('aoFilterAgentType').value;
+    var rtf = document.getElementById('aoFilterResultType').value, vf = document.getElementById('aoFilterValidation').value;
     var df = document.getElementById('aoFilterDateFrom').value, dt = document.getElementById('aoFilterDateTo').value;
     var results = agentOutputs.filter(function(o){
-      if (dtf && o.dataType !== dtf) return false; if (atf && o.agentType !== atf) return false;
+      if (dtf && o.dataType !== dtf) return false;
+      if (atf && o.agentType !== atf) return false;
+      if (rtf && o.resultType !== rtf) return false;
+      if (vf && o.status !== vf) return false;
       var od = o.timestamp.split(' ')[0]; if (df && od < df) return false; if (dt && od > dt) return false;
       return true;
     });
@@ -783,58 +1089,95 @@ Recommendations:
     if (!results.length) { empty.style.display = ''; body.innerHTML = ''; return; }
     empty.style.display = 'none';
     body.innerHTML = results.map(function(o){
-      var f = o.fields, statusBadge = o.status==='valid' ? '<span class="stat-badge stat-valid">Valid</span>' : '<span class="stat-badge stat-error">Validation Error</span>';
-      var priorityChip = f.priority ? '<span class="chip chip-'+f.priority+'">'+f.priority.charAt(0).toUpperCase()+f.priority.slice(1)+'</span>' : '—';
-      var summary = (f.summary||'').length>50 ? (f.summary||'').substring(0,50)+'...' : (f.summary||'—');
-      return '<tr style="cursor:pointer" onclick="aoOpenDrawer(\''+o.id+'\')"><td style="font-size:12px">'+o.timestamp+'</td><td style="font-weight:500">'+esc(o.agentType)+'</td><td><span class="dt-badge dt-badge-typed">'+esc(o.dataType)+'</span></td><td>'+priorityChip+'</td><td style="font-size:12px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(summary)+'</td><td>'+statusBadge+'</td></tr>';
+      var summary = o.resultType === 'text' ? (o.text || '').slice(0,70) : ((o.fields && o.fields.summary) || 'Typed record').slice(0,70);
+      return '<tr style="cursor:pointer" onclick="aoOpenDrawer(\'' + o.id + '\')">' +
+        '<td style="font-size:12px">' + o.timestamp + '</td>' +
+        '<td style="font-weight:500">' + esc(o.agentType) + '</td>' +
+        '<td>' + (o.dataType ? '<span class="dt-badge dt-badge-typed">' + esc(o.dataType) + '</span>' : '<span class="text-secondary">—</span>') + '</td>' +
+        '<td>' + resultChip(o.resultType) + '</td>' +
+        '<td>' + validationBadge(o.status) + '</td>' +
+        '<td style="font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(summary) + '</td></tr>';
     }).join('');
   }
-  function aoClearFilters() { document.getElementById('aoFilterDataType').value='';document.getElementById('aoFilterAgentType').value='';document.getElementById('aoFilterDateFrom').value='';document.getElementById('aoFilterDateTo').value=''; aoApplyFilters(); }
-  function aoExportCsv() { schedToast('CSV export — '+agentOutputs.length+' rows','sched-info'); }
+  function aoClearFilters() {
+    ['aoFilterDataType','aoFilterAgentType','aoFilterResultType','aoFilterValidation'].forEach(function(id){ var el = document.getElementById(id); if (el) el.value = ''; });
+    document.getElementById('aoFilterDateFrom').value = ''; document.getElementById('aoFilterDateTo').value = '';
+    aoApplyFilters();
+  }
+  function aoExportCsv() { schedToast('CSV export — result type and validation status included','sched-info'); }
 
-  // ── DRAWER ──
   function aoOpenDrawer(id) {
-    var o = agentOutputs.find(function(x){ return x.id===id; }); if(!o) return;
+    var o = agentOutputs.filter(function(x){ return x.id === id; })[0]; if (!o) return;
     document.getElementById('aoDrawerOverlay').style.display = ''; document.getElementById('aoDrawer').classList.add('open');
-    var body = document.getElementById('aoDrawerBody'), f = o.fields;
-    var html = '<div style="margin-bottom:16px">'+
-      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="dt-badge dt-badge-typed">'+esc(o.dataType)+'</span>'+
-      (o.status==='valid'?'<span class="stat-badge stat-valid">Valid</span>':'<span class="stat-badge stat-error">Validation Error</span>')+'</div>'+
-      '<div style="font-size:12px;color:var(--text-secondary)"><div>Agent Type: <strong>'+esc(o.agentType)+'</strong></div><div>Timestamp: <strong>'+o.timestamp+'</strong></div></div></div>';
-    if (o.status==='validation_error') html += '<div class="valid-banner"><span class="valid-icon">⚠️</span><div class="valid-content"><div class="valid-title">Schema Validation Failed</div><div class="valid-desc">The output does not match the expected schema.</div></div></div>';
-    html += '<div class="section-title" style="margin-top:0">Field Values</div>';
-    for (var k in f) {
-      var v = f[k], dv = v;
-      if (typeof v==='boolean') dv = v ? '<span class="bool-true">✅ Yes</span>' : '<span class="bool-false">❌ No</span>';
-      else if (k==='priority') dv = '<span class="chip chip-'+v+'">'+String(v).charAt(0).toUpperCase()+String(v).slice(1)+'</span>';
-      else if (k==='status'&&v) { var cc = v==='pass'?'green':(v==='warning'?'yellow':'red'); dv = '<span class="chip chip-'+cc+'">'+String(v).charAt(0).toUpperCase()+String(v).slice(1)+'</span>'; }
-      else if (k==='confidence'&&typeof v==='number') dv = (v*100).toFixed(0)+'%';
-      html += '<div class="typed-field"><div class="typed-field-label">'+k.replace(/_/g,' ')+'</div><div class="typed-field-value">'+dv+'</div></div>';
+    var body = document.getElementById('aoDrawerBody');
+    var d = o.dataType ? dtByName(o.dataType) : null;
+    var html = '<div class="env-strip">' +
+      '<div class="env-cell"><span class="k">Status</span><span class="v">completed</span></div>' +
+      '<div class="env-cell"><span class="k">Result type</span><span class="v">' + esc(o.resultType) + '</span></div>' +
+      '<div class="env-cell"><span class="k">Data type</span><span class="v">' + esc(o.dataType || 'none') + '</span></div>' +
+      '<div class="env-cell"><span class="k">Validation</span><span class="v">' + esc(o.status) + '</span></div></div>' +
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' + resultChip(o.resultType) + validationBadge(o.status) +
+      '<span class="text-sm text-secondary">' + esc(o.agentType) + ' · ' + o.timestamp + '</span></div>';
+    if (o.status === 'validation_error') {
+      html += '<div class="valid-banner"><span class="valid-icon">⚠️</span><div class="valid-content"><div class="valid-title">Payload did not match the declared contract — the run still completed</div><div class="valid-desc">The result is recorded with a failed validation status and the raw result is shown below as the fallback. Nothing was reinterpreted.</div><pre class="valid-raw">' + esc(o.raw || '') + '</pre></div></div>';
+    }
+    if (o.resultType === 'typed' && d) {
+      html += '<div class="section-title" style="margin-top:0">Field values</div>';
+      d.fields.forEach(function(f){
+        var v = o.fields[f.name];
+        var dv = v === undefined ? '—' : (typeof v === 'boolean' ? (v ? '✅ Yes' : '❌ No') : String(v));
+        html += '<div class="typed-field"><div class="typed-field-label">' + esc(f.name.replace(/_/g,' ')) + '</div><div class="typed-field-value">' + esc(dv) +
+          (f.description ? '<div class="si-field-desc" style="margin-top:2px">' + esc(f.description) + '</div>' : '') + '</div></div>';
+      });
+    } else {
+      html += '<div class="section-title" style="margin-top:0">Result</div><div class="card" style="box-shadow:none"><div class="card-body" style="font-size:13px;line-height:1.65">' + esc(o.text || '') + '</div></div>' +
+        '<div class="alert alert-info" style="margin-top:12px"><div><strong>Text boundary — rendered as Markdown.</strong> No validation applies; legacy <span class="font-mono">auto</span> / <span class="font-mono">markdown</span> / <span class="font-mono">json</span> values read as Text and are not rewritten.</div></div>';
     }
     body.innerHTML = html;
   }
   function aoCloseDrawer() { document.getElementById('aoDrawerOverlay').style.display = 'none'; document.getElementById('aoDrawer').classList.remove('open'); }
-  document.addEventListener('keydown', function(e){ if(e.key==='Escape'&&document.getElementById('aoDrawer')&&document.getElementById('aoDrawer').classList.contains('open')) aoCloseDrawer(); });
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && document.getElementById('aoDrawer') && document.getElementById('aoDrawer').classList.contains('open')) aoCloseDrawer(); });
+
+  // ── RESULT REPOSITORY FILTERS (result type + validation) ──
+  function resApplyFilters() {
+    var rt = (document.getElementById('resFilterResultType') || {}).value || '';
+    var val = (document.getElementById('resFilterValidation') || {}).value || '';
+    document.querySelectorAll('#results-saved-panel tbody tr').forEach(function (tr) {
+      var okRt = !rt || tr.getAttribute('data-rt') === rt;
+      var okVal = !val || tr.getAttribute('data-val') === val;
+      tr.style.display = (okRt && okVal) ? '' : 'none';
+    });
+  }
 
   // ── TOAST ──
-  function schedToast(msg, type) { var c = document.querySelector('.sched-toast-container'); var t = document.createElement('div'); t.className='sched-toast sched-'+(type||'info'); t.textContent=msg; c.appendChild(t); setTimeout(function(){ t.remove(); },3000); }
+  function schedToast(msg, type) { var c = document.querySelector('.sched-toast-container'); if (!c) { c = document.createElement('div'); c.className = 'sched-toast-container'; document.body.appendChild(c); } var t = document.createElement('div'); t.className = 'sched-toast sched-' + (type || 'info').replace('sched-',''); t.textContent = msg; c.appendChild(t); setTimeout(function(){ t.remove(); },3000); }
   window.schedToast = schedToast;
 
-  // ── ON NAVIGATION, SHOW FIRST SCREEN ──
+  // ── NAVIGATION HOOKS ──
   var origShowView = showView;
   showView = function(viewId) {
     origShowView(viewId);
-    if (viewId==='data-types') dtRender();
-    if (viewId==='agent-outputs') aoApplyFilters();
+    if (viewId === 'data-types') dtRender();
+    if (viewId === 'agent-outputs') aoApplyFilters();
+    if (viewId === 'results') resApplyFilters();
   };
+  window.showView = showView;
 
   // ── EXPOSE TO WINDOW ──
   window.dtOpenCreate = dtOpenCreate; window.dtOpenEdit = dtOpenEdit; window.dtCloseDialog = dtCloseDialog;
-  window.dtAddField = dtAddField; window.dtRemoveField = dtRemoveField;
-  window.dtFieldTypeChange = dtFieldTypeChange; window.dtSetEnum = dtSetEnum; window.dtSave = dtSave;
+  window.dtTab = dtTab; window.dtAddField = dtAddField; window.dtRemoveField = dtRemoveField;
+  window.dtFieldName = dtFieldName; window.dtFieldDesc = dtFieldDesc; window.dtFieldReq = dtFieldReq; window.dtFieldList = dtFieldList;
+  window.dtFieldTypeChange = dtFieldTypeChange; window.dtEnumChange = dtEnumChange; window.dtChildChange = dtChildChange;
+  window.dtSourceEdited = dtSourceEdited;
+  window.dtValidateSource = dtValidateSource; window.dtApplySource = dtApplySource; window.dtCopySource = dtCopySource;
+  window.dtSave = dtSave;
   window.dtOpenDelete = dtOpenDelete; window.dtCloseDelete = dtCloseDelete; window.dtConfirmDelete = dtConfirmDelete;
   window.aoApplyFilters = aoApplyFilters; window.aoClearFilters = aoClearFilters;
   window.aoExportCsv = aoExportCsv; window.aoOpenDrawer = aoOpenDrawer; window.aoCloseDrawer = aoCloseDrawer;
+  window.resApplyFilters = resApplyFilters;
+
+  // initial draft
+  dtSetDraft([{ name:'', type:'string', required:true, description:'' }]);
 })();
 </script>
 <script src="../shared/page-init.js"></script>

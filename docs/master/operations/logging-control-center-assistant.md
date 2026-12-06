@@ -93,7 +93,7 @@ A seeded assistant with **no model bound** is valid: the first turn returns the 
 | Observed message | Proposed event | Level | Key fields | When logged |
 |------------------|----------------|-------|-----------|-------------|
 | `MCP tool call: tool=… session=… key=…` | `mcp.tools_call` | INFO | `tool_name` (canonical `cc____…`), `session_id`, `api_key_name` | Every `tools/call` reaching the protocol server (OAuth sessions show the session, not a key) |
-| Meta dispatch of `invoke_management_tool` / `list_management_tools` / `get_management_tool_schema` / `search_assistant_knowledge` | `assistant.meta.dispatch` | INFO (proposed) | `meta_tool`, `target_tool`, `count` | Progressive tool disclosure: the assistant context carries only the constant meta tools, never the ~36 management schemas |
+| Meta dispatch of `invoke_management_tool` / `list_management_tools` / `get_management_tool_schema` / `search_assistant_knowledge` | `assistant.meta.dispatch` | INFO (proposed) | `meta_tool`, `target_tool`, `count` | Progressive tool disclosure: the assistant context carries only the constant meta tools, never the ~40 management schemas |
 | `MCP method <m> failed` | `mcp.method.failed` | ERROR | `method`, `error` | Unhandled exception inside a JSON-RPC method (also covers catalog build failures) |
 
 `list_management_tools` returns the cheap catalog (name + one-line description + `requires_permission`); `get_management_tool_schema` returns one full schema on demand. A `404 Unknown management tool` from either is a registry/parity mismatch, not a permission problem.

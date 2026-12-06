@@ -451,6 +451,10 @@ class OptimizationGateRead(BaseModel):
     optimizer_model_id: str | None = None
     optimizer_model_source: str | None = None
     optimizer_model_reason_code: str | None = None
+    #: An optimization run (``optimize-and-verify``) is queued/running/paused
+    #: for this agent type right now. The UI shows progress and re-reads the
+    #: plan when this flips back to false.
+    optimization_in_flight: bool = False
 
 
 class AgentJobStatusRead(BaseModel):
@@ -471,6 +475,9 @@ class AgentJobStatusRead(BaseModel):
     triggered_by_user_name: str | None = None
     output_id: uuid.UUID | None = None  # FK to AgentOutput for typed outputs
     output_type: AgentOutputType | None = None  # Resolved from AgentType; None for legacy records
+    #: Dedicated optimization run (``optimize-and-verify`` command) — flagged in
+    #: session lists so operators can tell it apart from business executions.
+    is_optimization: bool = False
     # Task 3.12/3.13: envelope facts surfaced as first-class fields so lists
     # can filter without parsing the payload. ``declared_result_type`` is the
     # recorded fact for new rows and is resolved through the read adapter for
@@ -487,6 +494,8 @@ class AgentJobRead(BaseModel):
     agent_type_id: uuid.UUID
     triggered_by_user_id: uuid.UUID | None
     input_data: dict[str, Any] | None
+    #: Dedicated optimization run (``optimize-and-verify`` command).
+    is_optimization: bool = False
     status: AgentJobStatus
     stop_category: SessionStopCategory | None = None
     stop_reason: SessionStopReason | None = None
@@ -1043,6 +1052,10 @@ class AgentTypeRead(BaseModel):
     output_data_type_id: uuid.UUID | None = None
     output_data_type_name: str | None = None
     plan_stale: bool = False
+    #: The latest optimized plan predates the current configuration (any
+    #: impacting change — SOP content, skill content/instructions, data types
+    #: incl. children, instructions, bindings). Manual regeneration required.
+    optimized_plan_stale: bool = False
     output_data_type_slug: str | None = None
     input_data_type_id: uuid.UUID | None = None
     input_data_type_name: str | None = None

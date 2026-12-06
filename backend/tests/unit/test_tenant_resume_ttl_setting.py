@@ -2,7 +2,7 @@
 
 Covers Task A of the ``resumable-agent-turn-persistence`` follow-up:
 
-- ``resolve_resume_ttl_seconds`` — platform default (900s), tenant override,
+- ``resolve_resume_ttl_seconds`` — platform default (86400s), tenant override,
   clamping (minimum 30s), malformed stored values, and the no-tenant case;
 - ``set_resume_ttl_seconds`` — persist + clamp;
 - ``resolve_resume_expiry`` — ``now + resolved window``;
@@ -76,9 +76,9 @@ class TestResolveResumeTtl:
     @pytest.mark.asyncio
     async def test_default_is_platform_setting(self, db_session: AsyncSession):
         tenant = await _make_tenant(db_session)
-        assert await resolve_resume_ttl_seconds(db_session, tenant.id) == 900
+        assert await resolve_resume_ttl_seconds(db_session, tenant.id) == 86400
         # The platform default constant agrees with the resolver.
-        assert platform_resume_ttl_seconds() == 900
+        assert platform_resume_ttl_seconds() == 86400
 
     @pytest.mark.asyncio
     async def test_unset_tenant_falls_back_to_default(self, db_session: AsyncSession):
@@ -139,7 +139,7 @@ class TestResolveResumeTtl:
         tenant_b = await _make_tenant(db_session)
         await set_value(db_session, tenant_a.id, RESUME_TTL_SETTING_KEY, 3600)
         assert await resolve_resume_ttl_seconds(db_session, tenant_a.id) == 3600
-        assert await resolve_resume_ttl_seconds(db_session, tenant_b.id) == 900
+        assert await resolve_resume_ttl_seconds(db_session, tenant_b.id) == 86400
 
     @pytest.mark.asyncio
     async def test_setter_clamps(self, db_session: AsyncSession):
@@ -228,7 +228,7 @@ class TestPauseExpiryUsesTenantPolicy:
             request.id, db_session
         )
         assert record is not None and record.expires_at is not None
-        expected = datetime.now(timezone.utc) + timedelta(seconds=900)
+        expected = datetime.now(timezone.utc) + timedelta(seconds=86400)
         assert abs((_as_utc(record.expires_at) - expected).total_seconds()) < 30
 
 
@@ -389,7 +389,7 @@ class TestTenantSettingsApi:
         client, _tenant_id, _session_factory = tenant_settings_client
         response = await client.get("/api/v1/tenant/settings")
         assert response.status_code == 200
-        assert response.json()["conversation_turn_resume_ttl_seconds"] == 900
+        assert response.json()["conversation_turn_resume_ttl_seconds"] == 86400
 
     @pytest.mark.asyncio
     async def test_patch_round_trip(self, tenant_settings_client):

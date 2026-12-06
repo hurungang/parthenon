@@ -60,11 +60,11 @@ documented size limit and so that two change sets never collide in one file.
 | Page | Screens it owns |
 |---|---|
 | `index.html` | Dashboard, Project Showcase, Setup Wizard, login / auth states, prototype map |
-| `modules/agents.html` | Agent Types (incl. Run vs Optimize, Plan / Optimized Plan dialog, optimizer conversation), Agent Roles, Agent Identities |
-| `modules/agent-panel.html` | Agent Management Panel (canvas, slots, pickers, fullscreen) |
-| `modules/executions.html` | Agent Executions, Agent Runtime Monitor, Agent Trails, Agent Logs |
+| `modules/agents.html` | Agent Types (incl. Run vs Optimize, Run / structured-input launch, Plan / Optimized Plan dialog, optimizer conversation), Agent Roles, Agent Identities |
+| `modules/agent-panel.html` | Agent Management Panel (canvas, contract slots, pickers, fullscreen) |
+| `modules/executions.html` | Agent Executions (incl. scoped delegation log, result-envelope variants), Agent Runtime Monitor, Agent Trails, Agent Logs |
 | `modules/skills-sops.html` | Skills, SOPs (editors and previews) |
-| `modules/data-results.html` | Data Types, Agent Outputs, Result Repository |
+| `modules/data-results.html` | Data Types (guided fields + schema source, child/list contract), Agent Outputs, Result Repository |
 | `modules/schedules.html` | Schedules (create/edit dialog, execution history, details) |
 | `modules/integrations.html` | MCP Hub, Notification Integration, API Keys, Agent Client, Agent Gateway |
 | `modules/system.html` | System Config (identity providers, general), Model Configs (+ authoring model, optimizer model), Permissions, Observability, Security Audit |
@@ -95,7 +95,7 @@ documented size limit and so that two change sets never collide in one file.
 - **Resumable agent turn persistence** — the same surface exposes the shared resume vocabulary
   **Waiting for your input / Resumed · continuing / Resolved / No longer resumable**, a single
   reason-specific terminal card (*This confirmation can no longer be resumed* — expired, pause point
-  lost, stopped unexpectedly) with **Ask again** and **Dismiss** instead of a generic timeout, a
+  lost, stopped unexpectedly) with **Reevaluate again** and **Dismiss** instead of a generic timeout, a
   re-enabled composer, and a "nothing to replay" guard for stale approvals.
 - **MCP session re-authentication** — Integrations → MCP Hub shows a cross-server banner when a
   session's OAuth refresh failed unrecoverably. The Sessions dialog lists a **Token Status** column
@@ -105,3 +105,21 @@ documented size limit and so that two change sets never collide in one file.
   persisted failure reason above the plan content (error severity when the run `failed`, warning
   when `needs_feedback`), and renders **Nothing to retire** with a disabled retire action once the
   plan is `retired`. A successful retire shows the success hint while keeping the plan for reference.
+- **Configuration-authoritative delegation depth** — Agents → Agent Types → Guardrails (and the
+  Agent Management Panel properties) expose **Max Delegation Depth** with a non-negative floor and
+  **no platform ceiling**. The execution summary shows **Delegation depth current / limit · from
+  configuration**, and changing the guardrail changes the maximum the log reports. The delegation
+  card's peek is **direct-child scoped**: it lists the child's own init/tool/model activity, filters
+  out the child's delegation events, and offers **View Execution Logs** for the next hop. A hop that
+  would exceed the configured maximum renders a **delegation_depth_blocked** card naming the next
+  depth and the configured maximum — policy enforcement, not a failure, with no child log.
+- **Unified agent I/O contract** — the result type is explicit **Typed** or **Text** (`auto`,
+  `markdown` and `json` read as **Text** and are never rewritten); conversational agents expose no
+  selector and render **Text — automatic**. Input is **None / Conversational / Typed (data type) /
+  Text** (Text requires an input description and submits `{ text: … }`). Data Types defines both the
+  input and output contract in one registry entry, with guided **Fields** and **Schema source** views
+  over one definition, one child level, list flags and multi-line `text` fields. The agent type dialog
+  adds a **read-only contract preview**; the launch surface renders a **contract-derived structured
+  form** (nested child groups, repeatable list rows, field name *and* description) and rejects invalid
+  input before the run. Results render from the **envelope** with a visible declared result type,
+  raw fallback on validation failure and no payload on failure.

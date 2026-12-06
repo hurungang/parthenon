@@ -20,12 +20,12 @@ The assistant's create/update tools accept the same field sets as the web forms,
 
 | Family | Fields accepted by the management tools |
 |--------|----------------------------------------|
-| Agent types | `identity_id`, `role_id`, `model_id`, `system_instruction`, `input_type` + `input_schema`, `output_type` + `output_schema`, `output_data_type_id`, all guardrail fields, additive `skill_ids` / `sop_ids` |
+| Agent types | `identity_id`, `role_id`, `model_id`, `system_instruction`, `input_type` + `input_description` + input data type, declared result type (`typed` / `text`; `auto` rejected), `output_data_type_id`, all guardrail fields (delegation depth non-negative, no upper bound), additive `skill_ids` / `sop_ids`; the same contract invariants as REST |
 | Agent identities | `status`, plus additive `role_ids` on update; tokens are never touched or echoed |
 | Agent roles | `description`, additive `skill_ids` / `sop_ids`; optional `mcp_session_mappings` |
 | Model configs | `name`/`display_name`, `provider_type`, `api_base_url`, `enabled_models`, `is_disabled`, write-only `api_key` |
 | Schedules | create requires cron + target; update may change `cron_expression`, `payload`, `target_type`, `target_id` with scheduler re-registration |
-| Data types | `description` on update; typed `fields`; slug immutable |
+| Data types | canonical definition (source mode), list flags, child references, plus the guided `fields` projection; slug immutable; field-level correctable errors; no delete verb |
 | MCP servers | unchanged field set, typed patterns and required-field errors; per-tenant slug uniqueness (409) |
 | Skills / SOPs | full field sets incl. tool bindings and typed SOP `steps` (ordered, `skill_invocation` / `agent_delegation`, full-list replace) |
 
@@ -101,7 +101,7 @@ All internal routes are mTLS + signed tenant headers, reached only through CH. P
 | `SystemTool` (`category`, `server_slug`, `canonical_name`, `parity`, `is_management_tool`) | class fields/properties | Category-aware namespace and management marker | `backend/app/services/agents/system_tool_registry.py` |
 | `get_parity_map` / `get_management_tool_names` / `get_meta_tool_names` / `_META_MANAGEMENT_TOOL_NAMES` / `get_cc_mcp_hub_entries` / `get_mcp_hub_entries` | classmethods / constant | Parity map, tool name sets, meta set, CC entity entries, general-only System entries | `backend/app/services/agents/system_tool_registry.py` |
 | `_MANAGEMENT_RESOURCES` | constant | The nine managed families with resource types and actions | `backend/app/services/agents/system_tool_registry.py` |
-| `_MANAGEMENT_DATA_FIELDS` / `_SOP_STEP_TYPES` / `_SOP_STEP_ITEMS` | constants | Typed per-family `data` declarations and typed SOP steps | `backend/app/services/agents/system_tool_registry.py` |
+| `_MANAGEMENT_DATA_FIELDS` / `_SOP_STEP_TYPES` / `_SOP_STEP_ITEMS` / `_GUARDRAIL_FIELDS` | constants | Typed per-family `data` declarations, typed SOP steps, and guardrail tool-schema field descriptions (delegation depth advertises no numeric ceiling) | `backend/app/services/agents/system_tool_registry.py` |
 | `_apply_typed_management_schemas` | function | Mutates every registered create/update tool in place: typed `data`, no `additionalProperties`, field set/required/additive semantics in the description | `backend/app/services/agents/system_tool_registry.py` |
 | `_enum_field` / `_s` / `_slist` / `_objlist` / `_bool_field` / `_obj_field` | functions | Typed property builders (enum values embedded from models) | `backend/app/services/agents/system_tool_registry.py` |
 | `_register_management_tools` | function | Registers create/update/list/get per family with stable UUIDs | `backend/app/services/agents/system_tool_registry.py` |
@@ -123,7 +123,7 @@ All internal routes are mTLS + signed tenant headers, reached only through CH. P
 | `_authorize` / `_cc_permitted` / `_check_duplicate_name` / `_parse_uuid` / `_coerce` | functions | Permission gate, cc visibility, uniqueness, helpers | `backend/app/api/v1/internal/management_tools.py` |
 | `_validation_error` / `_reference_error` | functions | Convert validator exceptions to structured 400/404 | `backend/app/api/v1/internal/management_tools.py` |
 | `_ALLOWED_CREATE_FIELDS` / `_ALLOWED_UPDATE_FIELDS` | constants | Per-family allowed keys | `backend/app/api/v1/internal/management_tools.py` |
-| `_validate_guardrails_structured` / `_validate_conversational_output_conflict` / `_validate_data_type_fields` / `_coerce_guardrail_fields` | functions | Structured contract mirrors of the REST layer | `backend/app/api/v1/internal/management_tools.py` |
+| `_validate_guardrails_structured` / `_validate_conversational_output_conflict` / `_validate_data_type_fields` / `_resolve_data_type_write_definition` / `_coerce_guardrail_fields` | functions | Structured contract mirrors of the REST layer: guardrail bounds (delegation depth non-negative, no ceiling), contract invariants, canonical/data-type definition resolution with field-specific correctable errors | `backend/app/api/v1/internal/management_tools.py` |
 | `_validate_sop_steps` / `_write_sop_steps` | functions | Typed SOP step validation/resolution and full-list replace (+ permission cache invalidation) | `backend/app/api/v1/internal/management_tools.py` |
 | `_resolve_capability_ids` / `_bind_agent_type_capabilities` / `_bind_agent_role_capabilities` / `_resolve_skill_tool_ids` / `_bind_skill_tools` / `_attach_skill_tool_bindings` / `_count_skill_bindings` | functions | Additive binding/grant paths and read-side attachment | `backend/app/api/v1/internal/management_tools.py` |
 | `_bind_agent_role_mcp_sessions` / `_resolve_mcp_session_for_server` | functions | `mcp_session_mappings` (session belongs to server; passthrough preferred; multi-session warning) | `backend/app/api/v1/internal/management_tools.py` |
@@ -163,6 +163,7 @@ All internal routes are mTLS + signed tenant headers, reached only through CH. P
 |--------|------|-------------|------|
 | `test_assistant_seeder` / `test_assistant_knowledge` | tests | Seeding/refresh, corpus integrity and retrieval | `backend/tests/unit/test_assistant_seeder.py`, `backend/tests/unit/test_assistant_knowledge.py` |
 | `test_management_mcp_tools` / `test_management_tool_permission_parity` | tests | Handler contracts, per-family field parity, parity equivalence, registry invariants | `backend/tests/unit/test_management_mcp_tools.py`, `backend/tests/unit/test_management_tool_permission_parity.py` |
+| `test_management_tool_full_field_parity` | integration test | Assistant-managed agent-type and data-type field parity, depth acceptance, contract invariants | `backend/tests/integration/test_management_tool_full_field_parity.py` |
 | `test_skill_tool_bindings_management` / `test_cc_naming` / `test_cc_seeder_migration` / `test_cc_tool_registry_bridge` | tests | Tool bindings, `cc____` naming, legacy retirement, bridge listing/dispatch | `backend/tests/unit/` |
 | `test_oauth_bearer_auth` | test | OAuth plane on `/mcp*` | `backend/tests/unit/test_oauth_bearer_auth.py` |
 | `test_inherent_skills` / `test_assistant_tool_context` / `test_confirm_before_write` | tests | Gated inherent set, assistant context, HITL no-write-on-rejection/timeout | `backend/tests/communication_hub/`, `backend/tests/agent_runtime/` |

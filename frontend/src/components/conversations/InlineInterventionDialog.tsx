@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Box,
@@ -85,6 +85,29 @@ export function InlineInterventionDialog({
   // SAME onApprove/onDeny handlers as the inline card).
   const [expanded, setExpanded] = useState(false)
 
+  // Expiry countdown: the parent re-checks every minute and swaps to the
+  // expired card; this caption tells the operator how long remains before that.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const expiresMs = request.expires_at ? Date.parse(request.expires_at) : NaN
+  const remainingMs = Number.isFinite(expiresMs) ? expiresMs - now : null
+  const expiryLabel =
+    remainingMs == null || remainingMs <= 0
+      ? null
+      : remainingMs < 60_000
+        ? t('conversations.sessions.intervention.expiresSoon')
+        : t('conversations.sessions.intervention.expiresIn', {
+            time:
+              remainingMs >= 3_600_000
+                ? `${Math.floor(remainingMs / 3_600_000)}h ${Math.floor(
+                    (remainingMs % 3_600_000) / 60_000,
+                  )}m`
+                : `${Math.ceil(remainingMs / 60_000)}m`,
+          })
+
   const handleConfirmChoice = async () => {
     if (selectedChoice) {
       await onSelectChoice(selectedChoice)
@@ -150,6 +173,17 @@ export function InlineInterventionDialog({
             size="small"
             sx={{ mt: 0.5, fontWeight: 700, fontSize: '0.7rem' }}
           />
+          {expiryLabel && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              display="block"
+              sx={{ mt: 0.25 }}
+              data-testid={`intervention-expiry-countdown-${request.request_id}`}
+            >
+              {expiryLabel}
+            </Typography>
+          )}
         </Box>
         {/* FIX-20261101-223511: Expand/Maximize the preview into a large
             dialog (approval interventions carry the markdown table). */}
