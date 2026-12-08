@@ -16,6 +16,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -508,7 +509,7 @@ async def test_create_and_list_model_config(db_session: AsyncSession):
 
     service = ModelConfigService()
     vault = MagicMock()
-    vault.encrypt = MagicMock(return_value="enc:test-key")
+    vault.encrypt_scoped = AsyncMock(return_value="enc:test-key")
 
     with patch("app.services.agents.model_config_service.get_vault", return_value=vault):
         config = await service.create_model_config(
@@ -533,7 +534,7 @@ async def test_model_config_api_key_stored_encrypted(db_session: AsyncSession):
 
     service = ModelConfigService()
     vault = MagicMock()
-    vault.encrypt = MagicMock(return_value="enc:stored-key")
+    vault.encrypt_scoped = AsyncMock(return_value="enc:stored-key")
 
     with patch("app.services.agents.model_config_service.get_vault", return_value=vault):
         config = await service.create_model_config(
@@ -560,7 +561,7 @@ async def test_update_model_config_persists_changes(db_session: AsyncSession):
 
     service = ModelConfigService()
     vault = MagicMock()
-    vault.encrypt = MagicMock(return_value="enc:any")
+    vault.encrypt_scoped = AsyncMock(return_value="enc:any")
 
     with patch("app.services.agents.model_config_service.get_vault", return_value=vault):
         config = await service.create_model_config(
@@ -600,7 +601,7 @@ async def test_delete_model_config_raises_409_when_model_id_in_use(
 
     service = ModelConfigService()
     vault = MagicMock()
-    vault.encrypt = MagicMock(return_value="enc:key")
+    vault.encrypt_scoped = AsyncMock(return_value="enc:key")
 
     with patch("app.services.agents.model_config_service.get_vault", return_value=vault):
         config = await service.create_model_config(
@@ -635,7 +636,7 @@ async def test_session_with_model_id_persists(db_session: AsyncSession):
 
     mc_service = ModelConfigService()
     vault = MagicMock()
-    vault.encrypt = MagicMock(return_value="enc:k")
+    vault.encrypt_scoped = AsyncMock(return_value="enc:k")
 
     with patch("app.services.agents.model_config_service.get_vault", return_value=vault):
         await mc_service.create_model_config(
@@ -674,7 +675,7 @@ async def test_enabled_models_persisted_and_updated(db_session: AsyncSession):
 
     service = ModelConfigService()
     vault = MagicMock()
-    vault.encrypt = MagicMock(return_value="enc:k")
+    vault.encrypt_scoped = AsyncMock(return_value="enc:k")
 
     with patch("app.services.agents.model_config_service.get_vault", return_value=vault):
         config = await service.create_model_config(
@@ -714,7 +715,7 @@ async def test_resolve_model_config_from_real_db(db_session: AsyncSession):
 
     service = ModelConfigService()
     vault = MagicMock()
-    vault.encrypt = MagicMock(return_value="enc:k")
+    vault.encrypt_scoped = AsyncMock(return_value="enc:k")
 
     with patch("app.services.agents.model_config_service.get_vault", return_value=vault):
         config = await service.create_model_config(

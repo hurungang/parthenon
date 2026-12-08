@@ -43,6 +43,15 @@ from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.exc import IntegrityError
 from starlette.testclient import TestClient
+
+
+def _identity_token_ctx(identity, column: str):
+    """AAD context for an AgentIdentity token column (tenant-bound)."""
+    from app.core.secret_registry import build_secret_context
+
+    return build_secret_context(
+        "agent_identities", column, identity.id, identity.tenant_id
+    )
 from starlette.websockets import WebSocketDisconnect
 
 os.environ.setdefault("CREDENTIAL_VAULT_KEY", "test-32-byte-key-for-aes-256-enc!")
@@ -1076,7 +1085,11 @@ class TestAgentOAuth:
         )
         db.add(identity)
         await db.flush()
-        identity.refresh_token = identity_module.get_vault().encrypt("refresh-token")
+        identity.refresh_token = await identity_module.get_vault().encrypt_scoped(
+            "refresh-token",
+            _identity_token_ctx(identity, "refresh_token"),
+            db,
+        )
         await db.commit()
 
         captured: dict = {}
@@ -1113,13 +1126,17 @@ class TestAgentOAuth:
         from app.services.agents.identity_service import AgentIdentityService
 
         updated = await AgentIdentityService().refresh_token(identity.id, db)
-        assert identity_module.get_vault().decrypt(updated.access_token) == (
-            "new-access"
-        )
+        assert await identity_module.get_vault().decrypt_scoped(
+            updated.access_token,
+            _identity_token_ctx(identity, "access_token"),
+            db,
+        ) == ("new-access")
         assert updated.encrypted_refresh_token is not None
-        assert identity_module.get_vault().decrypt(updated.encrypted_refresh_token) == (
-            "new-refresh"
-        )
+        assert await identity_module.get_vault().decrypt_scoped(
+            updated.encrypted_refresh_token,
+            _identity_token_ctx(identity, "encrypted_refresh_token"),
+            db,
+        ) == ("new-refresh")
         assert captured["url"] == f"{issuer_a}/token", (
             "refresh must use the identity's OWN tenant slot endpoint"
         )

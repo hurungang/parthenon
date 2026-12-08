@@ -18,6 +18,7 @@ from slowapi.util import get_remote_address
 
 from app.core.cc_service_cert_renewal import renew_cc_service_certificate_if_needed
 from app.core.config import get_settings
+from app.core.startup_validation import validate_secret_protection_config
 from app.core.telemetry import setup_telemetry
 from app.middleware.auth import JWTAuthMiddleware
 
@@ -29,6 +30,13 @@ logging.basicConfig(
         logging.StreamHandler(sys.stdout)
     ]
 )
+
+# The environment key and every tenant secret must never reach a log line or
+# an exception trace. Attach the process-wide redaction filter before any
+# module logs its first line.
+from app.core.log_redaction import attach_redaction_filter  # noqa: E402
+
+attach_redaction_filter()
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -64,8 +72,32 @@ def _get_registry():
     return _registry
 
 
+#: Guards the startup key validation so repeated ``create_app()`` calls (the
+#: test suite builds an app per client fixture) validate/log once.
+_SECRET_PROTECTION_VALIDATED = False
+
+
+def _validate_secret_protection_config_once() -> None:
+    """Run Phase 7 startup key validation once per process.
+
+    Idempotent and safe for tests: the underlying validator raises a typed
+    :class:`~app.core.startup_validation.SecretProtectionConfigError` only in
+    production, and tests can call it directly to assert both paths.
+    """
+    global _SECRET_PROTECTION_VALIDATED
+    if _SECRET_PROTECTION_VALIDATED:
+        return
+    validate_secret_protection_config(settings, warn_once=True)
+    _SECRET_PROTECTION_VALIDATED = True
+
+
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
+    # Validate the external master key FIRST — before Telemetry, middleware,
+    # routes, or any key operation. In production an unsafe key refuses
+    # startup with an actionable, value-free error; elsewhere it warns.
+    _validate_secret_protection_config_once()
+
     # Initialise OpenTelemetry before anything else so instrumentation patches apply
     setup_telemetry(settings.telemetry)
 
@@ -412,6 +444,10 @@ async def startup_event() -> None:
     immediate exit.  Identity provider provisioning has been moved to the
     separate ``setup/`` CLI for production security.
     """
+    # Phase 7: key validation is the very first startup step (no-op if the
+    # app factory already validated in this process).
+    _validate_secret_protection_config_once()
+
     _log_http_client_log_policy()
 
     # Log resolved configuration sources for every infrastructure connection

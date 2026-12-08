@@ -205,7 +205,7 @@ describe('IdentityProviderConfigForm', () => {
       currentConfig: {
         id: '1', provider_scope: 'user', provider_type: 'oidc_generic',
         display_name: 'Test', issuer_url: 'https://example.com', client_id: 'test',
-        encrypted_client_secret: 'encrypted', scopes: 'openid', claim_mappings: null,
+        has_client_secret: true, scopes: 'openid', claim_mappings: null,
         ui_client_id: null, public_client_id: null,
         default_tenant_role: null,
         is_enabled: true, created_at: '', updated_at: '',
@@ -232,7 +232,7 @@ describe('IdentityProviderConfigForm', () => {
       currentConfig: {
         id: '1', provider_scope: 'user', provider_type: 'oidc_generic',
         display_name: '', issuer_url: 'https://example.com', client_id: 'test',
-        encrypted_client_secret: null, scopes: 'openid', claim_mappings: null,
+        has_client_secret: false, scopes: 'openid', claim_mappings: null,
         ui_client_id: null, public_client_id: null,
         default_tenant_role: null,
         is_enabled: true, created_at: '', updated_at: '',
@@ -251,7 +251,7 @@ describe('IdentityProviderConfigForm', () => {
       currentConfig: {
         id: '1', provider_scope: 'user', provider_type: 'oidc_generic',
         display_name: '', issuer_url: 'https://example.com', client_id: 'test',
-        encrypted_client_secret: null, scopes: 'openid', claim_mappings: null,
+        has_client_secret: false, scopes: 'openid', claim_mappings: null,
         ui_client_id: null, public_client_id: null,
         default_tenant_role: null,
         is_enabled: true, created_at: '', updated_at: '',

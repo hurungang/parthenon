@@ -114,3 +114,31 @@ Covers token expiry alerting across Control Center, Communication Hub (gateway p
 | Backend (pytest) | token health service 23 + gateway gate 8 + token-health API 6 + schema/migration 10 | 47 passed |
 | Frontend (Vitest) | TokenHealthDashboard 5 + PanelTopologyTokenHealth 6 (full suite 1739 passed / 1 pre-existing unrelated failure) | pass |
 | E2E (Playwright, mocked) | dashboard remediation 6 + execution preflight 2 + topology badges 4 | 12 passed |
+
+---
+
+## builtin-agent-identities Update (2026-12)
+
+Token expiry alerting applies only to token-bearing (provider-backed) principals. A built-in agent identity holds
+no credential, so it must never create a state, a count, a badge, a preflight target or an audit row.
+
+**Behaviour deltas:**
+- The token-bearing predicate returns false for a built-in identity; the classifier returns **no state** (never
+  `unknown`), and `compute_identity_state` propagates "not applicable".
+- Dashboard expired/expiring counts and the itemised identity list exclude built-ins; row-level token chip, expiry
+  text and re-auth action are absent for them (the detail surface reads "not applicable / never expires / no
+  re-authentication").
+- Preflight for a built-in-bound run resolves an **empty** target list and returns `proceed`; the Communication Hub
+  gate treats the empty list as a pass, and no token-health audit row is written.
+- An expired provider-backed token still blocks as before — the empty-target path does not weaken the gate.
+- Refresh-token and re-auth-url calls for a built-in return a kind-specific refusal, not a provider error.
+
+**Test files (verified present):**
+- `backend/tests/services/test_token_health_service.py` — predicate/classifier, dashboard exclusion, empty targets,
+  zero audit rows.
+- `backend/tests/api/v1/test_token_health_api.py` — dashboard exclusion and preflight verdict contract.
+- `frontend/src/__tests__/AgentIdentityViewDialog.test.tsx` — no token-health card / re-auth action for built-ins.
+- Regression: `e2e/tests/token-expiry-execution-preflight.spec.ts`, `e2e/tests/token-expiry-dashboard-remediation.spec.ts`,
+  `e2e/tests/token-expiry-topology-badges.spec.ts`, `e2e/tests/agent-identity-token-refresh.spec.ts`.
+
+See [`agent-identity-test-plan.md`](agent-identity-test-plan.md) for the full identity coverage map.

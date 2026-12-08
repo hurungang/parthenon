@@ -11,6 +11,12 @@ Authentication is built on a provider-agnostic OIDC foundation that supports any
 
 Parthenon runs in one of two **tenancy modes** (see [Multi-Tenancy](multi-tenancy.md)). The platform itself operates as the **root tenant** (workspace address `root`): platform staff are members of the root tenant holding platform roles, and the super-admin break-glass account signs in at the root workspace. When multi-tenancy is disabled (the default), the deployment behaves exactly like the root tenant's workspace with no visible tenant concept. When enabled, roles, permission sets, and the resource-type manifest become tenant-owned: every grant — including wildcards such as `*::*` — applies strictly within the session's tenant, and no cross-tenant roles exist. Platform-level tenant-management and license-management resource types are registered in both the backend and frontend manifests and are granted only by platform roles in the root tenant; platform modules are visible only in root-tenant platform-role sessions. In addition to OIDC sign-in, the platform issues owner accounts with email + password (used for self-serve tenant registration), independent of any identity provider.
 
+The human identity model, the user identity provider, and the super-admin break-glass account are unchanged by the availability of built-in agent identities: the identity kinds affect only how agent principals are established, never how people sign in.
+
+## Platform Data Protection Guarantee
+
+Parthenon guarantees that every tenant secret — MCP server and session credentials and OAuth client secrets, model and decision-model provider keys, identity-provider client secrets, agent identity tokens, and notification channel credentials — is unreadable at rest without a protection key held outside the database, readable only for the tenant and record that own it, renewable without downtime, and evidenced by a repeatable audit. No secret reaches a browser, an agent prompt, or an execution log, and every credential surface reports only whether a value is configured. User passwords are not covered by this mechanism: they remain one-way hashed and unrecoverable by the platform or its operators. The full guarantee, its evidence, and the operator's custody and renewal duties are documented in [Secret Protection](secret-protection.md).
+
 ## Who Uses It
 
 - Enterprise Admins: Configure roles, permissions, user tags, user groups, and identity provider integration
@@ -22,6 +28,8 @@ Parthenon runs in one of two **tenancy modes** (see [Multi-Tenancy](multi-tenanc
 ## What It Does
 - Supports OIDC-based authentication with any OIDC-compliant identity provider (not limited to Keycloak or Azure EntraID)
 - Decouples user identity from agent identity, allowing each to point to an independent OIDC provider
+- Supports two kinds of agent identity: provider-backed OIDC principals and built-in identities that need no identity provider at all, with the same permission model (see [Agent Identity](agent-identity.md))
+- Guarantees that every tenant secret is unreadable without a key held outside the database, tenant- and record-bound, renewable, and never returned to a client — only its configured state is shown (see [Secret Protection](secret-protection.md))
 - Provides a built-in super admin account that authenticates independently of OIDC, guaranteeing administrative access for bootstrap and disaster recovery
 - Enables operators to configure and manage OIDC identity providers through a web UI in the system config module, with all settings persisted to the database
 - Allows operators to test OIDC provider connectivity and attempt a test login from the UI before committing configuration changes
@@ -46,7 +54,9 @@ Parthenon runs in one of two **tenancy modes** (see [Multi-Tenancy](multi-tenanc
 - **OIDC Integration**: Connecting to an external identity provider for authentication. The platform supports any OIDC-compliant provider (not just Keycloak or Azure EntraID). User and agent identity providers are configured independently through the UI.
 - **Super Admin**: A platform-internal administrative account that authenticates independently of any OIDC provider. Credentials are sourced from the config system with environment variable override. The super admin can be enabled or disabled, and provides guaranteed administrative access for bootstrap and disaster recovery. When multi-tenancy is enabled, the super-admin break-glass sign-in is available at the root workspace; day-to-day platform operations are performed by root-tenant members holding platform roles.
 - **User Identity Provider**: The OIDC identity provider that authenticates human users. Configured independently from the agent identity provider.
-- **Agent Identity Provider**: The OIDC identity provider that authenticates agent principals. Can be the same as or different from the user identity provider, enabling segregation of human and machine identity domains.
+- **Provider-Backed Agent Identity**: An agent identity that is a first-class OIDC principal in the tenant's own identity provider, holding provider-issued credentials so it can authenticate through to the tenant's MCP servers and third-party APIs. This is the external-authentication path (bring your own identity provider).
+- **Built-in Agent Identity**: An agent identity created and managed entirely inside Parthenon, holding no credentials and never expiring. It is an internal authorization principal with full permission parity that cannot authenticate to systems requiring per-identity credentials. It lets a tenant with no identity provider configured create identities and run agents immediately. See [Agent Identity](agent-identity.md).
+- **Agent Identity Provider**: The OIDC identity provider that authenticates agent principals. Can be the same as or different from the user identity provider, enabling segregation of human and machine identity domains. Configuring one is optional for agent readiness, because built-in identities need no provider.
 - **Database-Backed OIDC Configuration**: All OIDC provider settings (issuer URL, client ID, client secret, scopes, claims mapping) are persisted in the database and managed through the system config UI, replacing static YAML files as the source of truth.
 - **OIDC Provider Testing**: Operators can validate provider reachability and client credentials (test connection) and attempt a full OIDC login flow (test login) from the system config UI before committing changes.
 - **Role Management**: Assigning and managing user and agent roles
@@ -200,6 +210,8 @@ Management performed through conversation (the [Control Center Assistant](contro
 
 ## Acceptance Criteria
 - Users and agents authenticate via OIDC and are assigned correct roles
+- Agent identity can also be established without an identity provider (built-in identities) under the same permission enforcement, while human sign-in, the user identity provider, and the super-admin break-glass account are unchanged
+- Every tenant secret is unreadable at rest, tenant-bound, and observable only as configured / not-configured on every credential surface
 - Permissions are enforced for all actions in the Web UI
 - Setup wizard guides through initial configuration and identity provider setup
 - Admins can manage roles, permissions, user tags, user groups, and user policies from the UI

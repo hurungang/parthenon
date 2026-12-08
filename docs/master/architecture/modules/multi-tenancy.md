@@ -9,7 +9,7 @@ Multi-tenancy turns the single-tenant deployment into a shared platform serving 
 - **Control Center is the sole database gateway** — every read and write (including quota usage counting) passes through tenant-scoped repositories; no other service touches the database.
 - **Read-only propagation** — Agent Runtime and Communication Hub receive a signed, immutable tenant context over the existing mTLS channels; no new trust paths.
 - **Strict tenant isolation (fail-closed)** — signed `X-Internal-Tenant-*` headers are **mandatory** on every `/api/v1/internal/*` data-plane hop; missing, stale, or invalidly signed requests are rejected with 401 before any handler or DB access (no verify-if-present). When the tenancy switch is off, every context (request, internal, scheduler, seeder) resolves to the root tenant — never tenant-less.
-- **Quota governance** — license tiers (free / team / enterprise) with limits enforced only in Control Center; over-quota actions are refused there and never dispatched.
+- **Quota governance** — license tiers (free / team / enterprise) with limits enforced only in Control Center across four dimensions: users, agent types, built-in agent identities, and monthly executions. Each tier carries one editable default limit set; a new tenant is seeded from its tier; and an effective limit is the tenant override falling back to the tier default. Over-quota actions are refused there and never dispatched.
 
 ### Strict Tenant Isolation
 
@@ -20,6 +20,7 @@ The isolation properties below are **as-built** cross-cutting invariants; they a
 - **Signing origin** — **Control Center is the only signing origin** for internal calls. CH and AR are **forward-only receivers**: they verify and forward received tenant headers but never sign new ones. The WS chat path in CH mints per-call signatures from its already-verified tenant context (bound from the token's tenant claim).
 - **Retired concepts** — the NULL-tenant "shared slot" on the data plane (shared data types, NULL-tenant seeded skills, shared recipient groups) and the platform-wide MCP tool registry no longer exist. All legacy NULL-tenant rows were adopted into the root tenant by an idempotent data migration; `tenant_id` is NOT NULL on data-plane tables and NULL tenant at dispatch/creation is a hard error.
 - **Login/identity plane (strict)** — per-tenant IdP resolution uses the tenant's **own slot only** (no shared/root fallback chain); with tenancy OFF, providers resolve from the root slot. Vendor interactions go through the Control Center decision provider abstraction (multi-vendor client factory), so decision-provider backends are tenant-resolved, not hard-wired.
+- **Secrets are tenant-bound** — every stored credential is a tenant- and record-bound envelope decrypted only in Control Center (see [Secret Protection & Key Custody](../security/secret-protection.md)). Data adoption re-protects adopted rows with the adopting tenant's key generation and binding, so ciphertext never carries another tenant's binding forward.
 
 ## Tenant Resolution and Token Validation
 
@@ -99,7 +100,7 @@ flowchart TB
         MEM[Members · Roles · OIDC Config<br/>shared modules, tenant-scoped]
     end
     PACCT[Owner Platform Account<br/>platform-issued email + password]
-    LIC[Licensing Service<br/>free / team / enterprise]
+    LIC[Licensing Service<br/>tier defaults · tenant overrides]
     QUOTA[Quota Usage Tracking<br/>calendar-month buckets per tenant]
     DB[(PostgreSQL<br/>CC-only)]
 
@@ -114,7 +115,11 @@ flowchart TB
 
 ## Self-Serve Registration and Licensing
 
-The public registration endpoint group (the only unauthenticated group, active only with the tenancy switch on, with basic throttling) atomically creates the tenant, the owner's platform-issued account, and the tenant root membership. Duplicate emails and users who already own a tenant (one owned tenant per user) are rejected with clear messages and no partial data. Quota gates sit at three existing integration points: auth middleware/request dependencies, tenant APIs (user invitation, agent type creation), and execution submission — including the scheduler, which consults quota at dispatch time. Blocked actions return structured feedback (tier / limit / usage / upgrade path); quota-exhaustion events are audited and OTEL-attributed, visible to the platform admin.
+The public registration endpoint group (the only unauthenticated group, active only with the tenancy switch on, with basic throttling) atomically creates the tenant, the owner's platform-issued account, and the tenant root membership. Duplicate emails and users who already own a tenant (one owned tenant per user) are rejected with clear messages and no partial data.
+
+Provisioning also seeds an **explicit licence derived from the tenant's tier** (default free), so a new tenant has usable limits immediately and no manual licensing step is required. Plan limits are data, not constants: each tier's default set covers users, agent types, monthly executions and built-in agent identities, and an effective limit resolves as **tenant override → tier default**, with a platform-admin console that edits both. Editing a tier default applies to tenants created afterwards and to dimensions a licence does not override; explicit tenant values are never rewritten, and licence history keeps supersede semantics.
+
+Quota gates sit at three existing integration points: auth middleware/request dependencies, tenant APIs (user invitation, agent-type creation, built-in identity creation), and execution submission — including the scheduler, which consults quota at dispatch time. Blocked actions return structured feedback (tier / limit / usage / upgrade path); quota-exhaustion events are audited and OTEL-attributed, visible to the platform admin, and one exhausted dimension never blocks unrelated actions.
 
 ## Integration Summary
 
@@ -130,5 +135,7 @@ The public registration endpoint group (the only unauthenticated group, active o
 | MCP API keys | Issued per tenant; validation binds the session to that tenant |
 | Third-party clients | Clients and their credentials (`secret` / `publishable`) are tenant-scoped under strict isolation: created, validated, and resolved within the owning tenant, never reaching another tenant's agent types or resources |
 | A2A messaging | Broker never routes across tenants; pairs must share the tenant context |
-| Quota | Single decision point in CC; scheduler consults at dispatch; usage never refunded |
+| Quota | Single decision point in CC; four dimensions (users · agent types · built-in identities · monthly executions); scheduler consults at dispatch; usage never refunded |
+| Licence resolution | Tenant override → tier default; new tenants seeded from their tier; defaults editable, explicit tenant values never rewritten |
+| Stored secrets | Tenant- and record-bound envelopes, decrypted only in CC; adoption re-protects with the adopting tenant's key generation |
 | Observability | Tenant attribution on all traces, logs, and audit events; cross-tenant attempts are security events |

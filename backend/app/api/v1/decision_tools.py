@@ -11,8 +11,9 @@ structured "no System One model configured" error is returned otherwise.
 """
 import logging
 import uuid
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 
 from app.api.deps import require_permission
@@ -135,20 +136,54 @@ def _apply_model_identity(
     return read
 
 
+def _input_drift(tool: Any) -> dict[str, Any] | None:
+    """Report whether the referenced input data type drifted since save.
+
+    Returns None when the tool is in sync or no signature was captured
+    (pre-migration rows are not nagged).
+    """
+    from app.services.system_one.decision_contract import (
+        diff_input_signature,
+        input_signature,
+    )
+
+    input_type = getattr(tool, "input_data_type", None)
+    if input_type is None:
+        return None
+    return diff_input_signature(
+        getattr(tool, "input_signature", None),
+        input_signature(input_type.fields),
+    )
+
+
+def _to_read(tool: Any, identity: dict) -> DecisionToolRead:
+    read = DecisionToolRead.model_validate(tool)
+    read.input_drift = _input_drift(tool)
+    return _apply_model_identity(read, identity)
+
+
+async def _stamp_agents_using_tool(db: Any, tool_id: uuid.UUID) -> None:
+    """Expire the plans of every agent that reaches this decision tool.
+
+    Decision tools are reached through a skill binding (virtual uuid5 tool id),
+    which an agent gets directly, through a role grant, or through a SOP step.
+    Stamping only marks plans stale — nothing is regenerated automatically.
+    """
+    from app.services.agents.config_change_service import AgentConfigChangeService
+
+    await AgentConfigChangeService.mark_decision_tool_changed(db, tool_id)
+
+
 @DecisionToolsRouter.get("", response_model=list[DecisionToolRead])
 async def list_decision_tools(
     request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_SYSTEM_DECISION_TOOLS, "read")),
-    status_filter: str | None = Query(default=None, alias="status"),
 ) -> list[DecisionToolRead]:
-    """List decision tools within the caller's tenant, filterable by status."""
-    tools = await _service.list(db, _tenant_id(request), status=status_filter)
+    """List decision tools within the caller's tenant."""
+    tools = await _service.list(db, _tenant_id(request))
     identity = await _model_identity_map(db, tools)
-    return [
-        _apply_model_identity(DecisionToolRead.model_validate(t), identity)
-        for t in tools
-    ]
+    return [_to_read(t, identity) for t in tools]
 
 
 @DecisionToolsRouter.get("/enabled-models", response_model=list[DecisionEnabledModelRead])
@@ -196,7 +231,7 @@ async def create_decision_tool(
     except DecisionToolValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.errors)
     identity = await _model_identity_map(db, [tool])
-    return _apply_model_identity(DecisionToolRead.model_validate(tool), identity)
+    return _to_read(tool, identity)
 
 
 @DecisionToolsRouter.post(
@@ -273,7 +308,7 @@ async def get_decision_tool(
     if not tool:
         raise HTTPException(status_code=404, detail="Decision tool not found")
     identity = await _model_identity_map(db, [tool])
-    return _apply_model_identity(DecisionToolRead.model_validate(tool), identity)
+    return _to_read(tool, identity)
 
 
 @DecisionToolsRouter.put("/{tool_id}", response_model=DecisionToolRead)
@@ -284,14 +319,20 @@ async def update_decision_tool(
     db: DbSession,
     _: dict = Depends(require_permission(RT_SYSTEM_DECISION_TOOLS, "update")),
 ) -> DecisionToolRead:
-    """Update the definition; re-validates and regenerates the stored
-    description."""
+    """Update the definition; re-validates, regenerates the stored description
+    and refreshes the saved answer contract.
+
+    Every agent that reaches this tool through a skill binding has its
+    authored plans marked stale — a contract change must never leave a stale
+    plan silently in service.
+    """
     try:
         tool = await _service.update(db, tool_id, body, _tenant_id(request))
     except DecisionToolValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.errors)
+    await _stamp_agents_using_tool(db, tool.id)
     identity = await _model_identity_map(db, [tool])
-    return _apply_model_identity(DecisionToolRead.model_validate(tool), identity)
+    return _to_read(tool, identity)
 
 
 @DecisionToolsRouter.delete("/{tool_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -301,7 +342,12 @@ async def delete_decision_tool(
     db: DbSession,
     _: dict = Depends(require_permission(RT_SYSTEM_DECISION_TOOLS, "delete")),
 ) -> None:
-    """Remove a decision tool and its questions (results are cascade-deleted)."""
+    """Remove a decision tool and its questions (results are cascade-deleted).
+
+    Agents that used the tool are stamped BEFORE deletion, so their plans go
+    stale instead of silently referencing a tool that no longer exists.
+    """
+    await _stamp_agents_using_tool(db, tool_id)
     try:
         await _service.delete(db, tool_id, _tenant_id(request))
     except DecisionToolValidationError as exc:

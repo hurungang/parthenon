@@ -21,6 +21,7 @@ def _make_channel(channel_type=ChannelType.TEAMS_WEBHOOK, is_active=True):
     """Create a mock NotificationChannel ORM object."""
     ch = MagicMock()
     ch.id = uuid.uuid4()
+    ch.tenant_id = None
     ch.channel_type = channel_type
     ch.is_active = is_active
     ch.name = f"{channel_type.value}-channel"
@@ -309,14 +310,15 @@ class TestLoadDecryptedProperties:
     async def test_returns_decrypted_dict(self):
         """Properties are decrypted and returned as a plain string dict."""
         prop = MagicMock()
+        prop.id = uuid.uuid4()
         prop.key = "smtp_host"
         prop.encrypted_value = "ciphertext"
 
         svc, mock_repo, _, mock_vault = _make_service_with_mocks()
         mock_repo.get_channel_properties = AsyncMock(return_value=[prop])
-        mock_vault.decrypt = MagicMock(return_value="mail.example.com")
+        mock_vault.decrypt_scoped = AsyncMock(return_value="mail.example.com")
 
-        result = await svc._load_decrypted_properties(uuid.uuid4())
+        result = await svc._load_decrypted_properties(_make_channel())
 
         assert result == {"smtp_host": "mail.example.com"}
 
@@ -324,14 +326,15 @@ class TestLoadDecryptedProperties:
     async def test_decrypt_error_falls_back_to_empty_string(self):
         """If decryption fails for a property, its value is replaced with empty string."""
         prop = MagicMock()
+        prop.id = uuid.uuid4()
         prop.key = "api_key"
         prop.encrypted_value = "bad-ciphertext"
 
         svc, mock_repo, _, mock_vault = _make_service_with_mocks()
         mock_repo.get_channel_properties = AsyncMock(return_value=[prop])
-        mock_vault.decrypt = MagicMock(side_effect=Exception("Decryption error"))
+        mock_vault.decrypt_scoped = AsyncMock(side_effect=Exception("Decryption error"))
 
-        result = await svc._load_decrypted_properties(uuid.uuid4())
+        result = await svc._load_decrypted_properties(_make_channel())
 
         assert result == {"api_key": ""}
 
@@ -341,6 +344,6 @@ class TestLoadDecryptedProperties:
         svc, mock_repo, _, _ = _make_service_with_mocks()
         mock_repo.get_channel_properties = AsyncMock(return_value=[])
 
-        result = await svc._load_decrypted_properties(uuid.uuid4())
+        result = await svc._load_decrypted_properties(_make_channel())
 
         assert result == {}

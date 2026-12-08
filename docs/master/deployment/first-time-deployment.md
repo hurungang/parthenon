@@ -46,6 +46,8 @@ Run the migration using the `alembic upgrade head` command. Verify that the `ale
 
 The Platform API will refuse to start if it cannot reach the database with the expected schema.
 
+The migration chain also creates and seeds the three commercial licence tiers (free / team / enterprise) with their default user, agent-type, monthly-execution and built-in-identity limits. Verify `license_tier_defaults` has exactly three rows after the upgrade; a missing tier falls back to built-in application defaults but loses the platform console's editable source of truth. No separate seeding command is required.
+
 ---
 
 ## Step 4 — Prepare Identity Provider Dependencies
@@ -82,6 +84,7 @@ For sensitive values (all variables marked **secret** in the reference), use:
 - **Kubernetes**: Kubernetes Secrets referenced by the `secrets.yaml` Helm template
 
 Pay special attention to:
+- **`CREDENTIAL_VAULT_KEY`, `CREDENTIAL_VAULT_KEY_ID`, `ENVIRONMENT`** — mandatory before the first Control Center start. Generate a fresh, full-length, high-entropy master key, store it in the deployment secret store (never a committed values file or a log), assign a key identifier, and set `ENVIRONMENT=production` in production. Production refuses a placeholder or weak key at startup. Present the **identical** key and identifier to every Control Center replica; the setup tool's certificate step needs the same key because it seals the CA private key. Do **not** place any key variable on Agent Runtime or Communication Hub — they hold no key material.
 - **`SUPER_ADMIN_ENABLED`, `SUPER_ADMIN_USERNAME`, `SUPER_ADMIN_PASSWORD_HASH`** — required for the super admin bootstrap login path. Set `SUPER_ADMIN_ENABLED=true` during initial deployment, then set to `false` after OIDC is verified working. `SUPER_ADMIN_PASSWORD_HASH` must be a pre-computed Argon2id or bcrypt hash — never set a plaintext password. Generate with: `python -m app.cli hash-password`.
 - **`OIDC_*` variables** — **Migration only.** All `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_PROVIDER_URL`, `OIDC_REALM`, `OIDC_AUDIENCE`, `IDENTITY_PROVIDER_TYPE`, and `OIDC_AGENT_CLIENT_PREFIX` variables are only read during the one-time `config/identity.yaml` → DB migration. They are ignored at runtime after the migration completes. New deployments that have never used `config/identity.yaml` do not need any `OIDC_*` variables — OIDC providers are configured via the System Config UI.
 - `MCP_HUB_CREDENTIAL_ENCRYPTION_KEY` — must be set before the first MCP session is created; changing this key after credentials are stored requires re-encrypting all stored credentials
@@ -162,6 +165,7 @@ Start backend services in the following strict order. Each service must reach a 
    - **Configuration source logging** is emitted for every infrastructure connection (e.g., `config: database_host resolved from env var POSTGRES_HOST` or `config: database_host resolved from YAML`)
    - **Super admin credentials seeded** — if `SUPER_ADMIN_ENABLED=true`, the log should show "Super admin credentials seeded" confirming the `super_admin_credentials` table is populated
    - **OIDC Provider Registry initialized** — the log should show "OIDC Provider Registry initialized" with either discovered providers from the database or an empty cache
+   - **External key accepted** — no placeholder/weak-key warning and no refusal; in production the build will not serve traffic with an unsafe key
    - The log does **NOT** contain `KEYCLOAK_ADMIN` or any admin credential reference
 
    If the startup log shows a validation failure for any infrastructure dependency (PostgreSQL, Keycloak, Redis), resolve the configuration issue before proceeding — do NOT revert to the old auto-provisioning behaviour.

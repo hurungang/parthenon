@@ -28,6 +28,8 @@ from app.db.models.tenant_membership import (
     TenantUserMembershipStatus,
 )
 from app.services.tenancy.default_tenant_roles import assign_tenant_system_admin_role
+from app.services.tenancy.licensing_service import get_tenant_licensing_service
+from app.db.models.tenant_license import LicenseTier
 from app.services.tenancy.tenant_service import (
     TenantService,
     TenantServiceError,
@@ -61,8 +63,14 @@ class TenantProvisioningService:
         admin_contact_name: str | None = None,
         admin_contact_email: str | None = None,
         actor_id: uuid.UUID | None = None,
+        license_tier: LicenseTier = LicenseTier.free,
     ) -> Tenant:
-        """Create a pending-onboarding tenant with *admin_user_id* as first admin."""
+        """Create a pending-onboarding tenant with *admin_user_id* as first admin.
+
+        The tenant immediately receives an explicit active license populated
+        from the current plan defaults for *license_tier*, so its limits are
+        directly editable afterwards.
+        """
         tenant = await self._tenants.create(
             db,
             name=name,
@@ -94,6 +102,13 @@ class TenantProvisioningService:
         # seeded tenant RBAC covers them too (idempotent; the default
         # roles themselves were seeded by TenantService.create above).
         await assign_tenant_system_admin_role(db, tenant.id, admin_user_id)
+        await get_tenant_licensing_service().assign_tier_default_license(
+            db,
+            tenant.id,
+            license_tier,
+            actor_id=actor_id,
+            actor_type=TenantAuditActorType.system,
+        )
         logger.info(
             "Tenant provisioned: slug=%s first_admin=user:%s", tenant.slug, admin_user_id
         )

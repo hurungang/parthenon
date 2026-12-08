@@ -109,7 +109,7 @@ class TestProviderCrudLifecycle:
                 )
             ).scalar_one()
             _, plaintext = await SystemOneProviderConfigService().get_active_provider_by_config(
-                row
+                row, session
             )
         assert plaintext == PROVIDER_PAYLOAD["api_key"]
 
@@ -142,7 +142,7 @@ class TestProviderCrudLifecycle:
                 )
             ).scalar_one()
             _, plaintext = await SystemOneProviderConfigService().get_active_provider_by_config(
-                row
+                row, session
             )
         assert plaintext == "sk-brand-new-key-9876543210"
 

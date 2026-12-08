@@ -3550,6 +3550,7 @@ class AgentRuntimeExecutor:
                 model_config,
                 local_messages,
                 tool_definitions or None,
+                db=db,
             )
 
             response_text = ModelBindingLayer.extract_text(raw_response, model_config.provider_type)
@@ -4848,7 +4849,20 @@ class AgentRuntimeExecutor:
                     _ak: str | None = None
                     if _mc and _mc.encrypted_api_key:
                         try:
-                            _ak = json.loads(_gv().decrypt(_mc.encrypted_api_key)).get("api_key")
+                            from app.core.secret_registry import build_secret_context
+
+                            _ak = json.loads(
+                                await _gv().decrypt_scoped(
+                                    _mc.encrypted_api_key,
+                                    build_secret_context(
+                                        "model_configs",
+                                        "encrypted_api_key",
+                                        _mc.id,
+                                        _mc.tenant_id,
+                                    ),
+                                    db,
+                                )
+                            ).get("api_key")
                         except Exception:
                             pass
                     _pk = (
@@ -5152,8 +5166,21 @@ class AgentRuntimeExecutor:
                     _api_key: str | None = None
                     if model_config.encrypted_api_key:
                         try:
+                            from app.core.secret_registry import build_secret_context
+
                             _vault = _get_vault()
-                            _creds = json.loads(_vault.decrypt(model_config.encrypted_api_key))
+                            _creds = json.loads(
+                                await _vault.decrypt_scoped(
+                                    model_config.encrypted_api_key,
+                                    build_secret_context(
+                                        "model_configs",
+                                        "encrypted_api_key",
+                                        model_config.id,
+                                        model_config.tenant_id,
+                                    ),
+                                    db,
+                                )
+                            )
                             _api_key = _creds.get("api_key")
                         except Exception as _key_exc:
                             logger.warning(
@@ -5840,8 +5867,19 @@ class AgentRuntimeExecutor:
                 logger.debug("AgentIdentity %s has no access_token", identity.id)
                 return None
 
+            from app.core.secret_registry import build_secret_context
+
             vault = get_vault()
-            decrypted = vault.decrypt(identity.access_token)
+            decrypted = await vault.decrypt_scoped(
+                identity.access_token,
+                build_secret_context(
+                    "agent_identities",
+                    "access_token",
+                    identity.id,
+                    identity.tenant_id,
+                ),
+                db,
+            )
             return decrypted
         except Exception as exc:
             logger.warning("Failed to retrieve agent identity JWT: %s", exc)

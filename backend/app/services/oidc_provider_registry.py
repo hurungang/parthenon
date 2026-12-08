@@ -216,7 +216,7 @@ class OIDCProviderRegistry:
                 tenant_key = off_tenant_key
             self._providers[(tenant_key, row.provider_scope)] = _CachedProvider(
                 config=row,
-                decrypted_secret=_decrypt_if_present(row.encrypted_client_secret),
+                decrypted_secret=await _decrypt_if_present(row, db),
             )
         self._initialized = True
         logger.info(
@@ -270,7 +270,7 @@ class OIDCProviderRegistry:
                 tenant_key = off_tenant_key
             self._providers[(tenant_key, scope)] = _CachedProvider(
                 config=row,
-                decrypted_secret=_decrypt_if_present(row.encrypted_client_secret),
+                decrypted_secret=await _decrypt_if_present(row, db),
             )
             logger.info(
                 "OIDCProviderRegistry: reloaded provider scope=%s tenant=%s",
@@ -563,8 +563,25 @@ class OIDCProviderRegistry:
 # ── Helpers ────────────────────────────────────────────────────────────────
 
 
-def _decrypt_if_present(encrypted: Optional[str]) -> Optional[str]:
-    """Decrypt a stored secret, returning ``None`` if the value is ``None``."""
+async def _decrypt_if_present(row, db: AsyncSession) -> Optional[str]:
+    """Decrypt a provider row's stored client secret bound to that row.
+
+    Control Center only: the AAD context is the row's tenant (platform scope
+    when NULL), the location and the provider id. Returns ``None`` when the
+    row has no secret.
+    """
+    encrypted = getattr(row, "encrypted_client_secret", None)
     if not encrypted:
         return None
-    return get_vault().decrypt(encrypted)
+    from app.core.secret_registry import build_secret_context
+
+    return await get_vault().decrypt_scoped(
+        encrypted,
+        build_secret_context(
+            "identity_provider_configs",
+            "encrypted_client_secret",
+            row.id,
+            getattr(row, "tenant_id", None),
+        ),
+        db,
+    )

@@ -13,6 +13,8 @@ Parthenon monitoring is layered: **metrics** are what each service emits, **dash
 | [monitoring-alerts.md](monitoring-alerts.md) | Alert names, conditions, severities, and first actions |
 | [monitoring-tenancy.md](monitoring-tenancy.md) | Tenancy metrics and OTEL dimensions, tenancy alerts, and isolation-boundary dashboard/alerts/metrics |
 
+Secret Protection and built-in agent identity signals are catalogued under their subject areas below; their alerts and runbooks are linked from the same page.
+
 ---
 
 ## Where to Start
@@ -24,6 +26,8 @@ Parthenon monitoring is layered: **metrics** are what each service emits, **dash
 | When does it page, at what severity, and what is the first action? | [monitoring-alerts.md](monitoring-alerts.md) |
 | Why are tenant signals missing? | [monitoring-tenancy.md](monitoring-tenancy.md) — they exist only while `multi_tenancy_enabled` is on |
 | Which log event backs a log-derived series? | [logging.md](logging.md) and its topic pages |
+| Are stored secrets protected, and is a rotation or backfill finished? | Secret Protection in [monitoring-metrics.md](monitoring-metrics.md), [monitoring-alerts.md](monitoring-alerts.md), [monitoring-dashboards.md](monitoring-dashboards.md), then [runbooks/secret-protection-failure.md](runbooks/secret-protection-failure.md) |
+| Why is a tenant being refused a built-in identity, and is that a licence or a plan default? | Tenancy metrics and quota notes in [monitoring-tenancy.md](monitoring-tenancy.md), then [runbooks/builtin-agent-identity.md](runbooks/builtin-agent-identity.md) |
 | A service will not start, or restarts repeatedly | [README.md](README.md) health targets, then the startup-validation alert in [monitoring-alerts.md](monitoring-alerts.md) |
 
 ---
@@ -79,3 +83,20 @@ Resume metrics, the dashboard panel group, and the resume alert table → [monit
 ### Service Segregation Boundary Enforcement
 
 Boundary dashboard panels, trust alerts, and boundary metrics → [monitoring-tenancy.md](monitoring-tenancy.md).
+
+### Secret Protection
+
+Protection and key-custody metrics, dashboard, alerts, and the operator runbook:
+
+- Metrics and label rule → [monitoring-metrics.md](monitoring-metrics.md) (Secret Protection & Key Custody)
+- Dashboard → [monitoring-dashboards.md](monitoring-dashboards.md) (Secret Protection)
+- Alerts → [monitoring-alerts.md](monitoring-alerts.md) (Secret Protection Alerts)
+- Runbook → [runbooks/secret-protection-failure.md](runbooks/secret-protection-failure.md)
+
+These signals exist in Control Center only; Agent Runtime and Communication Hub hold no key material and emit no protection events.
+
+### Built-in Agent Identities
+
+Per-tenant built-in identity count/limit and quota refusals → [monitoring-tenancy.md](monitoring-tenancy.md) (metrics and alerts), the **Built-in Identities** panel group in [monitoring-dashboards.md](monitoring-dashboards.md), and [runbooks/builtin-agent-identity.md](runbooks/builtin-agent-identity.md).
+
+Token-health panels and totals are captioned "provider-backed identities only": built-in identities carry no token status and are excluded from counts and itemised lists, never shown as "unknown", "expiring", or "expired".

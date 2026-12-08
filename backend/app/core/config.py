@@ -144,6 +144,62 @@ class TelemetrySettings(BaseModel):
         return v.upper()
 
 
+class CredentialVaultKeyStrength(str, Enum):
+    """Safety classification of the configured credential-vault master key."""
+
+    #: No key configured at all.
+    missing = "missing"
+    #: A shipped/example/replace-me value — never acceptable in production.
+    placeholder = "placeholder"
+    #: Structurally present but below strength (short or trivially low entropy).
+    weak = "weak"
+    #: Structurally sound.
+    safe = "safe"
+
+
+#: Exact shipped defaults that must be treated as placeholders.
+_PLACEHOLDER_VAULT_KEYS: frozenset[str] = frozenset(
+    {"change-me-32-byte-key-for-aes256!"}
+)
+#: Substrings that mark a configured value as a placeholder.
+_PLACEHOLDER_KEY_MARKERS: tuple[str, ...] = (
+    "change-me",
+    "changeme",
+    "replace-me",
+    "placeholder",
+    "example-key",
+    "default-key",
+)
+
+
+def classify_credential_vault_key(
+    key: str | None,
+) -> CredentialVaultKeyStrength:
+    """Classify an external master-key value for startup safety.
+
+    Pure and value-free: accepts a raw configured value (``None`` allowed) and
+    returns only its :class:`CredentialVaultKeyStrength`. Phase 7 startup
+    validation consumes this so it can run against configuration objects that
+    do not expose the :class:`Settings` property (tests use simple stand-ins).
+    The key itself is never returned or logged.
+    """
+    if not key:
+        return CredentialVaultKeyStrength.missing
+    lowered = key.lower()
+    if key in _PLACEHOLDER_VAULT_KEYS or any(
+        marker in lowered for marker in _PLACEHOLDER_KEY_MARKERS
+    ):
+        return CredentialVaultKeyStrength.placeholder
+    encoded = key.encode("utf-8")
+    if len(encoded) < 32:
+        return CredentialVaultKeyStrength.weak
+    # Obvious low entropy: all-identical characters or a very small
+    # character alphabet (e.g. "aaaa...", "ababab...").
+    if len(set(encoded)) < 8:
+        return CredentialVaultKeyStrength.weak
+    return CredentialVaultKeyStrength.safe
+
+
 class _SparseYamlSource(YamlConfigSettingsSource):
     """YamlConfigSettingsSource that drops null/empty template placeholders.
 
@@ -285,6 +341,65 @@ class Settings(BaseSettings):
         if len(v.encode()) < 32:
             raise ValueError("credential_vault_key must be at least 32 bytes")
         return v
+
+    # Tenant secret envelope encryption (encrypt-tenant-secrets).
+    #: Identifier of the active external master-key generation. Recorded in
+    #: envelope ciphertext and in the wrapped-data-key rows.
+    credential_vault_key_id: str = Field(
+        default="primary",
+        description=(
+            "Identifier of the active external master-key (KEK) generation. "
+            "Recorded in secret envelopes and tenant_data_keys rows."
+        ),
+    )
+    #: Optional previous master key used only to unwrap/re-wrap data keys
+    #: during rotation. Never used for new encryption.
+    credential_vault_key_previous: str | None = Field(
+        default=None,
+        description=(
+            "Optional previous CREDENTIAL_VAULT_KEY value used only to unwrap "
+            "and re-wrap data keys while master-key rotation completes."
+        ),
+    )
+    #: Identifier of the previous master-key generation. Must match the
+    #: ``external_key_generation`` recorded in wrapped-key rows so they can be
+    #: unwrapped during rotation. Defaults to ``<key_id>-previous`` only when
+    #: the active identifier was never changed.
+    credential_vault_key_previous_id: str | None = Field(
+        default=None,
+        description=(
+            "Identifier of the previous master-key generation used while "
+            "rotating (matches tenant_data_keys.external_key_generation)."
+        ),
+    )
+    #: Conservative batch size for master-key re-wrap / data-key rotation work.
+    secret_rotation_batch_size: int = Field(
+        default=200,
+        ge=1,
+        description="Batch size for secret rotation (re-wrap / re-encrypt) work.",
+    )
+    #: Conservative batch size for legacy/plaintext -> envelope backfill work.
+    secret_backfill_batch_size: int = Field(
+        default=200,
+        ge=1,
+        description="Batch size for secret backfill (legacy -> envelope) work.",
+    )
+
+    @property
+    def credential_vault_key_strength(self) -> CredentialVaultKeyStrength:
+        """Classify the configured master key's safety (no refusal is enforced here).
+
+        Phase 7 startup validation consumes this: production refuses
+        ``missing`` / ``placeholder`` / ``weak``; non-production warns.
+        """
+        return classify_credential_vault_key(self.credential_vault_key)
+
+    @property
+    def credential_vault_key_is_safe(self) -> bool:
+        """True when the configured master key passes structural safety checks."""
+        return (
+            self.credential_vault_key_strength is CredentialVaultKeyStrength.safe
+        )
 
     # Bootstrap keys — Control Center reads these from env via the bootstrap endpoint.
     # Defined here so they appear in settings validation and startup logging.

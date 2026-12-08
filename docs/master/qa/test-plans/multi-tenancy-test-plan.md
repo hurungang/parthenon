@@ -115,3 +115,68 @@ Test files added (all verified present, all paths relative to repo root):
 - `backend/tests/db/test_tenant_adoption_migration.py` — runs the real Alembic chain from scratch on parthenon_test; `information_schema` NOT NULL verification, retired NULL-variant index checks, DB-level negative inserts, upgrade-twice idempotency, downgrade→replay
 
 E2E: N/A — backend-only change, no UI changes; the real-migration-chain integration suite provides the real-backend coverage.
+
+---
+
+## license-tier-defaults Update (2026-12)
+
+Tier limits became maintainable data instead of seeded constants. Three plan-default rows (free, team, enterprise)
+are the source for effective-limit resolution and tenant provisioning.
+
+**Behaviour deltas:**
+- `LicenseTierDefault` rows are seeded per tier (free 10 users / 5 agent types / 100 monthly executions / 5
+  built-in identities; team 50 / 50 / 5000 / 25; enterprise 500 / 500 / 50000 / 100). Editing one tier leaves the
+  other two untouched and rejects out-of-range values.
+- Effective resolution never silently falls to 0: no active licence → the free tier's defaults; an explicit licence
+  value wins; a null licence value → that tier's default; an explicit 0 stays 0.
+- Provisioning a new tenant writes an explicit, editable active licence filled from the requested tier's defaults.
+  Assigning a licence with omitted limits persists the tier defaults (including the built-in identity limit).
+- The tenant console prefills from the fetched defaults — no hard-coded presets remain.
+
+**Critical scenarios:**
+- **WHEN** the defaults are read for the first time **THEN** all three tiers are present with their seeded values.
+- **WHEN** a tier's defaults are edited **THEN** only that tier changes and existing explicit tenant overrides are
+  not rewritten.
+- **WHEN** an active licence omits a limit, or sets it to 0 **THEN** the effective limit is the tier default, or 0
+  respectively — an explicit zero is never treated as unset.
+- **WHEN** a tenant is provisioned on the team tier **THEN** the request carries the tier and the tenant starts with
+  team defaults.
+- **WHEN** the defaults migration has not been applied **THEN** a defaults read fails loudly rather than falling
+  back silently.
+- Concurrent default edits are last-write-wins and the audit event records previous and current values.
+
+**Test files (verified present):**
+- `backend/tests/test_tenant_licensing_quotas.py` — `TestLicenseTierDefaults` (seeding, single-tier edit, provision
+  from defaults, omitted-limit fill, explicit 0).
+- `backend/alembic/versions/c4d5e6f7a8b9_license_tier_defaults.py` — seeding + backfill migration
+  (followed by `d5e6f7a8b9c0_align_license_tier_defaults.py`).
+- `frontend/src/__tests__/TenantLicenseManagement.test.tsx` — licence dialog, built-in field, plan-defaults editor,
+  creation tier.
+- `frontend/src/__tests__/TenantManagementPage.test.tsx` — creation body and defaults mock.
+
+---
+
+## encrypt-tenant-secrets Update — Tenant Binding (2026-12)
+
+The protection guarantee is tenant-scoped, so it is a first-class isolation dimension. Full coverage lives in
+[`secret-protection-test-plan.md`](secret-protection-test-plan.md); the tenancy deltas are:
+
+- A secret encrypted for tenant A fails to decrypt under tenant B, another record, another column or another table,
+  with no fallback to plaintext and a secret-free security event recorded.
+- NULL-tenant/platform-scope rows decrypt only under the platform scope; tenancy-off and tenancy-on both hold.
+- Creating a tenant and adopting existing configuration re-protects adopted secrets under the adopting tenant's key
+  (idempotent), and the adopted integrations keep working.
+- Per-tenant key rotation touches only that tenant's values; every other tenant's rows and key generations remain
+  byte-identical and readable.
+- The isolation sweep covers the new key tables automatically: `tenant_data_keys` and `key_rotation_runs`
+  carry `tenant_id`, so they are included in the parametrized row-level cross-tenant probes (scoped `select`
+  sees only own rows), and the only accepted NULL-tenant key row is the platform-scope one.
+
+**Test files (verified present):**
+- `backend/tests/security/test_tenant_secret_boundary.py` — cross-tenant/record/column reuse, platform scope,
+  adoption re-protection.
+- `backend/tests/services/test_tenant_secret_reprotection.py` — adoption idempotency.
+- `backend/tests/services/test_secret_rotation.py` — per-tenant rotation with other tenants untouched.
+- `backend/tests/db/test_tenant_secret_encryption_schema.py` — key-table constraints and NULL-tenant platform key.
+- Regression: `backend/tests/integration/test_multitenant_auth_chain.py`,
+  `backend/tests/security/test_cross_tenant_isolation.py`, `backend/tests/integration/test_database_isolation.py`.

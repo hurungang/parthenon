@@ -55,6 +55,8 @@ def _mock_server(oauth_config=None, base_url="http://mcp.example.com"):
     server.id = uuid4()
     server.base_url = base_url
     server.oauth_config = oauth_config
+    server.encrypted_oauth_client_secret = None
+    server.tenant_id = None
     return server
 
 
@@ -430,8 +432,10 @@ def _callback_db(server=None):
 
 
 def _mock_vault_ctx():
-    """Patch context for get_vault that returns a stub encryptor."""
+    """Patch context for get_vault that returns a stub scoped façade."""
     vault = MagicMock()
+    vault.encrypt_scoped = AsyncMock(return_value="encrypted-blob")
+    vault.decrypt_scoped = AsyncMock(return_value="{}")
     vault.encrypt = MagicMock(return_value="encrypted-blob")
     return patch("app.core.credential_vault.get_vault", return_value=vault)
 

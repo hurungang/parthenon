@@ -86,3 +86,23 @@ Control Center persists the Software 3.0 script framework — the script registr
 | `retired` | Superseded by a newly authored plan; kept for history, never reopened |
 
 The optimizer persists the first three outcomes; `requires_fix` is set by Control Center when a fallback is attributed to the plan; `retired` records supersession.
+
+## What Expires an Authored Plan
+
+A plan is authored against the agent's composition, so a change to anything it composes **expires** that agent's plans rather than leaving a stale composition in service. Expiry is a stamp, never a regeneration: the operator re-authors explicitly.
+
+- **Composition changes** — skill and SOP edits, role-grant changes, data-type edits, and **decision tools** (create, update or delete of a tool the agent reaches). A data-type edit expires plans through every decision tool that consumes that type, even though those agents never reference the type directly, and refreshes those tools' generated descriptions.
+- **Fan-out reaches every route** — an agent is stamped whether it reaches the changed resource through a direct skill binding, a role grant, or a SOP step (direct binding or role-bound SOP).
+- **Effect on serving** — the implementation plan is stale, the optimized plan is not served, and compiled/invocable scripts are not advertised. The agent falls back to the model-driven base path; nothing re-optimizes unattended.
+
+```mermaid
+flowchart LR
+    CHG["Change to skill · SOP · data type ·<br/>role grant · decision tool"] --> FAN["Plan-expiry fan-out<br/>direct · role · SOP step"]
+    FAN --> STAMP["Stamp config-changed<br/>(Control Center)"]
+    STAMP --> STALE["Plan stale<br/>optimized plan not served"]
+    STALE --> SCRIPTS["Invokable scripts<br/>not advertised"]
+    STALE --> BASE["Model-driven base path"]
+    OP["Operator"] -->|"explicit re-author"| NEW[("New plan")]
+    NEW -->|"supersedes"| STALE
+```
+

@@ -46,6 +46,8 @@ export interface TenantCreate {
   admin_contact_name?: string | null
   admin_contact_email?: string | null
   admin_contact_role?: TenantRole
+  /** Optional tier whose plan defaults seed the tenant's active license (free default). */
+  license_tier?: LicenseTier
 }
 
 export interface TenantUpdate {
@@ -166,9 +168,12 @@ export async function deleteTenant(id: string, confirmSlug: string): Promise<voi
 
 export interface TenantLicenseWrite {
   tier: LicenseTier
-  max_users: number
-  max_agent_types: number
-  monthly_agent_executions: number
+  /** Omitted/null resolves from the tier's plan defaults (persisted as an override). */
+  max_users?: number | null
+  max_agent_types?: number | null
+  monthly_agent_executions?: number | null
+  /** Explicit 0 grants none; omitted resolves from the tier's plan defaults. */
+  max_builtin_agent_identities?: number | null
 }
 
 /** Assign or change the tenant license (supersedes the previous active). */
@@ -183,6 +188,43 @@ export async function assignTenantLicense(
 /** Remove the active license — the tenant falls back to the free tier. */
 export async function removeTenantLicense(id: string): Promise<void> {
   await apiClient.delete(`/platform/tenants/${id}/license`)
+}
+
+// ── License plan defaults (per tier) ───────────────────────────────────────
+
+/** Editable plan defaults for one license tier. */
+export interface LicenseTierDefault {
+  tier: LicenseTier
+  max_users: number
+  max_agent_types: number
+  monthly_agent_executions: number
+  max_builtin_agent_identities: number
+}
+
+export interface LicenseTierDefaultsResponse {
+  items: LicenseTierDefault[]
+}
+
+export type LicenseTierDefaultWrite = Omit<LicenseTierDefault, 'tier'>
+
+/** Read the plan defaults for every tier (free, team, enterprise). */
+export async function getLicenseTierDefaults(): Promise<LicenseTierDefaultsResponse> {
+  const resp = await apiClient.get<LicenseTierDefaultsResponse>(
+    '/platform/license-tier-defaults',
+  )
+  return resp.data
+}
+
+/** Update one tier's plan defaults (applies to future tenants and un-overridden limits). */
+export async function updateLicenseTierDefault(
+  tier: LicenseTier,
+  body: LicenseTierDefaultWrite,
+): Promise<LicenseTierDefault> {
+  const resp = await apiClient.put<LicenseTierDefault>(
+    `/platform/license-tier-defaults/${tier}`,
+    body,
+  )
+  return resp.data
 }
 
 // ── Platform settings ──────────────────────────────────────────────────────

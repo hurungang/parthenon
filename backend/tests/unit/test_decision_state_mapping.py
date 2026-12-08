@@ -37,29 +37,57 @@ from app.services.system_one.decision_tool_service import (
 class TestReadinessGate:
     def test_disabled_draft_without_types_saves_cleanly(self):
         # The exact payload the UI sends for a new draft: disabled, no
-        # types, no questions — must NOT raise.
-        _validate_readiness("my-tool", enabled=False,
-                            input_data_type_id=None, output_data_type_id=None)
+        # input type, no questions/contract — must NOT raise.
+        _validate_readiness(
+            "my-tool",
+            enabled=False,
+            input_data_type_id=None,
+            has_contract=False,
+        )
 
-    def test_enabled_with_both_types_passes(self):
-        _validate_readiness("my-tool", enabled=True,
-                            input_data_type_id=object(), output_data_type_id=object())
+    def test_enabled_with_input_type_and_contract_passes(self):
+        _validate_readiness(
+            "my-tool",
+            enabled=True,
+            input_data_type_id=object(),
+            has_contract=True,
+        )
 
-    def test_enabled_without_types_rejected_with_clear_error(self):
+    def test_enabled_without_requirements_rejected_with_clear_error(self):
         with pytest.raises(DecisionToolValidationError) as exc:
-            _validate_readiness("my-tool", enabled=True,
-                                input_data_type_id=None, output_data_type_id=None)
+            _validate_readiness(
+                "my-tool",
+                enabled=True,
+                input_data_type_id=None,
+                has_contract=False,
+            )
         msg = "; ".join(exc.value.errors)
         assert "my-tool" in msg
-        assert "input data type" in msg and "output data type" in msg
+        assert "input data type" in msg and "answer contract" in msg
         assert "disable" in msg  # actionable escape hatch
 
-    def test_enabled_with_only_output_type_names_the_missing_input(self):
+    def test_enabled_with_only_input_type_names_the_missing_contract(self):
         with pytest.raises(DecisionToolValidationError) as exc:
-            _validate_readiness("my-tool", enabled=True,
-                                input_data_type_id=None, output_data_type_id=object())
+            _validate_readiness(
+                "my-tool",
+                enabled=True,
+                input_data_type_id=object(),
+                has_contract=False,
+            )
         msg = "; ".join(exc.value.errors)
-        assert "input data type is required" in msg
+        assert "answer contract" in msg
+        assert "input data type" not in msg
+
+    def test_legacy_output_type_still_passes_readiness(self):
+        # Pre-change rows kept their answer keys through a retired output data
+        # type; they must stay ready until the contract is materialised.
+        _validate_readiness(
+            "my-tool",
+            enabled=True,
+            input_data_type_id=object(),
+            has_contract=False,
+            legacy_output_type=True,
+        )
 
 
 class TestCreateSchema:
@@ -79,6 +107,11 @@ class TestCreateSchema:
         payload = self._payload()
         payload.pop("questions")
         assert DecisionToolCreate(**payload).questions == []
+
+    def test_default_outcome_thresholds_are_confirm_02_act_06(self):
+        payload = DecisionToolCreate(**self._payload())
+        assert payload.confirm_threshold == 0.2
+        assert payload.act_threshold == 0.6
 
     def test_null_state_preset_accepted(self):
         assert DecisionToolCreate(**self._payload()).state_preset is None

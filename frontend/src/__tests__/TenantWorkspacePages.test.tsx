@@ -79,9 +79,11 @@ const usage = {
   max_users: 10,
   max_agent_types: 5,
   monthly_agent_executions: 100,
+  max_builtin_agent_identities: 5,
   users: 2,
   agent_types: 1,
   executions_this_month: 37,
+  builtin_agent_identities: 1,
 }
 
 // ── TenantSettingsPage ───────────────────────────────────────────────────────

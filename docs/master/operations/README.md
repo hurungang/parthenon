@@ -10,6 +10,7 @@ This section contains all operational reference material for running and maintai
 - All infrastructure bootstrap operations (realm creation, DB seeding, certificate issuance) are performed via the consolidated `setup` command, which is idempotent and safe to run repeatedly.
 - Startup validation runs on every service restart; if a service fails to start, check the startup validation log events to identify which dependency is unreachable.
 - **Multi-tenancy is opt-in**: `multi_tenancy_enabled` is a database platform setting (seeded `false`) — not an environment variable. The system tenant is the **root tenant** (workspace `root`); platform routes resolve the root-tenant binding and unbound platform requests fail closed with HTTP 403. A `no_access_to_workspace` 403 is a final authorization denial, not a re-auth loop.
+- **Built-in agent identities have no token status by design**: the token-health dashboard excludes them and the identity detail shows "not applicable", never "unknown"/"expired". Their operational signal is the per-tenant quota (count vs resolved limit, refusals), not credentials.
 - **Conversational turns are durable in Control Center**: the activity indicator and any paused confirmation survive restarts of CC, CH, or AR (nothing lives in Redis or in instance memory). The invariant to check first in any turn incident: *a turn shown as "waiting for your input" must be answerable, and an unanswerable turn must not be shown as waiting.*
 
 ---
@@ -23,7 +24,7 @@ Both reference areas are hubs: the hub holds the operator entry content, and eac
 | [logging.md](logging.md) | **Logging hub** — log levels, correlation fields, log locations and rotation, topic index |
 | [logging-platform.md](logging-platform.md) | Per-component event catalog; startup validation; configuration sources; setup tool; telemetry subsystem |
 | [logging-agents.md](logging-agents.md) | Agent Runtime session/permission/identity events; guardrail events and taxonomy |
-| [logging-security.md](logging-security.md) | Multi-tenancy events; super admin and OIDC identity; security guardrails; certificate lifecycle; internal API boundary |
+| [logging-security.md](logging-security.md) | Multi-tenancy events; quota-exhaustion audit event; super admin and OIDC identity; security guardrails; secret protection and key custody; certificate lifecycle; internal API boundary |
 | [logging-integrations.md](logging-integrations.md) | MCP demo app; API keys and their audit table; third-party client integration |
 | [logging-control-center-assistant.md](logging-control-center-assistant.md) | Assistant management tools, MCP OAuth plane, `cc` entity guards, seed, meta-tools, catalog anomalies |
 | [logging-conversation-turns.md](logging-conversation-turns.md) | Conversation turn lifecycle, interventions, activity/resume events, grep hints |
@@ -53,6 +54,8 @@ Both reference areas are hubs: the hub holds the operator entry content, and eac
 | **Super Admin & Auth Pipeline** | Auth pipeline tier distribution (super_admin, oidc_user, oidc_agent, public), super admin login success/failure rate, OIDC JWT validation failures by reason, auth pipeline latency per tier |
 | **Service Segregation Boundary Enforcement** | Allowed vs denied internal calls by caller type, top deny reasons, unknown caller and certificate mismatch trends, revocation health, internal auth latency, and system-tools unauthenticated rejects |
 | **Tenancy** | Tenant resolution outcomes and fail-closed rejections, cross-tenant attempt trends by surface, per-tenant OIDC validation failures, tenant lifecycle activity, per-tenant resource usage / noisy-neighbor share (emitted only while `multi_tenancy_enabled` is on) |
+| **Built-in Identities** (panel group on Tenancy) | Per-tenant built-in identity count vs resolved limit (licence or tier default), quota refusals over time, agent types bound to built-ins; token-health panels are captioned "provider-backed identities only" |
+| **Secret Protection** | Control Center only: coverage of envelope-protected rows, legacy/plaintext rows remaining, failures by tenant, key state and startup validation, rotation progress/stalled/failed, write-protection rate, verification history |
 | **Control Center Assistant** | Delegated `cc____` management-action volume by outcome, permission-denial rate by resource type, delete/out-of-scope rejections, tool latency p99, identity-resolution failures, MCP OAuth auth rejections, assistant seed health, turn watchdog/LLM timeouts, conversational iteration-limit stops, intervention approval/denial/timeout counts, WebSocket disconnect/heartbeat health, and catalog anomalies |
 | **Conversational Turn Resume** | Pause → resume funnel, resume success rate, orphaned vs genuinely terminal turns, claim contention, terminal resolutions by reason, checkpoint payload size/storage/purge, resume latency p99, reaper sweep health, activity staleness (all log-derived until counters ship) |
 
@@ -65,6 +68,10 @@ Control Center Assistant metrics, alerts, and the log-based fallbacks (most assi
 Conversational activity and resumable-turn metrics, alerts, and the log-derived series behind them are defined in [monitoring-metrics.md](monitoring-metrics.md) and [monitoring-alerts.md](monitoring-alerts.md) under Conversational Turn Resume.
 
 Boundary policy metrics and alerts for internal caller segregation are defined in [monitoring-tenancy.md](monitoring-tenancy.md) under Service Segregation Boundary Enforcement.
+
+Secret protection metrics, alerts, and the dashboard are defined in [monitoring-metrics.md](monitoring-metrics.md), [monitoring-alerts.md](monitoring-alerts.md) and [monitoring-dashboards.md](monitoring-dashboards.md) under Secret Protection.
+
+Built-in agent identity quota metrics and alerts are defined in [monitoring-tenancy.md](monitoring-tenancy.md); the token-health exclusion note is repeated in [monitoring-dashboards.md](monitoring-dashboards.md) and [monitoring.md](monitoring.md).
 
 ---
 
@@ -88,6 +95,10 @@ Multi-tenancy event prefixes (`tenant.resolution.*`, `tenant.claim.*`, `tenant.s
 Control Center Assistant events — `cc____` management-tool outcomes, `mcp.oauth.*`, `cc` entity guards, assistant seed, meta-tool dispatch, and catalog anomalies — are defined in [logging-control-center-assistant.md](logging-control-center-assistant.md); the conversation turn lifecycle is in [logging-conversation-turns.md](logging-conversation-turns.md).
 
 Conversation activity and resumable-turn events — activity upsert/hydration/touch, reaper and Terminal Resolver resolutions, pause recorded, checkpoint written/loaded/purged, claim acquired/refused, resume dispatched/de-duplicated, and terminal resolutions by reason — are defined in [logging-conversation-turns.md](logging-conversation-turns.md) under Conversation Activity and Resumable Turn Events.
+
+Secret-protection events — startup key validation, rotation/backfill/adoption failures, the `secret_rotation` audit event, and the never-log list — are Control Center-only (`backend/logs/control-center.log`) and defined in [logging-security.md](logging-security.md) under Secret Protection Log Events; the operator-captured rotation/backfill summaries are described there too.
+
+Built-in agent identity lifecycle lines (`Created built-in AgentIdentity …`, `Retired AgentIdentity …`, `Token refresh refused (kind): …`, `Quota exhausted: …`) and the wording rule for refusals are defined in [logging-agents.md](logging-agents.md) under Agent Identity Lifecycle and Refusal Log Lines.
 
 ---
 
@@ -136,7 +147,9 @@ Each operation logs structured events to stdout (see [logging-platform.md](loggi
 | Runbook | Trigger Symptoms |
 |---------|-----------------|
 | [oidc-token-failure.md](runbooks/oidc-token-failure.md) | All API endpoints return 401; logs show `JWT validation error` or `JWKS fetch failed` |
-| [mcp-credential-error.md](runbooks/mcp-credential-error.md) | MCP tool calls fail with auth errors; logs show `credential decryption failed` or `session not found` |
+| [mcp-credential-error.md](runbooks/mcp-credential-error.md) | MCP tool calls fail with auth errors; logs show `credential decryption failed` or `session not found`; first branch identifies a protection failure vs a genuine credential failure and a built-in identity principal |
+| [secret-protection-failure.md](runbooks/secret-protection-failure.md) | Secrets fail to decrypt after a restore or key change; one tenant's secrets fail; rotation stalled or failed; backfill partial; binding/tamper failure; placeholder key in production; startup key validation refused |
+| [builtin-agent-identity.md](runbooks/builtin-agent-identity.md) | A built-in identity cannot authenticate to a per-identity MCP server; binding refused at save time; structured quota refusal; delete blocked while referenced; post-provider re-point |
 | [passthrough-session.md](runbooks/passthrough-session.md) | Passthrough tool calls fail with 401; logs show `No agent JWT available for passthrough session`; JWT validation failure alert firing; agent identity list empty |
 | [agent-instance-limit.md](runbooks/agent-instance-limit.md) | New requests rejected with 429; logs show `max_instances reached for agent_type_id=<id>` |
 | [scheduling-job-stuck.md](runbooks/scheduling-job-stuck.md) | Scheduled job triggered but never completes; scheduler queue depth growing |

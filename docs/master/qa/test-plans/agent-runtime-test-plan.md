@@ -13,14 +13,21 @@
 - `allowed_identity_types` constraint persisted and enforced on assignment
 
 ### Agent Identity Management
-- Create `AgentIdentity` via OAuth sign-in flow (admin signs in to agent realm)
-- Read, update, delete `AgentIdentity` entities
-- Status transitions: `active`, `suspended`, `deprovisioned`
-- Reject deletion when any `AgentType` references the identity (409 Conflict)
+> Identity kinds, provider-free creation, quota, token-health exclusion and the full identity surface are
+> covered by [`agent-identity-test-plan.md`](agent-identity-test-plan.md). The runtime-side list below is
+> retained for token/realm plumbing that executes inside Agent Runtime paths.
+
+- Create `AgentIdentity` via OAuth sign-in flow (admin signs in to agent realm) — provider-backed kind only
+- Create a built-in identity with a name only, with no identity provider configured, and receive it token-free
+- Read, update, delete `AgentIdentity` entities; retire transitions to `deprovisioned`
+- Status transitions: `active`, `suspended`, `deprovisioned`; a deprovisioned identity cannot be newly bound
+- Reject deletion when any `AgentType` references the identity (409 Conflict naming the referencing type)
 - `authorize` endpoint redirects to agent realm (not user realm)
 - `callback` endpoint stores encrypted access and refresh tokens; creates identity with status `active`
 - Duplicate sign-in for same agent user updates existing identity or rejects consistently
-- Assign roles to identity via bulk POST; remove via DELETE; list via GET
+- Assign roles to identity via bulk POST; remove via DELETE; list via GET (shared by both kinds)
+- Refresh / re-auth token operations apply only to provider-backed identities; a built-in identity returns a
+  kind-specific refusal and is never classified, preflighted or audited as a token-bearing principal
 
 ### Realm Initialization (Bootstrap)
 - `RealmManager` creates dedicated agent realm from bootstrap config
@@ -49,7 +56,8 @@
 ### Agent Type Configuration
 - New schema fields: `identity_id`, `role_id`, `model_id`, `system_instruction`, `input_type`, `input_schema`, `output_type`, `output_schema`
 - Removed fields (`mode`, `sop_id`, `identity_subject`, `system_prompt`, `max_instances`, `model_config_id`, `model_name`) rejected by API
-- Identity selector populated with active OAuth-signed-in identities only
+- Identity selector populated with selectable identities (provider-backed and built-in); deprovisioned identities
+  are absent/disabled and every option shows its kind
 - Model selector populated from aggregated `enabled_models` across all active `ModelConfig` records
 - Identity and role with no assignment link → client-side validation error before API call
 - Changing identity clears role selection
@@ -549,3 +557,39 @@ Agent Runtime is the producer of the single **Agent Result Envelope** and the pl
 - `backend/tests/unit/test_agent_runtime_executor.py` — envelope built after the loop for all four types
 - `backend/tests/unit/conversations/test_conversation_activity_schema.py` — turn envelope recorded internally
 - `backend/tests/test_service_segregation_structure.py` — structural segregation including the pure contract module
+
+---
+
+## Built-in Agent Identities — Runtime Seams (builtin-agent-identities, 2026-12)
+
+Agent identities now come in two kinds. The identity surface, quota dimension and UI coverage are owned by
+[`agent-identity-test-plan.md`](agent-identity-test-plan.md); this section records only the seams that touch
+runtime execution.
+
+**What to test:**
+- A run under a built-in identity takes the same execution path as a provider-backed one: permission resolution,
+  tool calls against platform-held-credential servers, envelope production, execution-log attribution and audit
+  rows are unchanged.
+- Token refresh never targets a built-in identity: the "token-bearing principal" predicate is false for it, so
+  refresh scheduling, expiry classification and alerting ignore it.
+- Preflight for a built-in-bound run resolves an **empty** target list and returns `proceed`; the hub gate does
+  not treat the empty list as an error. Zero token-health audit rows are written.
+- An expired provider-backed token still yields `blocked` — the empty-target change does not weaken the gate.
+- A retired (`deprovisioned`) identity is refused for new agent-type bindings at the write path; an
+  already-persisted binding still resolves and runs, and is flagged for re-pointing.
+
+**Critical scenarios:**
+- **WHEN** an agent type bound to a built-in identity runs against a platform-held-credential tool **THEN** the
+  run completes, the execution log attributes it to that identity, and no provider call is attempted.
+- **WHEN** a built-in-bound run is preflighted **THEN** the target list is empty, the verdict is `proceed`, and
+  the token-health audit table is unchanged.
+- **WHEN** token refresh runs over an estate containing built-ins **THEN** only provider-backed identities are
+  candidates and no error is raised for the token-free ones.
+
+**Test files (verified present):**
+- `backend/tests/services/test_token_health_service.py` — not-applicable classification, empty targets, zero
+  audit rows, dashboard exclusion.
+- `backend/tests/unit/test_agent_identity_service.py` — token-op refusal for built-ins, provider-backed refresh
+  unchanged.
+- `backend/tests/api/v1/test_agent_identities_api.py` — token-op refusal surface and tenant containment.
+- `backend/tests/integration/test_agent_type_rest_create_guardrails.py` — retired-identity binding refusal.

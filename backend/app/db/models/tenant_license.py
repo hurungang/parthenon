@@ -4,9 +4,10 @@ A license grants a tenant a tier (free / team / enterprise) with explicit
 growth limits (max users, max agent types, monthly agent executions).
 Supersede semantics: assigning a new license deactivates the previous
 active one (``is_active = false`` + ``unassigned_at`` set) — the full
-history is retained and the latest active row wins.  A tenant with no
-active license falls back to the built-in free-tier default limits owned
-by :class:`~app.services.tenancy.licensing_service.TenantLicensingService`.
+history is retained and the latest active row wins.  Limits omitted from a
+license resolve from the tenant's **tier plan defaults**
+(``license_tier_defaults``); a tenant with no active license falls back to
+the free tier's plan defaults.
 
 Phase 10 — Self-Serve Registration, Tenant Root & Licensing (additive on
 the multi-tenancy foundation; inert until the tenancy switch is on).
@@ -73,6 +74,12 @@ class TenantLicense(Base):
     max_users: Mapped[int] = mapped_column(Integer, nullable=False)
     max_agent_types: Mapped[int] = mapped_column(Integer, nullable=False)
     monthly_agent_executions: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: Cap on built-in agent identities. NULL means the licence does not
+    #: override the dimension: it resolves to the tenant tier's plan default
+    #: (``license_tier_defaults``). An explicit 0 grants none.
+    max_builtin_agent_identities: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
     # Supersede lifecycle: exactly one row per tenant has is_active = true
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     assigned_at: Mapped[datetime] = mapped_column(

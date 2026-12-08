@@ -44,7 +44,7 @@ class TestCreateProvider:
         with patch("app.services.oidc_config_service._fetch_discovery",
                    AsyncMock(return_value=_mock_discovery_response())):
             with patch("app.services.oidc_config_service.get_vault") as mock_vault:
-                mock_vault.return_value.encrypt.return_value = "encrypted-secret-value"
+                mock_vault.return_value.encrypt_scoped = AsyncMock(return_value= "encrypted-secret-value")
 
                 config = await service.create_provider(
                     mock_db,
@@ -88,7 +88,7 @@ class TestCreateProvider:
         with patch("app.services.oidc_config_service._fetch_discovery",
                    AsyncMock(return_value=_mock_discovery_response())):
             with patch("app.services.oidc_config_service.get_vault") as mock_vault:
-                mock_vault.return_value.encrypt.return_value = "enc"
+                mock_vault.return_value.encrypt_scoped = AsyncMock(return_value= "enc")
 
                 config = await service.create_provider(
                     mock_db,

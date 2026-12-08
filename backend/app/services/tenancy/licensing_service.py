@@ -7,9 +7,9 @@ Owns the ``TenantLicense`` lifecycle:
   latest active row wins, enforced by the ``uq_tenant_license_single_active``
   partial unique index).
 - **Remove** deactivates the active license; the tenant immediately falls
-  back to the built-in free-tier default limits (constants owned HERE).
-- **Effective limits** resolve to the active license when present, else
-  the free-tier defaults.
+  back to its tier's plan defaults (``license_tier_defaults``).
+- **Effective limits** resolve per dimension to the active license value when
+  present, else the tenant tier's plan default (free tier when unlicensed).
 
 Every change writes ``license_assigned`` / ``license_changed`` /
 ``license_removed`` audit events through :class:`TenantAuditService`.
@@ -28,6 +28,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.tenant_audit_event import TenantAuditActorType, TenantAuditEventType
 from app.db.models.tenant_license import LicenseTier, TenantLicense
+from app.services.tenancy.license_tier_defaults_service import (
+    get_license_tier_defaults_service,
+)
 from app.services.tenancy.tenant_audit_service import TenantAuditService
 
 logger = logging.getLogger(__name__)
@@ -38,6 +41,7 @@ logger = logging.getLogger(__name__)
 FREE_TIER_MAX_USERS = 10
 FREE_TIER_MAX_AGENT_TYPES = 5
 FREE_TIER_MONTHLY_AGENT_EXECUTIONS = 100
+FREE_TIER_MAX_BUILTIN_AGENT_IDENTITIES = 5
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,7 @@ class EffectiveLimits:
     max_users: int
     max_agent_types: int
     monthly_agent_executions: int
+    max_builtin_agent_identities: int
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -55,6 +60,7 @@ class EffectiveLimits:
             "max_users": self.max_users,
             "max_agent_types": self.max_agent_types,
             "monthly_agent_executions": self.monthly_agent_executions,
+            "max_builtin_agent_identities": self.max_builtin_agent_identities,
         }
 
 
@@ -63,6 +69,7 @@ FREE_TIER_LIMITS = EffectiveLimits(
     max_users=FREE_TIER_MAX_USERS,
     max_agent_types=FREE_TIER_MAX_AGENT_TYPES,
     monthly_agent_executions=FREE_TIER_MONTHLY_AGENT_EXECUTIONS,
+    max_builtin_agent_identities=FREE_TIER_MAX_BUILTIN_AGENT_IDENTITIES,
 )
 
 
@@ -96,15 +103,32 @@ class TenantLicensingService:
     async def get_effective_limits(
         self, db: AsyncSession, tenant_id: uuid.UUID
     ) -> EffectiveLimits:
-        """Active-license limits, or the built-in free-tier defaults."""
+        """Effective limits: license overrides, else the tier's plan defaults."""
         license_row = await self.get_active_license(db, tenant_id)
+        tier = license_row.tier if license_row is not None else LicenseTier.free
+        defaults = await get_license_tier_defaults_service().get_defaults(db, tier)
         if license_row is None:
-            return FREE_TIER_LIMITS
+            return EffectiveLimits(
+                tier=tier,
+                max_users=defaults.max_users,
+                max_agent_types=defaults.max_agent_types,
+                monthly_agent_executions=defaults.monthly_agent_executions,
+                max_builtin_agent_identities=defaults.max_builtin_agent_identities,
+            )
+        # A NULL built-in limit means the license does not override the
+        # dimension: fall back to the tier's default. An explicit 0 still
+        # means "this license grants no built-in identities".
+        max_builtin = (
+            license_row.max_builtin_agent_identities
+            if license_row.max_builtin_agent_identities is not None
+            else defaults.max_builtin_agent_identities
+        )
         return EffectiveLimits(
-            tier=license_row.tier,
+            tier=tier,
             max_users=license_row.max_users,
             max_agent_types=license_row.max_agent_types,
             monthly_agent_executions=license_row.monthly_agent_executions,
+            max_builtin_agent_identities=max_builtin,
         )
 
     # ── Mutations ────────────────────────────────────────────────────────────
@@ -115,9 +139,10 @@ class TenantLicensingService:
         tenant_id: uuid.UUID,
         *,
         tier: LicenseTier,
-        max_users: int,
-        max_agent_types: int,
-        monthly_agent_executions: int,
+        max_users: int | None = None,
+        max_agent_types: int | None = None,
+        monthly_agent_executions: int | None = None,
+        max_builtin_agent_identities: int | None = None,
         actor_id: uuid.UUID | None = None,
         actor_type: TenantAuditActorType = TenantAuditActorType.platform_admin,
     ) -> TenantLicense:
@@ -127,10 +152,40 @@ class TenantLicensingService:
         ``unassigned_at`` stamped) so at most one active license remains.
         Writes ``license_assigned`` (first assignment) or
         ``license_changed`` (re-assignment) audit events.
+
+        Any limit omitted (``None``) resolves from the tier's plan defaults;
+        the resolved value is persisted so the tenant's license stays a
+        directly editable override. An explicit ``0`` for
+        ``max_builtin_agent_identities`` still grants none.
         """
-        self._validate(tier=tier, max_users=max_users,
-                       max_agent_types=max_agent_types,
-                       monthly_agent_executions=monthly_agent_executions)
+        if not isinstance(tier, LicenseTier):
+            raise TenantLicenseError(
+                f"Unknown license tier: {tier!r} (expected free/team/enterprise)"
+            )
+        defaults = await get_license_tier_defaults_service().get_defaults(db, tier)
+        resolved_users = (
+            max_users if max_users is not None else defaults.max_users
+        )
+        resolved_agent_types = (
+            max_agent_types if max_agent_types is not None else defaults.max_agent_types
+        )
+        resolved_executions = (
+            monthly_agent_executions
+            if monthly_agent_executions is not None
+            else defaults.monthly_agent_executions
+        )
+        resolved_builtin = (
+            max_builtin_agent_identities
+            if max_builtin_agent_identities is not None
+            else defaults.max_builtin_agent_identities
+        )
+        self._validate(
+            tier=tier,
+            max_users=resolved_users,
+            max_agent_types=resolved_agent_types,
+            monthly_agent_executions=resolved_executions,
+            max_builtin_agent_identities=resolved_builtin,
+        )
 
         previous = await self.get_active_license(db, tenant_id)
         if previous is not None:
@@ -142,9 +197,10 @@ class TenantLicensingService:
         license_row = TenantLicense(
             tenant_id=tenant_id,
             tier=tier,
-            max_users=max_users,
-            max_agent_types=max_agent_types,
-            monthly_agent_executions=monthly_agent_executions,
+            max_users=resolved_users,
+            max_agent_types=resolved_agent_types,
+            monthly_agent_executions=resolved_executions,
+            max_builtin_agent_identities=resolved_builtin,
             is_active=True,
         )
         db.add(license_row)
@@ -163,9 +219,10 @@ class TenantLicensingService:
             target_resource=f"tenant_license:{license_row.id}",
             detail={
                 "tier": tier.value,
-                "max_users": max_users,
-                "max_agent_types": max_agent_types,
-                "monthly_agent_executions": monthly_agent_executions,
+                "max_users": resolved_users,
+                "max_agent_types": resolved_agent_types,
+                "monthly_agent_executions": resolved_executions,
+                "max_builtin_agent_identities": resolved_builtin,
                 "superseded_license_id": str(previous.id) if previous else None,
             },
         )
@@ -174,6 +231,24 @@ class TenantLicensingService:
             "changed" if previous is not None else "assigned", tenant_id, tier.value,
         )
         return license_row
+
+    async def assign_tier_default_license(
+        self,
+        db: AsyncSession,
+        tenant_id: uuid.UUID,
+        tier: LicenseTier = LicenseTier.free,
+        *,
+        actor_id: uuid.UUID | None = None,
+        actor_type: TenantAuditActorType = TenantAuditActorType.system,
+    ) -> TenantLicense:
+        """Give a NEW tenant an explicit license populated from plan defaults."""
+        return await self.assign_license(
+            db,
+            tenant_id,
+            tier=tier,
+            actor_id=actor_id,
+            actor_type=actor_type,
+        )
 
     async def remove_license(
         self,
@@ -217,6 +292,7 @@ class TenantLicensingService:
         max_users: int,
         max_agent_types: int,
         monthly_agent_executions: int,
+        max_builtin_agent_identities: int | None = None,
     ) -> None:
         if not isinstance(tier, LicenseTier):
             raise TenantLicenseError(
@@ -230,6 +306,18 @@ class TenantLicensingService:
             if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
                 raise TenantLicenseError(
                     f"{name} must be a positive integer (got {value!r})"
+                )
+        # Built-in identities are optional (None = grants none) but, when a
+        # value IS supplied, it must be a non-negative integer (0 allowed).
+        if max_builtin_agent_identities is not None:
+            if (
+                not isinstance(max_builtin_agent_identities, int)
+                or isinstance(max_builtin_agent_identities, bool)
+                or max_builtin_agent_identities < 0
+            ):
+                raise TenantLicenseError(
+                    "max_builtin_agent_identities must be a non-negative integer "
+                    f"when provided (got {max_builtin_agent_identities!r})"
                 )
 
 

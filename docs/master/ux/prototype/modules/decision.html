@@ -5,6 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Decisions — Decision Tools & Decision Model Providers</title>
 <link rel="stylesheet" href="../shared/styles.css">
+<style>
+/* ── Decision tool editor (decision-tool-contract) ── */
+.help-icon{width:20px;height:20px;border-radius:50%;border:1px solid var(--border);background:#fff;color:var(--text-secondary);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0;line-height:1;transition:all .15s ease}
+.help-icon:hover{border-color:var(--primary);color:var(--primary);background:var(--primary-light)}
+.dct-section{display:flex;align-items:center;gap:8px;border-top:1px solid var(--border);margin:16px 0 8px;padding-top:12px;font-weight:600;font-size:13px}
+.dct-collapse{cursor:pointer;user-select:none}
+.dct-collapse:hover{color:var(--primary)}
+.q-card{border:1px solid var(--border);border-radius:var(--radius);background:#FCFCFD;padding:10px 12px;margin-bottom:8px}
+.q-head{display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap}
+.q-head .q-key{flex:1;min-width:160px;font-family:'Courier New',monospace;font-size:12.5px;padding:6px 10px}
+.q-head .q-type{width:118px;padding:6px 8px;font-size:12px}
+.q-req{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-secondary);white-space:nowrap;cursor:pointer}
+.q-req input{accent-color:var(--primary);width:14px;height:14px}
+.q-card textarea,.q-card .q-options{font-size:12px;padding:6px 10px}
+.q-card .q-options{margin-top:6px}
+.thr-wrap{position:relative;height:46px;margin:6px 0 2px}
+.thr-bar{position:absolute;top:16px;left:0;right:0;height:10px;border-radius:5px;display:flex;overflow:hidden;background:#F1F5F9}
+.thr-bar span{display:block;height:100%}
+.band-esc{background:#FCA5A5}
+.band-rev{background:#FCD34D}
+.band-act{background:#86EFAC}
+.thr-range{position:absolute;top:6px;left:0;width:100%;height:30px;margin:0;background:none;-webkit-appearance:none;appearance:none;pointer-events:none}
+.thr-range:focus{outline:none}
+.thr-range::-webkit-slider-runnable-track{background:none;height:30px}
+.thr-range::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:18px;height:18px;border-radius:50%;background:#fff;border:2px solid var(--primary);box-shadow:0 1px 3px rgba(0,0,0,.25);cursor:grab;margin-top:6px}
+.thr-range::-moz-range-track{background:none;height:30px}
+.thr-range::-moz-range-thumb{pointer-events:auto;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid var(--primary);box-shadow:0 1px 3px rgba(0,0,0,.25);cursor:grab}
+#thrAct{z-index:3}#thrConfirm{z-index:2}
+.thr-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--text-secondary);margin-top:6px}
+.thr-legend b{color:var(--text-primary)}
+.thr-legend .dot{width:9px;height:9px;border-radius:2px;display:inline-block;margin-right:5px}
+.thr-legend .dot.esc{background:#FCA5A5}.thr-legend .dot.rev{background:#FCD34D}.thr-legend .dot.act{background:#86EFAC}
+#dctContractPreview table{width:100%;border-collapse:collapse;font-size:12px}
+#dctContractPreview thead th{padding:6px 10px;text-align:left;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary);background:#F8FAFC;border-bottom:1px solid var(--border);white-space:nowrap}
+#dctContractPreview tbody td{padding:7px 10px;border-bottom:1px solid #F1F5F9;vertical-align:top}
+#dctContractPreview tbody tr:last-child td{border-bottom:none}
+#dctContractPreview .k{font-family:'Courier New',monospace;font-weight:600;font-size:12px}
+.dct-empty{border:1px dashed var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:12px;color:var(--text-secondary);background:#FBFCFD}
+.btn:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}
+</style>
 </head>
 <body data-page="decision" data-default-view="decision-tools">
 
@@ -135,13 +175,13 @@
 <!-- ═══════════════════════════════ VIEW: DECISION TOOLS (strict-tenant-isolation as-built) ═══════════════ -->
 <div id="view-decision-tools" class="view">
   <div class="view-header">
-    <div><h2>Decision Tools</h2><div class="view-desc">Tenant-scoped decision tools exposed as decision____&lt;name&gt; MCP tools with auto-generated descriptions — each tool selects one enabled decision model</div></div>
+    <div><h2>Decision Tools</h2><div class="view-desc">Tenant-scoped decision tools exposed to agents — each consumes one input data type, returns an authored answer contract, and selects one enabled decision model</div></div>
     <button class="btn btn-primary" onclick="dctOpenCreate()">+ Add Tool</button>
   </div>
   <div class="table-wrap">
     <div style="overflow-x:auto">
-      <table style="min-width:900px;table-layout:fixed">
-        <thead><tr><th style="width:200px">Tool Name</th><th>Purpose</th><th>Generated Description</th><th style="width:180px">Decision Model</th><th style="width:100px">Status</th><th class="dct-sticky-actions" style="width:110px;text-align:right">Actions</th></tr></thead>
+      <table style="min-width:1220px;table-layout:fixed">
+        <thead><tr><th style="width:160px">Tool</th><th style="width:190px">Purpose</th><th>Generated Description</th><th style="width:185px">Contract</th><th style="width:250px">Decision Model</th><th style="width:140px">Status</th><th class="dct-sticky-actions" style="width:90px;text-align:right">Actions</th></tr></thead>
         <tbody id="dctTableBody"></tbody>
       </table>
     </div>
@@ -186,55 +226,122 @@
 </div><!-- /main-wrapper -->
 </div><!-- /app-shell -->
 
-<!-- Decision Tool Create / Edit Dialog -->
+<!-- Decision Tool Create / Edit Dialog (decision-tool-contract) -->
 <div class="modal-overlay" id="dctDialog" onclick="if(event.target===this)dctClose()">
-  <div class="modal modal-lg" style="max-width:720px;max-height:88vh;overflow-y:auto">
-    <div class="modal-header"><h3 id="dctTitle">Add Decision Tool</h3><button class="modal-close" onclick="dctClose()">×</button></div>
+  <div class="modal modal-lg" style="max-width:760px;max-height:90vh">
+    <div class="modal-header">
+      <h3 id="dctTitle">Add Decision Tool</h3>
+      <span class="chip chip-yellow" id="dctDirtyChip" style="display:none">Unsaved changes</span>
+      <button class="modal-close" onclick="dctClose()">×</button>
+    </div>
     <div class="modal-body">
-      <div class="alert alert-warning" id="dctReadiness" style="display:none">⚠️ Enabling requires an input data type and an output data type. Assign both to make the tool executable — Save stays disabled until then (inline pre-validation instead of a raw 422).</div>
+      <div class="alert alert-warning" id="dctReadiness" style="display:none">⚠️ <div><strong>Enabling needs an input data type and an answer contract.</strong> Choose the input data type and author at least one question so the contract has a field — Save stays disabled until both exist.</div></div>
+      <div class="alert alert-warning" id="dctDrift" style="display:none">⚠️ <div><strong>Input data type changed since the last save.</strong> <span id="dctDriftText"></span> Review the questions against the new shape and save to clear this warning.</div></div>
       <div class="alert alert-info">✅ System One provider configured — model <strong>jev-latest</strong>. AI draft generation available.</div>
+
+      <div class="form-group">
+        <label>Name *</label>
+        <input class="form-control" id="dctName" placeholder="contract-risk-review" style="font-family:monospace" oninput="dctDirty();dctSyncPreview()">
+        <div class="form-hint">Unique within your tenant · lowercase [a-z0-9-] · this is the authored name agents see.</div>
+      </div>
+
       <div class="form-row">
-        <div class="form-group"><label>Name *</label><input class="form-control" id="dctName" placeholder="contract-risk-review" style="font-family:monospace"><div class="form-hint">Unique within your tenant · lowercase [a-z0-9-]</div></div>
+        <div class="form-group">
+          <label style="display:flex;align-items:center;gap:6px">Enabled
+            <button class="help-icon" onclick="openModal('dctEnabledHelp')" aria-label="What does Enabled do?">?</button>
+          </label>
+          <label class="toggle" style="margin-top:6px;display:inline-flex;align-items:center;gap:8px">
+            <input type="checkbox" id="dctEnabled" onchange="dctDirty();dctReadiness()">
+            <span class="toggle-slider"></span>
+            <span style="font-size:12.5px;color:var(--text-secondary)">Published for agent use</span>
+          </label>
+          <div class="form-hint" style="margin-top:8px">Disabled tools stay authored and editable but refuse evaluation.</div>
+        </div>
         <div class="form-group">
           <label>Decision model *</label>
-          <select class="form-control" id="dctModel">
+          <select class="form-control" id="dctModel" onchange="dctDirty()">
             <option value="">— Select an enabled decision model —</option>
-            <option value="ts::jev-latest">jev-latest — Production TypeSafe</option>
-            <option value="ts::jev-pro">jev-pro — Production TypeSafe</option>
-            <option value="vd::arbiter-2">arbiter-2 — Veridian EU</option>
+            <option value="p1::jev-latest">jev-latest — Production TypeSafe</option>
+            <option value="p1::jev-pro">jev-pro — Production TypeSafe</option>
+            <option value="p2::arbiter-2">arbiter-2 — Veridian EU</option>
           </select>
           <div class="form-hint" id="dctModelHint">Only <strong>enabled</strong> decision models across all providers are listed; a stored-but-disabled selection renders as an unavailable option — re-select before saving.</div>
         </div>
       </div>
-      <div class="form-group"><label>Purpose *</label><textarea class="form-control" id="dctPurpose" rows="2"></textarea></div>
-      <div class="form-row">
-        <div class="form-group"><label>Input data type</label><select class="form-control" id="dctIn" onchange="dctReadiness()"><option value="">— none —</option><option>Contract Record (contract-record)</option><option>Incident Report (incident-report)</option></select></div>
-        <div class="form-group"><label>Output data type</label><select class="form-control" id="dctOut" onchange="dctReadiness()"><option value="">— none —</option><option>Contract Record (contract-record)</option><option>Incident Report (incident-report)</option></select><div class="form-hint">Question answers are typed against this schema</div></div>
+
+      <div class="form-group"><label>Purpose *</label><textarea class="form-control" id="dctPurpose" rows="2" oninput="dctDirty();dctSyncPreview()"></textarea></div>
+
+      <div class="form-group">
+        <label>Input data type</label>
+        <select class="form-control" id="dctIn" onchange="dctInputChanged()">
+          <option value="">— none —</option>
+          <option>Contract Record (contract-record)</option>
+          <option>Incident Report (incident-report)</option>
+        </select>
+        <div class="form-hint">A decision tool consumes a data type as <strong>input only</strong>. What it returns is the answer contract below — one field per question.</div>
       </div>
-      <button class="btn btn-secondary btn-sm">✨ Generate with AI</button>
-      <div style="border-top:1px solid var(--border);margin:14px 0 8px;padding-top:10px;font-weight:600;font-size:13px">Questions</div>
-      <div class="alert alert-info">💡 No questions authored — they are auto-generated from the output data type at execution time. Manual questions here override the generated ones.</div>
-      <button class="btn btn-secondary btn-sm">+ Add Question</button>
-      <div id="dctAdvToggle" style="display:flex;align-items:center;gap:8px;padding:12px 0 6px;cursor:pointer;font-weight:600;font-size:13px" onclick="dctAdv()"><span id="dctChev">▶</span> State Preset <span class="chip">Advanced</span></div>
-      <div id="dctAdvBody" style="display:none;border-top:1px solid var(--border);padding-top:10px">
+
+      <button class="btn btn-secondary btn-sm" onclick="toast('AI draft generated from the purpose and input data type — review the questions before saving (demo)','success')">✨ Generate with AI</button>
+
+      <div class="dct-section">Questions &amp; answer contract</div>
+      <div class="form-hint" style="margin-bottom:10px">Instructions may span multiple lines. The contract is persisted on save and previewed live below.</div>
+      <div id="dctQuestions"></div>
+      <button class="btn btn-secondary btn-sm" onclick="dctAddQuestion()" style="margin-top:4px">+ Add question</button>
+
+      <div class="dct-section">Output contract <span class="chip chip-gray" id="dctContractCount">0 fields</span></div>
+      <div id="dctContractPreview"></div>
+
+      <div class="dct-section dct-collapse" onclick="dctToggleGen()"><span id="dctGenChev">▶</span> Generated Description</div>
+      <div id="dctGenBody" style="display:none">
+        <div id="dctPreview" style="background:#FAFAFA;border:1px solid var(--border);border-radius:6px;padding:10px;font-size:12px;white-space:pre-wrap;color:#374151;line-height:1.6"></div>
+        <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="chip chip-gray">Exposed to agents as</span>
+          <span class="chip" id="dctToolChip" style="font-family:monospace;background:#F1F5F9;color:#475569">decision____…</span>
+        </div>
+      </div>
+
+      <div class="dct-section dct-collapse" onclick="dctToggleAdv()"><span id="dctAdvChev">▶</span> Advanced Options</div>
+      <div id="dctAdvBody" style="display:none">
+        <div style="font-weight:600;font-size:12.5px;margin-bottom:4px">Outcome thresholds</div>
+        <div class="form-hint" style="margin-bottom:10px">Two handles on a 0–100% confidence line. The gate is the lowest confidence across the contract fields; the defaults are act 60%, confirm 20%.</div>
+        <div class="thr-wrap">
+          <div class="thr-bar"><span class="band-esc" id="dctBandEsc"></span><span class="band-rev" id="dctBandRev"></span><span class="band-act" id="dctBandAct"></span></div>
+          <input type="range" id="thrConfirm" class="thr-range" min="0" max="100" step="5" value="20" oninput="dctThr()" aria-label="Confirm threshold">
+          <input type="range" id="thrAct" class="thr-range" min="0" max="100" step="5" value="60" oninput="dctThr()" aria-label="Act threshold">
+        </div>
+        <div class="thr-legend">
+          <span><i class="dot esc"></i>Escalate &lt; <b id="dctThrEscVal">20%</b></span>
+          <span><i class="dot rev"></i>Review <b id="dctThrRevVal">20–60%</b></span>
+          <span><i class="dot act"></i>Act ≥ <b id="dctThrActVal">60%</b></span>
+        </div>
+        <div class="form-hint" style="margin-top:8px">Below confirm the tool escalates; between confirm and act it recommends review; at or above act it acts. Act is never below confirm.</div>
+
+        <div style="font-weight:600;font-size:12.5px;margin:18px 0 4px">State preset</div>
         <div class="form-hint" style="margin-bottom:8px">State is built from the input data type automatically. Map backtick-quoted state paths in question instructions here only when names differ. Keys equal to an input property auto-match silently.</div>
         <div style="margin-bottom:8px"><span class="chip" style="border:1px solid #86EFAC;color:#15803D;background:#F0FDF4">contract_id → contract_id</span> <span class="chip" style="border:1px solid #86EFAC;color:#15803D;background:#F0FDF4">supplier → supplier</span> <span class="form-hint" style="display:inline">auto-matched</span></div>
-        <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span style="min-width:170px;font-family:monospace;font-size:12px">risk_score_override</span><select class="form-control" style="flex:1"><option>— select input property —</option><option>score</option><option>reviewed</option></select></div>
-        <button class="btn btn-secondary btn-xs">+ Add Mapping</button>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span style="min-width:170px;font-family:'Courier New',monospace;font-size:12px">risk_score_override</span><select class="form-control" style="flex:1"><option>— select input property —</option><option>score</option><option>reviewed</option></select></div>
+        <button class="btn btn-secondary btn-xs">+ Add mapping</button>
       </div>
-      <div style="border-top:1px solid var(--border);margin:14px 0 8px;padding-top:10px;font-weight:600;font-size:13px">Thresholds &amp; Flags</div>
-      <div class="form-row">
-        <div class="form-group"><label>Act threshold</label><input class="form-control" value="0.9"></div>
-        <div class="form-group"><label>Confirm threshold</label><input class="form-control" value="0.7"></div>
-        <div class="form-group"><label>Status</label><select class="form-control" id="dctStatus"><option>draft</option><option selected>active</option><option>disabled</option></select></div>
-        <div class="form-group" style="align-self:end"><label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="dctEnabled" onchange="dctReadiness()"> Enabled</label></div>
-      </div>
-      <div class="form-hint">act ≥ confirm. Below confirm the tool escalates; between confirm and act it recommends review.</div>
-      <div style="border-top:1px solid var(--border);margin:14px 0 8px;padding-top:10px;font-weight:600;font-size:13px">Generated Description</div>
-      <div id="dctPreview" style="background:#FAFAFA;border:1px solid var(--border);border-radius:6px;padding:10px;font-size:12px;white-space:pre-wrap;color:#374151"></div>
-      <div style="margin-top:8px"><span class="chip" id="dctToolChip" style="font-family:monospace">decision____…</span></div>
     </div>
     <div class="modal-footer"><button class="btn btn-secondary" onclick="dctClose()">Cancel</button><button class="btn btn-primary" id="dctSave" onclick="dctSaveTool()">Save</button></div>
+  </div>
+</div>
+
+<!-- Enabled help popup -->
+<div class="modal-overlay" id="dctEnabledHelp" onclick="closeModalIfOverlay(event,'dctEnabledHelp')">
+  <div class="modal">
+    <div class="modal-header"><h3>What does Enabled do?</h3><button class="modal-close" onclick="closeModal('dctEnabledHelp')">×</button></div>
+    <div class="modal-body" style="font-size:13px;line-height:1.65">
+      <p style="margin-bottom:10px">Enabled publishes the tool so agent types, skills and SOPs can call it. A disabled tool stays authored and editable but refuses evaluation.</p>
+      <ul style="margin:0 0 10px 18px;line-height:1.9">
+        <li>Enabling requires an input data type and at least one contract field.</li>
+        <li>New tools start disabled until the contract is complete.</li>
+        <li>Saving a tool — or editing a data type it consumes — expires the plans of every agent that reaches it.</li>
+        <li>Disabling never deletes the tool or its contract.</li>
+      </ul>
+      <div class="alert alert-info" style="margin-bottom:0">ℹ️ <div>Turning Enabled off keeps the authored contract intact, so you can switch it back on without re-authoring.</div></div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-primary" onclick="closeModal('dctEnabledHelp')">Got it</button></div>
   </div>
 </div>
 
@@ -379,11 +486,35 @@
 <!-- ═══ decision ═══ -->
 <script>
 /* ═══ STRICT-TENANT-ISOLATION: Decision Tools + System One + Tenant Picker (as-built) ═══ */
+/* decision-tool-contract: a tool consumes one input data type and returns an authored
+   answer contract (one field per question). Thresholds are confidence percentages;
+   the defaults are act 60%, confirm 20%. */
 var DCT_TOOLS=[
-  {name:'contract-risk-review',purpose:'Review supplier contracts for risk',desc:"Decision tool 'contract-risk-review': evaluates predefined questions against a constructed state and returns structured typed answers with confidence.",enabled:true,ready:true,provId:'p1',modelId:'jev-latest'},
-  {name:'incident-triage',purpose:'Triage incoming incident reports',desc:"Decision tool 'incident-triage': evaluates predefined questions…",enabled:true,ready:false,provId:'p1',modelId:'jev-pro'},
-  {name:'expense-approval',purpose:'Approve or escalate expense requests',desc:"Decision tool 'expense-approval': evaluates predefined questions…",enabled:false,ready:true,provId:'p2',modelId:'arbiter-2'},
-  {name:'refund-approval',purpose:'Approve or deny customer refund requests',desc:"Decision tool 'refund-approval': evaluates predefined questions…",enabled:true,ready:true,provId:'pX',modelId:'arbiter-2-mini'}
+  {name:'contract-risk-review',purpose:'Review supplier contracts for risk',
+   desc:"Decision tool 'contract-risk-review': evaluates 3 authored questions against the contract record and returns a typed answer per field with confidence.",
+   enabled:true,provId:'p1',modelId:'jev-latest',input:'Contract Record (contract-record)',savedInput:'Contract Record (contract-record)',driftNote:'',act:60,confirm:20,
+   questions:[
+     {key:'risk_level',type:'enum',required:true,options:'low, medium, high',instructions:'Rate the overall contractual risk.\nWeigh the indemnity cap and the governing law.'},
+     {key:'requires_legal_review',type:'boolean',required:true,options:'',instructions:'Is a legal review required before signature?\nConsider any non-standard clause.'},
+     {key:'risk_summary',type:'string',required:false,options:'One or two sentences, quoting the clause that drives the rating.',instructions:'Summarise the reasoning in one or two sentences.'}
+   ]},
+  {name:'incident-triage',purpose:'Triage incoming incident reports',
+   desc:"Decision tool 'incident-triage': evaluates 2 authored questions against the incident report and returns a typed answer per field with confidence.",
+   enabled:true,provId:'p1',modelId:'jev-pro',input:'Incident Report (incident-report)',savedInput:'Incident Report (incident-report v2)',driftNote:'The tool was authored against incident-report v2; the data type is now v3 (added: root_cause).',act:60,confirm:20,
+   questions:[
+     {key:'severity',type:'enum',required:true,options:'sev1, sev2, sev3, sev4',instructions:'Assign a severity.\nUse the customer-impact rubric in the incident policy.'},
+     {key:'needs_rollback',type:'boolean',required:true,options:'',instructions:'Does the fix require rolling back the last deploy?\nAnswer false when the cause is external.'}
+   ]},
+  {name:'expense-approval',purpose:'Approve or escalate expense requests',
+   desc:"Decision tool 'expense-approval': evaluates authored questions against the expense request and returns a typed answer per field with confidence.",
+   enabled:false,provId:'p2',modelId:'arbiter-2',input:'',savedInput:'',driftNote:'',act:60,confirm:20,questions:[]},
+  {name:'refund-approval',purpose:'Approve or deny customer refund requests',
+   desc:"Decision tool 'refund-approval': evaluates 2 authored questions against the contract record and returns a typed answer per field with confidence.",
+   enabled:true,provId:'pX',modelId:'arbiter-2-mini',input:'Contract Record (contract-record)',savedInput:'Contract Record (contract-record)',driftNote:'',act:60,confirm:20,
+   questions:[
+     {key:'approve_refund',type:'boolean',required:true,options:'',instructions:'Approve the refund?\nCheck the purchase date and the refund policy window.'},
+     {key:'reason',type:'string',required:false,options:'Free text, one sentence.',instructions:'Give the reason for the decision.'}
+   ]}
 ];
 /* decision-model-providers as-built: multi-provider state — enabled_models
    chips + default_model on the provider; availability rows are authoritative. */
@@ -394,6 +525,9 @@ var SO_PROVIDERS=[
 ];
 var soEditing=null,soChips=[],soDialogModels=[];
 
+/* ── Decision tool editor state ── */
+var dctEditing=null,dctQuestions=[],dctIsDirty=false,dctDriftNote='';
+
 function soModelAvailable(pid,mid){
   var p=SO_PROVIDERS.find(function(x){return x.id===pid;});
   return !!(p&&p.enabled&&p.enabledModels.indexOf(mid)>=0);
@@ -402,72 +536,243 @@ function soModelLabel(pid,mid){
   var p=SO_PROVIDERS.find(function(x){return x.id===pid;});
   return mid+' — '+(p?p.name:'?');
 }
+function dctEsc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function dctReady(t){return !!(t.input&&t.questions&&t.questions.length);}
+function dctFieldSummary(t){
+  var q=t.questions||[];
+  return q.length+' field'+(q.length===1?'':'s')+' · '+q.filter(function(x){return x.required;}).length+' required';
+}
 function dctRender(){
   var b=document.getElementById('dctTableBody'); if(!b) return;
   b.innerHTML=DCT_TOOLS.map(function(t,i){
-    var chip=t.ready===false?'<span class="chip" title="Not Ready: tool is enabled but has no input data type. Assign an input data type and an output data type to make it executable." style="background:#FEF3C7;color:#92400E;border-bottom:1px dotted #92400E">Not Ready ⓘ</span>'
-      :(t.enabled?'<span class="chip" style="background:#DCFCE7;color:#15803D">Active</span>':'<span class="chip" style="background:#F3F4F6;color:#6B7280">Draft</span>');
     var modelOk=soModelAvailable(t.provId,t.modelId);
-    if(!modelOk) chip='<span class="chip" title="Not Ready: the selected decision model is disabled — evaluations are blocked until an enabled model is selected" style="background:#FEF3C7;color:#92400E;border-bottom:1px dotted #92400E">Not Ready ⓘ</span>';
-    var modelChip=modelOk?'<span class="chip chip-border" style="background:#EDE9FE;color:#4527A0">'+soModelLabel(t.provId,t.modelId)+'</span>':'<span class="chip" style="background:#FEE2E2;color:#B91C1C">'+t.modelId+' — unavailable</span>';
-    return '<tr><td style="font-family:monospace;font-size:12.5px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="decision____'+t.name+'">decision____'+t.name+'</td>'+
-      '<td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+(t.purpose||'')+'">'+(t.purpose||'—')+'</td>'+
-      '<td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary)" title="'+t.desc+'">'+t.desc+'</td>'+
+    var chip;
+    if(!modelOk){
+      chip='<span class="chip" title="Not Ready: the selected decision model is disabled — evaluations are blocked until an enabled model is selected" style="background:#FEF3C7;color:#92400E;border-bottom:1px dotted #92400E">Not Ready ⓘ</span>';
+    }else if(t.enabled&&!dctReady(t)){
+      chip='<span class="chip" title="Not Ready: the tool is enabled but has no input data type or an empty contract." style="background:#FEF3C7;color:#92400E;border-bottom:1px dotted #92400E">Not Ready ⓘ</span>';
+    }else{
+      chip=t.enabled?'<span class="chip" style="background:#DCFCE7;color:#15803D">Active</span>':'<span class="chip" style="background:#F3F4F6;color:#6B7280">Draft</span>';
+    }
+    if(t.driftNote) chip+=' <span class="chip chip-yellow" title="'+dctEsc(t.driftNote)+'">Input changed</span>';
+    var modelChip=modelOk?'<span class="chip" style="background:#EDE9FE;color:#4527A0">'+soModelLabel(t.provId,t.modelId)+'</span>':'<span class="chip" style="background:#FEE2E2;color:#B91C1C">'+t.modelId+' — unavailable</span>';
+    var contract=t.questions.length?'<span class="chip chip-gray" title="One field per question, persisted on save">'+dctFieldSummary(t)+'</span>':'<span style="font-size:11.5px;color:var(--text-secondary)">No contract</span>';
+    return '<tr><td style="font-family:\'Courier New\',monospace;font-weight:600;font-size:12.5px;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+dctEsc(t.name)+'">'+dctEsc(t.name)+'</td>'+
+      '<td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+dctEsc(t.purpose||'')+'">'+dctEsc(t.purpose||'—')+'</td>'+
+      '<td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary)" title="'+dctEsc(t.desc)+'">'+dctEsc(t.desc)+'</td>'+
+      '<td style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+contract+'</td>'+
       '<td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+modelChip+'</td>'+
       '<td>'+chip+'</td>'+
-      '<td class="dct-sticky-actions" style="text-align:right"><div style="display:flex;gap:4px;justify-content:flex-end"><button class="btn-icon-sm" onclick="dctOpenEdit('+i+')">✏️</button><button class="btn-icon-sm" onclick="toast(\'Delete confirmation (demo)\',\'info\')">🗑️</button></div></td></tr>';
+      '<td class="dct-sticky-actions" style="text-align:right"><div style="display:flex;gap:4px;justify-content:flex-end"><button class="btn-icon-sm" title="Edit" onclick="dctOpenEdit('+i+')">✏️</button><button class="btn-icon-sm" title="Delete" onclick="toast(\'Delete confirmation (demo)\',\'info\')">🗑️</button></div></td></tr>';
   }).join('');
 }
+
+/* ── Editor: open / populate ── */
+function dctShowDialog(){document.getElementById('dctDialog').style.display='flex';}
 function dctOpenCreate(){
+  dctEditing=null;
   document.getElementById('dctTitle').textContent='Add Decision Tool';
-  document.getElementById('dctIn').selectedIndex=0;document.getElementById('dctOut').selectedIndex=0;
+  document.getElementById('dctName').value='';
+  document.getElementById('dctPurpose').value='';
   document.getElementById('dctEnabled').checked=false;
-  document.getElementById('dctModel').value='';
-  dctReadiness();dctSyncPreview();document.getElementById('dctDialog').style.display='flex';
+  document.getElementById('dctIn').selectedIndex=0;
+  var staleSel=document.getElementById('dctModel');
+  var staleOpt=staleSel.querySelector('option[data-stale]');if(staleOpt)staleOpt.parentNode.removeChild(staleOpt);
+  staleSel.value='';
+  document.getElementById('dctModelHint').innerHTML='Only <strong>enabled</strong> decision models across all providers are listed; a stored-but-disabled selection renders as an unavailable option — re-select before saving.';
+  dctQuestions=[];dctDriftNote='';
+  document.getElementById('thrConfirm').value=20;document.getElementById('thrAct').value=60;
+  dctRenderQuestions();dctUpdateContract();dctThr();dctReadiness();dctSyncPreview();dctShowDrift();
+  dctMarkClean();
+  dctShowDialog();
+  setTimeout(function(){document.getElementById('dctName').focus();},60);
 }
 function dctOpenEdit(i){
-  var t=DCT_TOOLS[i];document.getElementById('dctTitle').textContent='Edit Decision Tool';
-  document.getElementById('dctName').value=t.name;document.getElementById('dctPurpose').value=t.purpose;
+  var t=DCT_TOOLS[i];dctEditing=i;
+  document.getElementById('dctTitle').textContent='Edit Decision Tool';
+  document.getElementById('dctName').value=t.name;
+  document.getElementById('dctPurpose').value=t.purpose;
   document.getElementById('dctEnabled').checked=t.enabled;
-  document.getElementById('dctOut').selectedIndex=t.ready?1:0;
+  document.getElementById('dctIn').value=t.input||'';
+  dctQuestions=(t.questions||[]).map(function(q){return {key:q.key,type:q.type,required:q.required,options:q.options||'',instructions:q.instructions||''};});
+  dctDriftNote=t.driftNote||'';
+  document.getElementById('thrConfirm').value=t.confirm;document.getElementById('thrAct').value=t.act;
   /* Stored-but-disabled selection: render as a visible disabled
      "unavailable — re-select" option instead of a silently empty select. */
   var sel=document.getElementById('dctModel');
+  var old=sel.querySelector('option[data-stale]');if(old)old.parentNode.removeChild(old);
   var key=t.provId+'::'+t.modelId;
   var ok=soModelAvailable(t.provId,t.modelId);
   if(!ok){
-    sel.insertAdjacentHTML('beforeend','<option value="'+key+'" disabled>'+soModelLabel(t.provId,t.modelId)+' — unavailable — re-select</option>');
+    sel.insertAdjacentHTML('beforeend','<option data-stale="1" value="'+key+'" disabled>'+soModelLabel(t.provId,t.modelId)+' — unavailable — re-select</option>');
     sel.value='';
-    document.getElementById('dctModelHint').innerHTML='⚠️ The previously selected model (<strong>'+soModelLabel(t.provId,t.modelId)+'</strong>) is disabled. Choose a replacement to unblock evaluations — saving stays blocked (modelUnavailable) until a valid model is selected.';
+    document.getElementById('dctModelHint').innerHTML='⚠️ The previously selected model (<strong>'+soModelLabel(t.provId,t.modelId)+'</strong>) is disabled. Choose a replacement to unblock evaluations — saving stays blocked until a valid model is selected.';
   }else{
     sel.value=key;
     document.getElementById('dctModelHint').innerHTML='Only <strong>enabled</strong> decision models across all providers are listed; a stored-but-disabled selection renders as an unavailable option — re-select before saving.';
   }
-  dctReadiness();dctSyncPreview();document.getElementById('dctDialog').style.display='flex';
+  dctRenderQuestions();dctUpdateContract();dctThr();dctReadiness();dctSyncPreview();dctShowDrift();
+  dctMarkClean();
+  dctShowDialog();
 }
 function dctClose(){document.getElementById('dctDialog').style.display='none';}
+function dctMarkDirty(){dctIsDirty=true;document.getElementById('dctDirtyChip').style.display='';}
+function dctMarkClean(){dctIsDirty=false;document.getElementById('dctDirtyChip').style.display='none';}
+function dctDirty(){dctMarkDirty();}
+function dctInputChanged(){
+  dctMarkDirty();
+  var t=dctEditing!==null?DCT_TOOLS[dctEditing]:null;
+  var current=document.getElementById('dctIn').value;
+  if(t&&t.savedInput&&current&&current!==t.savedInput&&t.driftNote){dctDriftNote=t.driftNote;}
+  else if(t&&current===t.savedInput){dctDriftNote='';}
+  dctShowDrift();dctReadiness();dctSyncPreview();
+}
+function dctShowDrift(){
+  var el=document.getElementById('dctDrift');
+  document.getElementById('dctDriftText').textContent=dctDriftNote;
+  el.style.display=dctDriftNote?'':'none';
+}
+
+/* ── Questions editor ── */
+function dctRenderQuestions(){
+  var wrap=document.getElementById('dctQuestions');
+  if(!dctQuestions.length){
+    wrap.innerHTML='<div class="dct-empty">No questions yet — add at least one so the contract has a field. A tool created without questions may seed its contract from a legacy output data type.</div>';
+    return;
+  }
+  wrap.innerHTML=dctQuestions.map(function(q,i){
+    var types=['string','number','boolean','enum'];
+    return '<div class="q-card" data-i="'+i+'">'+
+      '<div class="q-head">'+
+        '<input class="form-control q-key" placeholder="field_key" value="'+dctEsc(q.key)+'" oninput="dctQChange()">'+
+        '<select class="form-control q-type" onchange="dctQChange()">'+types.map(function(ty){return '<option'+(q.type===ty?' selected':'')+'>'+ty+'</option>';}).join('')+'</select>'+
+        '<label class="q-req"><input type="checkbox" class="q-required"'+(q.required?' checked':'')+' onchange="dctQChange()"> Required</label>'+
+        '<button class="btn-icon-sm" title="Remove question" onclick="dctRemoveQuestion('+i+')">✕</button>'+
+      '</div>'+
+      '<textarea class="form-control q-instr" rows="2" placeholder="Instructions — may span multiple lines…" oninput="dctQChange()">'+dctEsc(q.instructions)+'</textarea>'+
+      '<input class="form-control q-options" placeholder="Options or rubric (enum: comma-separated values; otherwise the grading rubric)" value="'+dctEsc(q.options)+'" oninput="dctQChange()">'+
+    '</div>';
+  }).join('');
+}
+function dctSyncQuestionsFromDom(){
+  var cards=document.querySelectorAll('#dctQuestions .q-card');
+  for(var i=0;i<cards.length;i++){
+    var c=cards[i],idx=parseInt(c.getAttribute('data-i'),10);
+    if(isNaN(idx)||!dctQuestions[idx])continue;
+    var k=c.querySelector('.q-key'),ty=c.querySelector('.q-type'),rq=c.querySelector('.q-required'),ins=c.querySelector('.q-instr'),opt=c.querySelector('.q-options');
+    dctQuestions[idx]={key:k?k.value:'',type:ty?ty.value:'string',required:!!(rq&&rq.checked),options:opt?opt.value:'',instructions:ins?ins.value:''};
+  }
+}
+function dctQChange(){dctSyncQuestionsFromDom();dctUpdateContract();dctReadiness();dctSyncPreview();dctMarkDirty();}
+function dctAddQuestion(){
+  dctSyncQuestionsFromDom();
+  dctQuestions.push({key:'',type:'string',required:true,options:'',instructions:''});
+  dctRenderQuestions();dctUpdateContract();dctReadiness();dctSyncPreview();dctMarkDirty();
+  var keys=document.querySelectorAll('#dctQuestions .q-key');
+  if(keys.length)keys[keys.length-1].focus();
+}
+function dctRemoveQuestion(i){
+  dctSyncQuestionsFromDom();
+  dctQuestions.splice(i,1);
+  dctRenderQuestions();dctUpdateContract();dctReadiness();dctSyncPreview();dctMarkDirty();
+}
+
+/* ── Output contract preview ── */
+function dctUpdateContract(){
+  var el=document.getElementById('dctContractPreview');
+  document.getElementById('dctContractCount').textContent=dctQuestions.length+' field'+(dctQuestions.length===1?'':'s');
+  if(!dctQuestions.length){
+    el.innerHTML='<div class="dct-empty">No contract fields yet. Each question becomes one returned field — key, type, required and options/rubric are persisted on save.</div>';
+    return;
+  }
+  el.innerHTML='<div class="table-wrap" style="box-shadow:none"><table><thead><tr><th style="width:26%">Field</th><th style="width:14%">Type</th><th style="width:14%">Required</th><th>Options / rubric</th></tr></thead><tbody>'+
+    dctQuestions.map(function(q){
+      var opt=q.options?(q.type==='enum'?'<span class="chip chip-gray">'+dctEsc(q.options)+'</span>':dctEsc(q.options)):'<span style="color:#94A3B8">—</span>';
+      return '<tr><td class="k">'+dctEsc(q.key||'(unnamed)')+'</td><td><span class="chip chip-blue">'+dctEsc(q.type)+'</span></td>'+
+        '<td>'+(q.required?'<span class="chip chip-green">required</span>':'<span style="font-size:11.5px;color:var(--text-secondary)">optional</span>')+'</td>'+
+        '<td style="color:var(--text-secondary)">'+opt+'</td></tr>';
+    }).join('')+'</tbody></table></div>';
+}
+
+/* ── Thresholds: two handles on a 0–100% confidence line ── */
+function dctThr(){
+  var c=parseInt(document.getElementById('thrConfirm').value,10)||0;
+  var a=parseInt(document.getElementById('thrAct').value,10)||0;
+  if(a<c){a=c;document.getElementById('thrAct').value=a;}
+  document.getElementById('dctBandEsc').style.width=c+'%';
+  document.getElementById('dctBandRev').style.width=(a-c)+'%';
+  document.getElementById('dctBandAct').style.width=(100-a)+'%';
+  document.getElementById('dctThrEscVal').textContent=c+'%';
+  document.getElementById('dctThrRevVal').textContent=c+'–'+a+'%';
+  document.getElementById('dctThrActVal').textContent=a+'%';
+  dctMarkDirty();dctSyncPreview();
+}
+
+/* ── Readiness, collapsibles, preview ── */
 function dctReadiness(){
   var en=document.getElementById('dctEnabled').checked;
-  var missing=!document.getElementById('dctIn').value||!document.getElementById('dctOut').value;
-  document.getElementById('dctReadiness').style.display=(en&&missing)?'':'none';
-  document.getElementById('dctSave').disabled=(en&&missing);
+  var noInput=!document.getElementById('dctIn').value;
+  var noContract=dctQuestions.length===0;
+  var noModel=!document.getElementById('dctModel').value;
+  var blocked=en&&(noInput||noContract||noModel);
+  document.getElementById('dctReadiness').style.display=blocked?'':'none';
+  document.getElementById('dctSave').disabled=blocked;
 }
-function dctAdv(){
+function dctToggleGen(){
+  var b=document.getElementById('dctGenBody'),open=b.style.display!=='none';
+  b.style.display=open?'none':'';document.getElementById('dctGenChev').textContent=open?'▶':'▼';
+}
+function dctToggleAdv(){
   var b=document.getElementById('dctAdvBody'),open=b.style.display!=='none';
-  b.style.display=open?'none':'';document.getElementById('dctChev').textContent=open?'▶':'▼';
+  b.style.display=open?'none':'';document.getElementById('dctAdvChev').textContent=open?'▶':'▼';
 }
 function dctSyncPreview(){
-  var n=document.getElementById('dctName').value||'…',p=document.getElementById('dctPurpose').value.trim();
-  var inp=document.getElementById('dctIn'),out=document.getElementById('dctOut');
-  var s="Decision tool '"+n+"': "+(p||'evaluates predefined System One questions against a constructed state and returns structured typed answers with confidence.');
-  if(inp.value)s+="\n\nInput data type: "+inp.value+".";
-  if(out.value)s+="\nOutput data type: "+out.value+".";
-  s+="\n\nReturns per-question typed answers with probabilities and an overall gate outcome (act >= 0.9, confirm >= 0.7, else escalate).";
+  var n=document.getElementById('dctName').value||'…';
+  var p=document.getElementById('dctPurpose').value.trim();
+  var inp=document.getElementById('dctIn').value;
+  var a=document.getElementById('thrAct').value,c=document.getElementById('thrConfirm').value;
+  var s="Decision tool '"+n+"': "+(p||'evaluates the authored questions against the constructed state and returns a typed answer per field with confidence.');
+  if(inp)s+="\n\nInput data type: "+inp+" (input only).";
+  if(dctQuestions.length){
+    s+="\n\nReturns an answer contract of "+dctQuestions.length+" field"+(dctQuestions.length===1?'':'s')+":";
+    dctQuestions.forEach(function(q){
+      s+="\n• "+(q.key||'(unnamed)')+" — "+q.type+(q.required?', required':', optional')+(q.options?' · '+q.options:'');
+    });
+  }else{
+    s+="\n\nNo contract authored yet.";
+  }
+  s+="\n\nGate: act ≥ "+a+"% confidence, review "+c+"–"+a+"%, escalate below "+c+"%.";
   document.getElementById('dctPreview').textContent=s;
   document.getElementById('dctToolChip').textContent='decision____'+(n==='…'?'…':n);
 }
-function dctSaveTool(){toast('Saved — new tools start as DISABLED drafts; enabling required both data types (pre-validated inline)','success');dctClose();dctRender();}
-['dctName','dctPurpose'].forEach(function(id){document.addEventListener('input',function(e){if(e.target.id===id)dctSyncPreview();});});
+function dctSaveTool(){
+  var name=(document.getElementById('dctName').value||'').trim();
+  if(!/^[a-z0-9][a-z0-9-]*$/.test(name)){toast('Tool name must use lowercase letters, numbers and hyphens only, starting with a letter or number.','error');return;}
+  var clash=DCT_TOOLS.some(function(t,i){return i!==dctEditing&&t.name===name;});
+  if(clash){toast('A decision tool named "'+name+'" already exists in this tenant.','error');return;}
+  if(document.getElementById('dctSave').disabled){toast('Save stays blocked until the tool has an input data type and at least one contract field.','error');return;}
+  dctSyncQuestionsFromDom();
+  var modelVal=document.getElementById('dctModel').value||'';
+  var parts=modelVal.split('::');
+  var payload={
+    name:name,
+    purpose:document.getElementById('dctPurpose').value.trim(),
+    enabled:document.getElementById('dctEnabled').checked,
+    provId:parts[0]||'',modelId:parts[1]||'',
+    input:document.getElementById('dctIn').value,
+    savedInput:document.getElementById('dctIn').value,
+    driftNote:'',
+    act:parseInt(document.getElementById('thrAct').value,10),
+    confirm:parseInt(document.getElementById('thrConfirm').value,10),
+    questions:dctQuestions.map(function(q){return {key:q.key,type:q.type,required:q.required,options:q.options,instructions:q.instructions};}),
+    desc:"Decision tool '"+name+"': evaluates "+dctQuestions.length+" authored question"+(dctQuestions.length===1?'':'s')+" against the input data type and returns a typed answer per field with confidence."
+  };
+  if(dctEditing!==null){DCT_TOOLS[dctEditing]=payload;}else{DCT_TOOLS.push(payload);}
+  dctDriftNote='';dctMarkClean();
+  dctRender();dctClose();
+  toast('Saved — the answer contract and input signature are persisted. Plans of every agent that reaches this tool were expired.','success');
+}
+
 
 function soRender(){
   var b=document.getElementById('soTableBody'); if(!b) return;

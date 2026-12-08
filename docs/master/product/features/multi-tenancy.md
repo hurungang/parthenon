@@ -2,7 +2,7 @@
 
 ## Epic Overview
 
-Parthenon runs as a single-tenant platform by default: one deployment serves one organization. Multi-tenancy is an **opt-in, platform-level switch (disabled by default)** that turns the platform into a self-serve SaaS: a visitor signs up with a personal email and password, instantly receives their own tenant workspace, and becomes its **tenant root user** — the permanent super-admin of that tenant. Growth is governed by license tiers (free / team / enterprise) with quotas on users, agent types, and monthly agent executions; tenants without an assigned license run on a free tier by default.
+Parthenon runs as a single-tenant platform by default: one deployment serves one organization. Multi-tenancy is an **opt-in, platform-level switch (disabled by default)** that turns the platform into a self-serve SaaS: a visitor signs up with a personal email and password, instantly receives their own tenant workspace, and becomes its **tenant root user** — the permanent super-admin of that tenant. Growth is governed by license tiers (free / team / enterprise) with editable per-tier default limits and per-tenant overrides on users, agent types, monthly agent executions, and built-in agent identities; every new tenant is seeded from its tier's defaults, and a tenant without an assigned license resolves from the free tier.
 
 The platform itself operates as the **root tenant** (workspace address `root`): platform staff are simply members of the root tenant holding platform roles. Every permission grant — including wildcards — stays strictly inside the session's tenant, and everyone signs in through one unified workspace-address flow. With the switch off, the deployment behaves exactly like the root tenant's workspace and all existing single-tenant behavior is preserved.
 
@@ -12,13 +12,15 @@ The platform itself operates as the **root tenant** (workspace address `root`): 
 - Self-serve acquisition: signup to a working tenant workspace in minutes, with zero platform-admin involvement.
 - Isolation by design: no user, agent, or API key can read or write another tenant's data through any interface.
 - Monetization-ready tiers: every quota-exceeded action is blocked with clear tier, limit, usage, and upgrade feedback.
+- Commercial limits are data, not constants: each tier has one editable default set, every tenant an explicit editable override, and a tier-default change never silently rewrites an existing tenant's license.
 - Zero regression: with multi-tenancy disabled, existing behavior and tests are unchanged.
 
 ## Users & Personas
 
 - **Prospective Owner (Visitor)** — signs up with a personal email and password and instantly owns a tenant workspace.
 - **Tenant Root User** — the person who registered the tenant; its permanent super-admin with ALL permissions inside the tenant. Root status cannot be changed, demoted, or removed by anyone. Limited to owning one tenant (the limit may be raised later).
-- **Platform Admin** — a member of the root tenant holding a platform role. Creates, suspends, resumes, and deletes tenants; controls the tenancy switch; assigns licenses and monitors quota usage. Does not browse tenant business data and cannot alter a tenant root.
+- **Platform Admin** — a member of the root tenant holding a platform role. Creates, suspends, resumes, and deletes tenants; controls the tenancy switch; edits tier default limits, assigns licenses and adjusts individual tenant overrides, and monitors quota usage. Does not browse tenant business data and cannot alter a tenant root.
+- **Support / Operations** — investigates a tenant hitting a limit and needs the effective limit, its source (tier default or tenant override), and current usage without guessing.
 - **Tenant Admin (delegated)** — administrator appointed within a tenant; fully self-sufficient inside their tenant, except they can never modify or remove the tenant root.
 - **Tenant User** — works only with their organization's data, using only tenant modules.
 - **Tenant Agent** — AI agent principal executing strictly within one tenant's skills, tools, and permissions.
@@ -50,7 +52,14 @@ Each tenant uses **only its own identity provider** — there is no shared provi
 One session is bound to exactly one tenant, and the root tenant is the default workspace. There is no in-session workspace switching: reaching another workspace always requires a fresh sign-in with an active membership there. With multi-tenancy disabled, only the root tenant's identity providers are used and sign-in to any non-root tenant workspace is rejected.
 
 ### License Tiers & Quotas
-Platform admins assign each tenant a license defining a tier — free / team / enterprise — with limits on maximum users, maximum agent types, and monthly agent executions (counted per calendar month, reset monthly). A tenant without a license automatically runs on the free tier. Reaching a quota blocks the corresponding action (inviting users, creating agent types, submitting executions) with feedback naming the tier, limit, current usage, and upgrade path; one exhausted quota does not block unrelated actions. Tenants and platform admins see tier, limits, and current usage at a glance.
+Each commercial tier — free / team / enterprise — carries four governable limits: maximum users, maximum agent types, monthly agent executions (counted per calendar month, reset monthly), and maximum built-in agent identities (see [Agent Identity](agent-identity.md)). Each tier also has one canonical, **editable default** for each limit; the built-in identity defaults are 5 on free, 25 on team and 100 on enterprise.
+
+- Every new tenant receives an explicit, editable license seeded from its tier's defaults at creation, so a tenant never starts unlicensed or with an empty limit.
+- A license that omits a limit resolves that limit from its tier's default; an explicit zero for built-in identities grants none, while the other limits must be at least one. A tenant with no license at all resolves entirely from the free-tier defaults.
+- A per-tenant override always wins, and editing a tier default never rewrites an existing explicit tenant value: defaults apply to tenants created afterwards and to any limit a tenant does not override. Retroactively rewriting an existing license is never done.
+- Platform admins edit all four limits on a tenant license and all four defaults per tier from the tenant console, which holds no hard-coded presets — so displayed and applied limits cannot drift.
+- Support and operations can see a tenant's effective limit, its current usage, and whether the limit comes from the tier default or a tenant override.
+- Reaching a quota blocks the corresponding action (inviting users, creating agent types, submitting executions, creating a built-in agent identity) with feedback naming the tier, limit, current usage, and upgrade path; one exhausted quota does not block unrelated actions. Removing a license returns the tenant to its tier's defaults rather than to nothing.
 
 ### Tenant Lifecycle
 Tenants have a unique name and unique web address. Platform admins can create, edit, suspend (blocks sign-in and ends active sessions, no data loss), resume, and delete tenants (explicit confirmation; full data removal; the address becomes reusable). All lifecycle actions are auditable.
@@ -66,6 +75,7 @@ Isolation is **strict**: every tenant is fully independent — no cross-tenant f
 - **Tenant-bound sessions**: a session created at one tenant's address is invalid everywhere outside that tenant.
 - **Agent isolation**: agents execute only with their tenant's skills, tools, credentials, and identities; agent-to-agent messages cannot cross tenants.
 - **API keys are tenant-bound**: a tenant's API key cannot access another tenant's resources.
+- **Stored credentials are tenant-bound**: a protected tenant secret is readable only for the tenant and record that own it, so cross-tenant use is impossible by construction (see [Secret Protection](secret-protection.md)).
 - **Operator limits**: platform admins manage tenant metadata and licenses but cannot browse tenant business data or alter a tenant root.
 - **Auditable boundaries**: cross-tenant access attempts, root-protection violations, and quota events are recorded with tenant attribution and visible to the platform admin.
 - **Fail-closed internal services**: internal endpoints between Control Center, Communication Hub, and Agent Runtime require a valid signed tenant context on every call; requests without one are rejected, never defaulted.
@@ -78,7 +88,12 @@ Isolation is **strict**: every tenant is fully independent — no cross-tenant f
 - With the switch on, an existing deployment is adopted as the root tenant with configuration and data intact and no identity-provider reconfiguration.
 - A visitor can self-register and land in a working tenant workspace as its root user, with no platform-admin action; duplicate registrations are blocked with a clear message.
 - Tenant root membership cannot be changed, demoted, or removed by anyone; attempts are rejected and audited.
-- Inviting users, creating agent types, or submitting executions beyond the tenant's tier quota is blocked with tier, limit, usage, and upgrade-path feedback; monthly executions reset at the start of each calendar month.
+- Inviting users, creating agent types, submitting executions, or creating a built-in agent identity beyond the tenant's tier quota is blocked with tier, limit, usage, and upgrade-path feedback; monthly executions reset at the start of each calendar month.
+- Free, team and enterprise each resolve a default for users, agent types, monthly executions and built-in agent identities; the built-in identity defaults are 5, 25 and 100 respectively.
+- A tenant created without a license receives an active license populated from its tier's defaults, editable from day one; a limit the license omits resolves from the tier default, an explicit zero for built-in identities grants none, and the other limits must be at least one.
+- Editing a tier default applies to tenants created afterwards and to any limit a tenant does not override; existing explicit tenant values are never rewritten.
+- The platform tenant console can edit all four limits on a tenant license and all four defaults per tier, and carries no hard-coded limit presets.
+- Creating a built-in agent identity beyond the quota is blocked with tier, limit, usage and next-step feedback; deleting one releases its quota slot, and exhausting this quota blocks no unrelated action.
 - No user, agent, or API key — through UI, API, agent execution, scheduling, notifications, or MCP tools — can read or write another tenant's data; attempts return "not found / permission denied" and are recorded as security-relevant audit events.
 - Optimization artifacts (conversations, plans, live-test approvals and results, model choice) resolve only within their owning tenant, and a resumed conversational turn never crosses tenants.
 - Everyone signs in via the unified workspace-address flow; non-members are rejected cleanly with "no access to this workspace".
@@ -89,6 +104,8 @@ Isolation is **strict**: every tenant is fully independent — no cross-tenant f
 ## Out of Scope
 
 - Billing, payments, and self-service plan purchase (license assignment is manual; enforcement is in scope).
+- Automatic tier upgrades based on usage, and retroactive rewriting of existing tenant licenses when a tier default changes.
+- Per-tenant custom tiers beyond the three commercial tiers.
 - Owning multiple tenants per user (limit fixed at one for now).
 - Rate limiting beyond tier quotas; data residency customization; per-tenant dedicated infrastructure.
 - Cross-tenant sharing, collaboration, or marketplaces; white-label branding beyond address and alias.

@@ -21,7 +21,9 @@ from typing import NamedTuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.log_redaction import redact_text
 from app.core.credential_vault import get_vault
+from app.core.secret_registry import build_secret_context
 from app.db.models.agent_api_key import AgentApiKey
 from app.db.models.agent_security import AgentInstanceCertificate
 from app.db.models.agents import AgentIdentity, AgentType
@@ -53,6 +55,13 @@ class AuthorizationResult(NamedTuple):
 
 
 # ── Core functions ────────────────────────────────────────────────────────────
+
+
+def _access_token_context(identity: AgentIdentity):
+    """AAD context for ``agent_identities.access_token`` bound to the row."""
+    return build_secret_context(
+        "agent_identities", "access_token", identity.id, identity.tenant_id
+    )
 
 
 async def resolve_permissions(
@@ -201,9 +210,11 @@ async def resolve_permissions(
             )
         vault = get_vault()
         try:
-            access_token_plain = vault.decrypt(identity.access_token)
+            access_token_plain = await vault.decrypt_scoped(
+                identity.access_token, _access_token_context(identity), db
+            )
         except Exception as exc:
-            logger.error("Failed to decrypt access token for identity %s: %s", identity.id, exc)
+            logger.error("Failed to decrypt access token for identity %s: %s", identity.id, redact_text(str(exc)))
             return AuthorizationResult(
                 authorized=False,
                 identity_token=None,
@@ -350,9 +361,11 @@ async def resolve_permissions_from_api_key(
             )
         vault = get_vault()
         try:
-            access_token_plain = vault.decrypt(identity.access_token)
+            access_token_plain = await vault.decrypt_scoped(
+                identity.access_token, _access_token_context(identity), db
+            )
         except Exception as exc:
-            logger.error("Failed to decrypt access token for identity %s: %s", identity.id, exc)
+            logger.error("Failed to decrypt access token for identity %s: %s", identity.id, redact_text(str(exc)))
             return AuthorizationResult(
                 authorized=False,
                 identity_token=None,

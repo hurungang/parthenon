@@ -217,7 +217,6 @@ async def test_decision_tool_create_list_get_update(
     record = created.json()["result"]["record"]
     tool_id = record["id"]
     assert record["name"] == name
-    assert record["status"] == "active"
     assert record["enabled"] is True
     assert record["ready"] is True
     assert record["decision_model_availability_id"] == availability_id
@@ -244,7 +243,6 @@ async def test_decision_tool_create_list_get_update(
             "id": tool_id,
             "data": {
                 "purpose": "Updated purpose.",
-                "status": "draft",
                 "enabled": False,
             },
         },
@@ -252,7 +250,6 @@ async def test_decision_tool_create_list_get_update(
     assert updated.status_code == 200, updated.text
     updated_record = updated.json()["result"]["record"]
     assert updated_record["purpose"] == "Updated purpose."
-    assert updated_record["status"] == "draft"
     assert updated_record["enabled"] is False
 
 

@@ -63,8 +63,8 @@ erDiagram
         uuid id
         uuid channel_id
         string key
-        string encrypted_value
-        boolean is_secret
+        string encrypted_value "protected at rest; tenant-bound through its channel"
+        boolean is_secret "governs disclosure only — never returned in clear"
     }
     RecipientGroup {
         uuid id
@@ -103,13 +103,15 @@ erDiagram
 | Entity | Description |
 |--------|-------------|
 | **ResultRecord** | A structured output saved by an agent or SOP via the `save_data` tool; accessible through the result repository. |
-| **DecisionExecutionResult** | Append-only audit record of each decision-tool execution: input state snapshot, per-question typed answers with probabilities and confidence, and the computed gate outcome (`act` / `confirm` / `escalate`). Scoped to the owning tenant of the decision tool. |
+| **DecisionExecutionResult** | Append-only audit record of each decision-tool execution: input state snapshot, per-answer-key typed answers with probabilities and confidence (keys mirror the tool's answer contract), and the computed gate outcome (`act` / `confirm` / `escalate`). Scoped to the owning tenant of the decision tool. |
 | **ScheduledJob** | A cron-based schedule that triggers an agent execution; **tenant-bound at creation**, and dispatch never falls back through `job → agent type` chains across tenants — each job executes under its owning tenant's context. |
 | **JobExecution** | A record of a single run of a ScheduledJob; inherits tenant scope via its parent job. |
 | **NotificationChannel** | A configured outbound destination for notifications; type is one of: email, Slack, Teams, or webhook. Name unique per tenant. |
 | **RecipientGroup** | A named, tenant-bound audience; agents and SOPs target a group by `slug`, resolved within the calling tenant only (name and slug unique per tenant). |
 | **GroupChannelMapping** | Many-to-many association between recipient groups and channels; both sides share the same tenant. |
 | **NotificationLog** | Immutable, tenant-attributed delivery record per channel attempt, including delivery outcome and error detail. |
+
+**Channel property protection:** every property value is stored as a protected envelope bound to the owning channel's tenant — `is_secret` is a **business attribute about disclosure**, not a claim about storage. A secret property is never returned in clear and surfaces only as *configured*; a non-secret property is returned as a readable value. Both are protected at rest.
 
 **Result reading:** only **typed** results produce a dedicated output record (`AgentOutput`, Agents module); text, markdown and JSON results are read from the agent session's **result envelope** (declared result type, payload and validation status), so not every result has an output row.
 

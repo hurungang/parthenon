@@ -91,7 +91,7 @@ The SOP Orchestrator executes an ordered sequence of steps defined on a SOP skil
 
 The MCP Hub acts as a proxy and session manager for all registered MCP tool servers. It supports two session types:
 
-- **Session-based** — each server has one or more named sessions with credential bindings. Credentials are encrypted with AES-256 at registration time and decrypted only at tool-call time; they are never returned in plaintext.
+- **Session-based** — each server has one or more named sessions with credential bindings. Credentials are stored as tenant-bound protected envelopes at registration time and decrypted only in Control Center at tool-call time; they are never returned in plaintext and never reach Agent Runtime or the hub's transport.
 - **Passthrough** — the executing agent's JWT is extracted from the request context and forwarded as the `Authorization: Bearer` header. The Credential Store is bypassed entirely; the receiving MCP server performs its own identity validation against the Keycloak `ai_agents` realm.
 
 The hub also maintains a bidirectional tool-to-skill index, enabling both skill → tools lookup and reverse tool → skills membership queries.

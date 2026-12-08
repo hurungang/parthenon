@@ -1,5 +1,5 @@
 import { Box, Typography } from '@mui/material'
-import { containsHtmlTags, sanitizeHtml } from '../utils/contentDetection'
+import { looksLikeHtmlDocument, sanitizeHtml } from '../utils/contentDetection'
 import { MarkdownRenderer } from './common/MarkdownRenderer'
 
 /** Shared MUI styling for rendered HTML content (markdown and HTML paths). */
@@ -42,7 +42,7 @@ interface ContentRendererProps {
 export function ContentRenderer({ content, mode = 'auto' }: ContentRendererProps) {
   if (!content) return null
 
-  const isHtml = containsHtmlTags(content)
+  const isHtml = looksLikeHtmlDocument(content)
 
   if (isHtml) {
     const sanitized = sanitizeHtml(content)

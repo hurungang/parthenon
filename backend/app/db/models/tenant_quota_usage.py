@@ -5,8 +5,11 @@ per tenant per calendar-month bucket (``period_start`` = first day of the
 month, UTC).  The counter is incremented exactly once per ACCEPTED
 execution at the Control Center enforcement point; a new month starts a
 fresh bucket so the reset is implicit, and usage is never refunded on
-completion/failure.  ``users`` and ``agent_types`` quotas are derived
-live from record counts and never persist rows here.
+completion/failure.  ``users``, ``agent_types`` and
+``builtin_agent_identities`` quotas are derived live from record counts and
+never persist rows here — so deletion frees the slot immediately and no
+reconciliation job is required.  The ``builtin_agent_identities`` enum value
+exists so the dimension is representable, not because it stores counters.
 
 Phase 10 — additive on the multi-tenancy foundation.
 """
@@ -30,11 +33,12 @@ from app.db.session import Base
 
 
 class QuotaType(str, enum.Enum):
-    """The three governed quotas (only monthly_executions persists rows)."""
+    """The four governed quotas (only monthly_executions persists rows)."""
 
     users = "users"
     agent_types = "agent_types"
     monthly_executions = "monthly_executions"
+    builtin_agent_identities = "builtin_agent_identities"
 
 
 class TenantQuotaUsage(Base):

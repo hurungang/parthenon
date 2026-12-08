@@ -55,5 +55,6 @@ Applies when the tenancy platform switch (`multi_tenancy_enabled`) is **on**, ty
 
 ## Notes
 
+- A protection failure (a stored secret cannot be decrypted) is **not** an authorisation denial, and adopted secrets must be re-protected for the adopting tenant — see [secret-protection-failure.md](secret-protection-failure.md).
 - The root-tenant adoption itself cannot be rolled back row-by-row; disabling the switch keeps the root-tenant references (data-preserving, reused on re-enable).
 - For rollback of the whole feature, follow the disable-first procedure in [rollback-change-specific.md](../../deployment/rollback-change-specific.md) (Change-Specific Rollback: Multi-Tenant Support).

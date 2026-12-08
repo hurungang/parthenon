@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.agent_security import TokenRefreshLog, TokenRefreshOutcome
-from app.db.models.agents import AgentIdentity, AgentTokenStatus
+from app.db.models.agents import AgentIdentity, AgentIdentityKind, AgentTokenStatus
 from app.db.models.mcp_hub import McpSession, McpSessionAuthType
 from app.db.models.token_health import (
     TokenCheckOutcome,
@@ -54,6 +54,19 @@ def _aware(value: datetime | None) -> datetime | None:
 # ── Pure classification (unit-testable, no I/O) ───────────────────────────────
 
 
+def is_token_bearing_identity(identity: AgentIdentity) -> bool:
+    """Single predicate: does this identity carry credentials?
+
+    Only a ``provider_backed`` identity has tokens. A ``built_in`` identity is
+    token-free, so it has no health surface at all — it is never classified,
+    listed, preflighted or audited as a token target.
+
+    A missing/legacy ``identity_kind`` reads as ``provider_backed`` (every
+    pre-existing row).
+    """
+    return getattr(identity, "identity_kind", None) != AgentIdentityKind.built_in
+
+
 def classify_identity_health(
     *,
     token_expires_at: datetime | None,
@@ -61,9 +74,14 @@ def classify_identity_health(
     token_status: AgentTokenStatus | str | None,
     last_token_refresh_outcome: TokenRefreshOutcome | str | None,
     has_refresh_token: bool | None = None,
+    identity_kind: AgentIdentityKind | None = None,
     now: datetime | None = None,
-) -> TokenHealthState:
+) -> TokenHealthState | None:
     """Classify an agent identity's token health.
+
+    A non-token-bearing identity (``built_in``) is **not applicable**: it
+    short-circuits to ``None`` — never ``unknown``. Every provider-backed
+    outcome is byte-identical to the pre-existing rules below.
 
     The refresh token is authoritative: while a refresh token exists the
     access token is renewed automatically, so an expired access token is NOT
@@ -90,6 +108,10 @@ def classify_identity_health(
     expiry may be unknown). When ``None`` it is inferred from
     ``refresh_token_expires_at``.
     """
+    if identity_kind == AgentIdentityKind.built_in:
+        # Not applicable — a built-in identity carries no credentials.
+        return None
+
     now = _aware(now) or _now_utc()
     status = AgentTokenStatus(token_status) if isinstance(token_status, str) else token_status
     outcome = (
@@ -170,8 +192,17 @@ def classify_session_health(
     return TokenHealthState.healthy
 
 
-def compute_identity_state(identity: AgentIdentity, now: datetime | None = None) -> TokenHealthState:
-    """Compute (read-time) health state for an ``AgentIdentity`` row."""
+def compute_identity_state(
+    identity: AgentIdentity, now: datetime | None = None
+) -> TokenHealthState | None:
+    """Compute (read-time) health state for an ``AgentIdentity`` row.
+
+    Returns ``None`` for a non-token-bearing (``built_in``) identity — there is
+    no health state to compute, and ``unknown`` would falsely imply a
+    credential exists.
+    """
+    if not is_token_bearing_identity(identity):
+        return None
     return classify_identity_health(
         token_expires_at=identity.token_expires_at,
         refresh_token_expires_at=identity.refresh_token_expires_at,
@@ -184,6 +215,7 @@ def compute_identity_state(identity: AgentIdentity, now: datetime | None = None)
             # even when only the expiry column is populated (legacy/test rows).
             or identity.refresh_token_expires_at is not None
         ),
+        identity_kind=identity.identity_kind,
         now=now,
     )
 
@@ -205,11 +237,12 @@ def persist_identity_health_state(
     identity: AgentIdentity,
     *,
     refresh_outcome: TokenRefreshOutcome,
-) -> TokenHealthState:
+) -> TokenHealthState | None:
     """Recompute and persist health fields on an identity after a refresh attempt.
 
-    Sets ``last_token_refresh_outcome`` and ``token_health_state``. Callers
-    flush/commit the session.
+    Sets ``last_token_refresh_outcome`` and ``token_health_state``. A
+    non-token-bearing identity persists no state (``None``) — it has no health
+    surface. Callers flush/commit the session.
     """
     identity.last_token_refresh_outcome = refresh_outcome
     state = compute_identity_state(identity)
@@ -275,17 +308,28 @@ class TokenHealthService:
     # ── Reads ────────────────────────────────────────────────────────────────
 
     async def list_identity_states(self) -> list[PreflightTarget]:
-        """All agent identities in scope with their computed health state."""
+        """All token-bearing agent identities in scope with their computed state.
+
+        Non-token-bearing (``built_in``) identities are skipped so the dashboard
+        summary counts and itemises only provider-backed identities.
+        """
         result = await self._db.execute(select(AgentIdentity))
-        return [
-            PreflightTarget(
-                kind=TokenHealthTargetKind.agent_identity,
-                id=identity.id,
-                name=identity.name,
-                state=compute_identity_state(identity),
+        targets: list[PreflightTarget] = []
+        for identity in result.scalars().all():
+            if not is_token_bearing_identity(identity):
+                continue
+            state = compute_identity_state(identity)
+            if state is None:  # defensive — predicate true implies a state
+                continue
+            targets.append(
+                PreflightTarget(
+                    kind=TokenHealthTargetKind.agent_identity,
+                    id=identity.id,
+                    name=identity.name,
+                    state=state,
+                )
             )
-            for identity in result.scalars().all()
-        ]
+        return targets
 
     async def list_session_states(self) -> list[PreflightTarget]:
         """Active OAuth2 MCP sessions in scope with their computed health state."""
@@ -337,6 +381,8 @@ class TokenHealthService:
         if identity is None:
             return target, None
         new_state = compute_identity_state(identity)
+        if new_state is None:  # non-token-bearing — nothing to classify
+            return target, None
         logger.info(
             "Preflight auto-refreshed agent_identity '%s' (%s): %s -> %s",
             target.name,
@@ -371,13 +417,20 @@ class TokenHealthService:
             identity = await self._db.get(AgentIdentity, identity_id)
             if identity is None:
                 return
+            # Built-in identities carry no credentials: never a preflight
+            # target, so no refresh attempt and no audit row.
+            if not is_token_bearing_identity(identity):
+                return
+            state = compute_identity_state(identity)
+            if state is None:  # defensive — predicate true implies a state
+                return
             seen_ids.add(key)
             targets.append(
                 PreflightTarget(
                     kind=TokenHealthTargetKind.agent_identity,
                     id=identity.id,
                     name=identity.name,
-                    state=compute_identity_state(identity),
+                    state=state,
                 )
             )
 

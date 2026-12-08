@@ -32,14 +32,26 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 os.environ.setdefault("ENVIRONMENT", "test")
 
 from app.db.models.agents import (
+    AgentIdentity,
+    AgentIdentityKind,
+    AgentIdentityStatus,
+    AgentIdentityType,
     AgentInputType,
     AgentOutputType,
     AgentRole,
+    AgentRoleMcpSession,
     AgentRoleSOP,
     AgentRoleSkill,
     AgentType,
     AgentTypeSopBinding,
     AgentTypeSkillBinding,
+)
+from app.db.models.mcp_hub import (
+    CredentialRequirement,
+    McpServer,
+    McpServerStatus,
+    McpSession,
+    McpSessionAuthType,
 )
 from app.db.models.platform_user import PlatformUser
 from app.db.models.skills import Skill, Sop
@@ -934,3 +946,248 @@ class TestBindingConflictMapping:
         assert errors[0]["resource_id"] == skill_id_str
         assert errors[0]["rule"] == "conflict"
         assert any(skill_id_str in m for m in detail.get("messages", []))
+
+
+# ── Credential-requirement boundary (builtin-agent-identities, Phase 5) ───────
+
+
+async def _seed_identity(
+    db: AsyncSession, *, kind: AgentIdentityKind, status: AgentIdentityStatus = AgentIdentityStatus.active
+) -> AgentIdentity:
+    identity = AgentIdentity(
+        id=uuid.uuid4(),
+        name=_unique_name("identity"),
+        identity_kind=kind,
+        identity_type=AgentIdentityType.realm_user,
+        status=status,
+    )
+    db.add(identity)
+    await db.flush()
+    return identity
+
+
+async def _seed_per_identity_server_for_role(
+    db: AsyncSession, role: AgentRole
+) -> tuple[McpServer, McpSession]:
+    server = McpServer(
+        id=uuid.uuid4(),
+        name=_unique_name("mcp"),
+        slug=_unique_name("mcp"),
+        base_url="https://mcp.example.com",
+        status=McpServerStatus.active,
+    )
+    db.add(server)
+    await db.flush()
+    session = McpSession(
+        id=uuid.uuid4(),
+        server_id=server.id,
+        name=f"session-{uuid.uuid4().hex[:6]}",
+        auth_type=McpSessionAuthType.passthrough,
+        credential_requirement=CredentialRequirement.per_identity,
+        is_active=True,
+    )
+    db.add(session)
+    db.add(
+        AgentRoleMcpSession(
+            role_id=role.id, mcp_session_id=session.id, server_id=server.id
+        )
+    )
+    await db.commit()
+    return server, session
+
+
+class TestCredentialRequirementGuard:
+    """Save-time refusal when a built-in identity meets a per-identity server."""
+
+    @pytest.mark.asyncio
+    async def test_builtin_identity_with_per_identity_server_refused(
+        self, db_session: AsyncSession
+    ):
+        role, sop, _ = await _setup_db_for_create(db_session)
+        await _seed_per_identity_server_for_role(db_session, role)
+        identity = await _seed_identity(db_session, kind=AgentIdentityKind.built_in)
+        await db_session.commit()
+        agent_name = _unique_name("agent")
+        app = _build_app(db_session)
+
+        patch1, patch2 = _patch_side_effects()
+        with _bypass_auth(), _mock_permission_allow(), patch1, patch2:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                resp = await client.post(
+                    "/api/v1/agents/types",
+                    json={
+                        "name": agent_name,
+                        "model_id": "gpt-4o-mini",
+                        "input_type": "conversation",
+                        "output_type": "auto",
+                        "identity_id": str(identity.id),
+                        "role_id": str(role.id),
+                        "sop_bindings": [{"sop_id": str(sop.id), "order": 0}],
+                    },
+                )
+
+        assert resp.status_code == 422, resp.text
+        detail = resp.json().get("detail", {})
+        assert detail.get("error") == "credential_requirement_failed"
+        assert detail.get("provider_route") == "/system/identity-providers"
+        assert detail["errors"] and detail["errors"][0]["requirement"] == "per_identity"
+        assert detail["errors"][0]["server_name"]
+
+        from sqlalchemy import select as sa_select
+
+        created = (
+            await db_session.execute(
+                sa_select(AgentType).where(AgentType.name == agent_name)
+            )
+        ).scalar_one_or_none()
+        assert created is None, "no agent type may be written on refusal"
+
+    @pytest.mark.asyncio
+    async def test_provider_backed_identity_with_per_identity_server_allowed(
+        self, db_session: AsyncSession
+    ):
+        role, sop, _ = await _setup_db_for_create(db_session)
+        server, _ = await _seed_per_identity_server_for_role(db_session, role)
+        identity = await _seed_identity(
+            db_session, kind=AgentIdentityKind.provider_backed
+        )
+        await db_session.commit()
+        app = _build_app(db_session)
+
+        patch1, patch2 = _patch_side_effects()
+        with _bypass_auth(), _mock_permission_allow(), patch1, patch2:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                resp = await client.post(
+                    "/api/v1/agents/types",
+                    json={
+                        "name": _unique_name("agent"),
+                        "model_id": "gpt-4o-mini",
+                        "input_type": "conversation",
+                        "output_type": "auto",
+                        "identity_id": str(identity.id),
+                        "role_id": str(role.id),
+                        "sop_bindings": [{"sop_id": str(sop.id), "order": 0}],
+                    },
+                )
+
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["identity_kind"] == "provider_backed"
+        surfaced = {s["server_name"] for s in body["per_identity_credential_servers"]}
+        assert server.name in surfaced
+
+    @pytest.mark.asyncio
+    async def test_deprovisioned_identity_refused_on_create(
+        self, db_session: AsyncSession
+    ):
+        role, sop, _ = await _setup_db_for_create(db_session)
+        identity = await _seed_identity(
+            db_session,
+            kind=AgentIdentityKind.built_in,
+            status=AgentIdentityStatus.deprovisioned,
+        )
+        await db_session.commit()
+        app = _build_app(db_session)
+
+        patch1, patch2 = _patch_side_effects()
+        with _bypass_auth(), _mock_permission_allow(), patch1, patch2:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                resp = await client.post(
+                    "/api/v1/agents/types",
+                    json={
+                        "name": _unique_name("agent"),
+                        "model_id": "gpt-4o-mini",
+                        "input_type": "conversation",
+                        "output_type": "auto",
+                        "identity_id": str(identity.id),
+                        "role_id": str(role.id),
+                        "sop_bindings": [{"sop_id": str(sop.id), "order": 0}],
+                    },
+                )
+
+        assert resp.status_code == 422, resp.text
+        detail = resp.json().get("detail", {})
+        assert detail.get("error") == "identity_deprovisioned"
+        assert "deprovisioned" in detail.get("message", "")
+
+    @pytest.mark.asyncio
+    async def test_existing_deprovisioned_reference_still_reads(
+        self, db_session: AsyncSession
+    ):
+        """Persisted references load and are flagged — reads never run the guard."""
+        role, sop, _ = await _setup_db_for_create(db_session)
+        identity = await _seed_identity(
+            db_session,
+            kind=AgentIdentityKind.built_in,
+            status=AgentIdentityStatus.deprovisioned,
+        )
+        agent_type = AgentType(
+            name=_unique_name("agent"),
+            model_id="gpt-4o-mini",
+            input_type=AgentInputType.conversation,
+            output_type=AgentOutputType.auto,
+            identity_id=identity.id,
+            role_id=role.id,
+        )
+        db_session.add(agent_type)
+        await db_session.flush()
+        db_session.add(
+            AgentTypeSopBinding(
+                id=uuid.uuid4(),
+                agent_type_id=agent_type.id,
+                sop_id=sop.id,
+                order=0,
+            )
+        )
+        await db_session.commit()
+        app = _build_app(db_session)
+
+        with _bypass_auth(), _mock_permission_allow():
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                resp = await client.get(f"/api/v1/agents/types/{agent_type.id}")
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["identity_id"] == str(identity.id)
+        assert body["identity_status"] == "deprovisioned"
+
+    @pytest.mark.asyncio
+    async def test_update_to_builtin_identity_with_per_identity_server_refused(
+        self, db_session: AsyncSession
+    ):
+        await _setup_db_for_create(db_session)
+        agent_type, _sop, role = await _seed_agent_type_with_binding(db_session)
+        await _seed_per_identity_server_for_role(db_session, role)
+        identity = await _seed_identity(db_session, kind=AgentIdentityKind.built_in)
+        await db_session.commit()
+        app = _build_app(db_session)
+
+        patch1, patch2 = _patch_side_effects()
+        with _bypass_auth(), _mock_permission_allow(), patch1, patch2:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                resp = await client.put(
+                    f"/api/v1/agents/types/{agent_type.id}",
+                    json={"identity_id": str(identity.id)},
+                )
+
+        assert resp.status_code == 422, resp.text
+        detail = resp.json().get("detail", {})
+        assert detail.get("error") == "credential_requirement_failed"
+        from sqlalchemy import select as sa_select
+
+        refreshed = (
+            await db_session.execute(
+                sa_select(AgentType).where(AgentType.id == agent_type.id)
+            )
+        ).scalar_one()
+        assert refreshed.identity_id is None, "refused update must not persist"

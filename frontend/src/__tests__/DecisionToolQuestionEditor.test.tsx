@@ -61,6 +61,13 @@ describe('DecisionToolQuestionEditor', () => {
     )
   })
 
+  it('renders the instructions field as a multi-line text area', () => {
+    renderEditor(base({ instructions: 'Line one\nLine two\nLine three' }))
+    const field = screen.getByLabelText(/^decisionTools\.instructions/)
+    expect(field.tagName).toBe('TEXTAREA')
+    expect(field).toHaveValue('Line one\nLine two\nLine three')
+  })
+
   it('edits a choice option key and description without losing other options', () => {
     const { onChange } = renderEditor(base())
     const keyFields = screen.getAllByLabelText(/^decisionTools\.optionKey$/)

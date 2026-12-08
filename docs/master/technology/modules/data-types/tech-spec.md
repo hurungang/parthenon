@@ -8,7 +8,7 @@ Agent Types reference data types as their **input** contract and/or — when the
 
 The module is owned entirely by **Control Center** — all database tables, services, and API endpoints reside within CC. Agent Runtime has no direct database access; it interacts via mTLS-protected internal endpoints.
 
-**Rules.** Child references are one level, same-tenant and never self-referencing (enforced by the service layer, not a composite FK). Deletion is blocked while any dependent exists and the conflict names its dependents: parent data types (with field names), agent types split into input and output consumers, and decision tools. Definition, guided projection and child-reference rows are written in one transaction; a reconcile path detects and repairs projection drift.
+**Rules.** Child references are one level, same-tenant and never self-referencing (enforced by the service layer, not a composite FK). Deletion is blocked while any dependent exists and the conflict names its dependents: parent data types (with field names), agent types split into input and output consumers, and decision tools **through their input contract only** — the retired legacy output reference uses `ON DELETE SET NULL` and never blocks deletion. Definition, guided projection and child-reference rows are written in one transaction; a reconcile path detects and repairs projection drift.
 
 ---
 
@@ -28,8 +28,8 @@ The module is owned entirely by **Control Center** — all database tables, serv
 | Component | Description |
 |-----------|-------------|
 | `schema_canonicalizer` | Pure conversion between the guided field list and the canonical definition; child extraction; guided-representability; field-level validation of the supported subset; projection drift detection and regeneration; definition resolution for legacy rows. |
-| `ChildReferenceService` | Persists and validates the child-reference projection (same-tenant, one-level, no self-reference), regenerates it wholesale per parent in the caller's transaction, and lists dependents for deletion protection. |
-| `DataTypeService` | Single write path for definition + projection + child rows. Create/update accept either editor view, make the definition authoritative, regenerate the projection in the same transaction, return dependent parents on edit, and expose reconcile/repair. Delete is blocked with named dependents (parent data types, agent input/output consumers, decision tools). |
+| `ChildReferenceService` | Persists and validates the child-reference projection (same-tenant, one-level, no self-reference), regenerates it wholesale per parent in the caller's transaction, and lists dependents for deletion protection (decision tools through their input only). |
+| `DataTypeService` | Single write path for definition + projection + child rows. Create/update accept either editor view, make the definition authoritative, regenerate the projection in the same transaction, return dependent parents on edit, and expose reconcile/repair. Delete is blocked with named dependents (parent data types, agent input/output consumers, decision tools consuming the type as input). |
 | `OutputService` | Typed output persistence and querying. `save_typed()` creates an `AgentOutput` row (declared result type included) and wires its ID back to `AgentJob.output_id`. Filters include result type and validation status; CSV export carries both. |
 | `SchemaValidationService` | Validates a payload against a resolved data type for both input (pre-dispatch) and output (post-run): required presence, type conformance, enum membership, list shape and one-level child shape. Returns field-level `ValidationResult`. |
 
@@ -98,7 +98,7 @@ The module is owned entirely by **Control Center** — all database tables, serv
 | `DataTypeFieldType` | Union: `'string' \| 'text' \| 'number' \| 'boolean' \| 'date' \| 'datetime' \| 'enum' \| 'child'` |
 | `AgentDataTypeField` | Interface: `{name, description?, type, enum_values?, required?, default?, is_list?, child_data_type_id?, child_data_type_slug?}` |
 | `AgentDataType` | Interface: `{id, name, slug, description, schema?, schema_version?, is_guided_representable?, fields[], child_references[], child_reference_count?, dependent_parents[], usage?, created_at, updated_at}` |
-| `ReferencingAgentType` / `DataTypeUsageInfo` / `DataTypeConsumer` / `DataTypeParentReference` | Interfaces: legacy consumer reference; expanded usage (referencing/output/input agent types, parent data types, decision tools, child references, total dependents); consumer id+name; parent with field-specific references |
+| `ReferencingAgentType` / `DataTypeUsageInfo` / `DataTypeConsumer` / `DataTypeParentReference` | Interfaces: legacy consumer reference; expanded usage (referencing/output/input agent types, parent data types, decision tools consuming the type as input, child references, total dependents); consumer id+name; parent with field-specific references |
 | `DataTypeCreate` / `DataTypeUpdate` / `DataTypeListResponse` | Request/response types for data type CRUD (canonical definition or guided fields) |
 | `AgentOutputResponse` | Interface: `{id, data_type_id, data_type_name, agent_type_id, agent_type_name, execution_session_id, field_values, result_type, validation_status, raw_output, created_at}` |
 | `AgentOutputQueryParams` | Interface: `{data_type_id?, agent_type_id?, date_from?, date_to?, result_type?, validation_status?, page?, page_size?}` |
@@ -128,7 +128,7 @@ The module is owned entirely by **Control Center** — all database tables, serv
 | `POST` | `/api/v1/data-types` | Create from a guided field list or a canonical definition; validates child rules, list flags, duplicate names, at least one field. Returns 201. |
 | `GET` | `/api/v1/data-types/{id}` | Detail with canonical definition, guided-representability, child references and named dependents. |
 | `PUT` | `/api/v1/data-types/{id}` | Update (same acceptance/validation); regenerates the guided projection and child references; returns dependent parents. |
-| `DELETE` | `/api/v1/data-types/{id}` | Delete. 204 on success, 409 with named dependents (parent data types with field names, agent input/output consumers, decision tools). |
+| `DELETE` | `/api/v1/data-types/{id}` | Delete. 204 on success, 409 with named dependents (parent data types with field names, agent input/output consumers, decision tools consuming the type as input). A legacy decision-tool output reference no longer blocks deletion. |
 | `POST` | `/api/v1/data-types/validate-source` | Validate-only source-mode definition; returns field problems and the guided-representability verdict without persisting. Declared before the identifier route. |
 | `GET` | `/api/v1/agent-outputs` | Query typed outputs with filters (incl. result type and validation status) and pagination. |
 | `GET` | `/api/v1/agent-outputs/export` | CSV export of filtered outputs incl. result type and validation status. `text/csv` streaming response. |
@@ -146,9 +146,11 @@ The module is owned entirely by **Control Center** — all database tables, serv
 
 | Status | Context | Meaning |
 |--------|---------|---------|
-| 409 | `DELETE /data-types/{id}` | One or more dependents exist. Body names parent data types (with field names), agent input/output consumers and decision tools. |
+| 409 | `DELETE /data-types/{id}` | One or more dependents exist. Body names parent data types (with field names), agent input/output consumers and decision tools (input reference only). |
 | 422 | `POST/PUT /data-types` | Validation failure: duplicate name/slug, empty definition, unsupported schema subset, duplicate field names, invalid child reference, list/child rule violation. |
 | 404 | `GET /data-types/{id}` | Data type not found (or outside the caller's tenant). |
+
+> Decision tools consume a data type as input only. Their legacy `output_data_type_id` is retired, its FK is `ON DELETE SET NULL`, and it is excluded from usage/dependent listings and deletion protection.
 
 ---
 

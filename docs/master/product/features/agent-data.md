@@ -52,6 +52,10 @@ The Agent Data module gives platform operators a dedicated UI for browsing inter
 - No database schema changes required — the existing data storage table supports all needed queries
 - The Agent Data page must be integrated into the sidebar under the Agents group, after Agent Data Types and before Agent Outputs
 
+## Conversation Turns
+
+Conversation turns execute without a backing agent job, so a `save_data` call made inside a conversation is linked to its `ConversationSession` rather than an execution session. These records are still displayed on the Agent Data page and remain retrievable via `get_data` by name, agent type, or conversation session. Task-agent and delegated saves keep their execution-session link (a delegated child running inside a conversation may carry both links).
+
 ## Multi-Tenancy Note
 
 When multi-tenancy is enabled (see [Multi-Tenancy](multi-tenancy.md) and [Strict Tenant Isolation](strict-tenant-isolation.md)), saved agent data is tenant-owned: every record carries its owning tenant, `save_data` writes with the calling tenant's binding, and retrieval (`get_data` and the internal listing APIs) filters strictly by tenant — an identical record name in another tenant is never retrievable. With multi-tenancy disabled (the default), behavior is unchanged — the deployment operates as the root tenant's workspace.

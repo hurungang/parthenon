@@ -301,6 +301,19 @@ async def test_store_refreshed_token_updates_fields(
     assert stored_expires == new_expires_at
 
     # Verify token stored encrypted (not plaintext)
-    vault = _make_vault()
-    stored_decrypted = vault.decrypt(agent_identity_with_expired_token.access_token)
+    from app.core.credential_vault import get_vault
+
+    vault = get_vault()
+    from app.core.secret_registry import build_secret_context
+
+    stored_decrypted = await vault.decrypt_scoped(
+        agent_identity_with_expired_token.access_token,
+        build_secret_context(
+            "agent_identities",
+            "access_token",
+            agent_identity_with_expired_token.id,
+            agent_identity_with_expired_token.tenant_id,
+        ),
+        db_session,
+    )
     assert stored_decrypted == new_token

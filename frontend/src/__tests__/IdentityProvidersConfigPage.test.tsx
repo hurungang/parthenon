@@ -98,14 +98,14 @@ describe('IdentityProvidersConfigPage', () => {
         {
           id: '1', provider_scope: 'user', provider_type: 'oidc_generic',
           display_name: 'User Provider', issuer_url: 'https://user.example.com',
-          client_id: 'user-client', encrypted_client_secret: 'enc',
+          client_id: 'user-client', has_client_secret: true,
           scopes: 'openid profile', claim_mappings: null, is_enabled: true,
           created_at: '', updated_at: '',
         },
         {
           id: '2', provider_scope: 'agent', provider_type: 'keycloak',
           display_name: 'Agent Provider', issuer_url: 'https://agent.example.com',
-          client_id: 'agent-client', encrypted_client_secret: 'enc',
+          client_id: 'agent-client', has_client_secret: true,
           scopes: 'openid', claim_mappings: null, is_enabled: true,
           created_at: '', updated_at: '',
         },

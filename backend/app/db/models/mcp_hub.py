@@ -68,8 +68,17 @@ class McpServer(Base):
     slug: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     base_url: Mapped[str] = mapped_column(String(2000), nullable=False)
-    # OAuth configuration for server-level authentication (auto-discovered or manually configured)
+    # OAuth configuration for server-level authentication (auto-discovered or
+    # manually configured). Holds NON-SECRET discovery parameters only
+    # (authorisation/token endpoint, client identifier, scopes, grant type) —
+    # the confidential client secret lives in
+    # ``encrypted_oauth_client_secret``, never in this blob.
     oauth_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Protected (envelope) OAuth client secret bound to this server record.
+    # Never plaintext, never returned to a client — write-only at the API.
+    encrypted_oauth_client_secret: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
     status: Mapped[McpServerStatus] = mapped_column(
         Enum(McpServerStatus, name="mcp_server_status_enum"),
         nullable=False,
@@ -111,8 +120,36 @@ class McpSessionAuthType(str, enum.Enum):
     passthrough = "passthrough"
 
 
+class CredentialRequirement(str, enum.Enum):
+    """How an MCP server/session expects to be given credentials.
+
+    This is a *configuration-time declaration*: it is written once when the
+    session is configured and read only by the save-time binding guard. It is
+    never inferred at run time and never derived from a live call.
+
+    ``platform_held`` — the platform holds the credential (API key, bearer
+        token, basic auth, or a stored and platform-refreshed OAuth2 token).
+    ``per_identity`` — the credential must belong to the executing identity
+        (``passthrough`` forwards the agent's own token); a built-in identity
+        cannot satisfy it.
+    ``none`` — the server needs no credential at all.
+    """
+
+    platform_held = "platform_held"
+    per_identity = "per_identity"
+    none = "none"
+
+
 class McpSession(Base):
-    """A named connection configuration on an MCP server with encrypted credentials."""
+    """A named connection configuration on an MCP server with encrypted credentials.
+
+    ``credential_requirement`` is the authoritative, configuration-time
+    declaration of how the server expects credentials. It is written once when
+    the session is configured (defaulted from ``auth_type`` when a client omits
+    it) and read only by the save-time binding guard — never inferred at run
+    time. Only ``passthrough`` is per-identity; stored credentials (including
+    OAuth2) are platform-held.
+    """
 
     __tablename__ = "mcp_sessions"
     __table_args__ = (
@@ -131,6 +168,15 @@ class McpSession(Base):
         Enum(McpSessionAuthType, name="mcp_session_auth_type_enum"),
         nullable=False,
         default=McpSessionAuthType.api_key,
+    )
+    #: Authoritative configuration-time credential declaration. Defaults to
+    #: ``platform_held``; existing rows are backfilled from ``auth_type`` at
+    #: migration time. Never inferred at run time.
+    credential_requirement: Mapped[CredentialRequirement] = mapped_column(
+        Enum(CredentialRequirement, name="credential_requirement_enum"),
+        nullable=False,
+        default=CredentialRequirement.platform_held,
+        server_default=CredentialRequirement.platform_held.value,
     )
     # AES-256 encrypted credential payload (JSON blob)
     encrypted_credentials: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -162,7 +208,15 @@ class McpSession(Base):
     token_health_state: Mapped[TokenHealthState | None] = mapped_column(
         Enum(TokenHealthState, name="token_health_state_enum"), nullable=True
     )
+    #: Non-secret OAuth metadata only (token endpoint, client identifier,
+    #: scopes, expiry hints). The confidential client secret lives in
+    #: ``encrypted_oauth_client_secret``, never in this blob.
     oauth_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Protected (envelope) OAuth client secret bound to this session record.
+    # Never plaintext, never returned to a client.
+    encrypted_oauth_client_secret: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
     # OAuth re-auth state (unrecoverable refresh failures)
     requires_reauth: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     last_refresh_error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -219,6 +273,12 @@ class McpTool(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     # JSON Schema for the tool's input parameters
     input_schema: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: Optional per-tool override of the owning server's credential
+    #: requirement. NULL means "inherit from the owning server's sessions".
+    #: A configuration-time declaration only — never inferred at run time.
+    requires_per_identity_credentials: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

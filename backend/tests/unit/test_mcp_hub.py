@@ -123,10 +123,10 @@ async def test_toolsyncservice_uses_oauth2_session_credentials():
     captured_headers = {}
 
     with patch("httpx.AsyncClient") as mock_client_cls, \
-         patch("app.services.mcp.tool_sync.get_vault") as mock_get_vault:
+         patch("app.core.credential_vault.get_vault") as mock_get_vault:
         # Mock vault decryption to return JSON with access_token
         mock_vault = MagicMock()
-        mock_vault.decrypt.return_value = '{"access_token": "test-oauth-token-xyz"}'
+        mock_vault.decrypt_scoped = AsyncMock(return_value='{"access_token": "test-oauth-token-xyz"}')
         mock_get_vault.return_value = mock_vault
 
         mock_client = AsyncMock()
@@ -147,7 +147,7 @@ async def test_toolsyncservice_uses_oauth2_session_credentials():
     assert result["added"] == 1
     assert "Authorization" in captured_headers
     assert captured_headers["Authorization"] == "Bearer test-oauth-token-xyz"
-    mock_vault.decrypt.assert_called_once_with("encrypted-blob")
+    mock_vault.decrypt_scoped.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -180,9 +180,9 @@ async def test_toolsyncservice_uses_bearer_token_session():
     captured_headers = {}
 
     with patch("httpx.AsyncClient") as mock_client_cls, \
-         patch("app.services.mcp.tool_sync.get_vault") as mock_get_vault:
+         patch("app.core.credential_vault.get_vault") as mock_get_vault:
         mock_vault = MagicMock()
-        mock_vault.decrypt.return_value = '{"token": "my-bearer-token"}'
+        mock_vault.decrypt_scoped = AsyncMock(return_value='{"token": "my-bearer-token"}')
         mock_get_vault.return_value = mock_vault
 
         mock_client = AsyncMock()
@@ -233,9 +233,9 @@ async def test_toolsyncservice_uses_api_key_session():
     captured_headers = {}
 
     with patch("httpx.AsyncClient") as mock_client_cls, \
-         patch("app.services.mcp.tool_sync.get_vault") as mock_get_vault:
+         patch("app.core.credential_vault.get_vault") as mock_get_vault:
         mock_vault = MagicMock()
-        mock_vault.decrypt.return_value = '{"api_key": "sk-secret-key"}'
+        mock_vault.decrypt_scoped = AsyncMock(return_value='{"api_key": "sk-secret-key"}')
         mock_get_vault.return_value = mock_vault
 
         mock_client = AsyncMock()
@@ -332,9 +332,9 @@ async def test_toolsyncservice_gracefully_handles_vault_decrypt_failure():
     captured_headers = {}
 
     with patch("httpx.AsyncClient") as mock_client_cls, \
-         patch("app.services.mcp.tool_sync.get_vault") as mock_get_vault:
+         patch("app.core.credential_vault.get_vault") as mock_get_vault:
         mock_vault = MagicMock()
-        mock_vault.decrypt.side_effect = Exception("Decryption failed")
+        mock_vault.decrypt_scoped = AsyncMock(side_effect=Exception("Decryption failed"))
         mock_get_vault.return_value = mock_vault
 
         mock_client = AsyncMock()

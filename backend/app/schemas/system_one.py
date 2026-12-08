@@ -30,11 +30,22 @@ SYSTEM_ONE_PRESET_BASE_URL = "https://api.typesafe.ai/v1/systemone"
 
 
 def _validate_base_url(value: str) -> str:
-    """Validate http(s) URL shape. The value is used verbatim — no rewriting."""
+    """Validate http(s) URL shape and reject embedded credentials.
+
+    The value is used verbatim — no path rewriting. Credentials embedded in
+    the address (userinfo or credential-bearing query parameters) are rejected
+    with an actionable error so no second unprotected copy of a secret is
+    persisted.
+    """
+    from app.core.url_sanitizer import UnsafeURLError, sanitize_base_url
+
     stripped = value.strip()
     if not (stripped.startswith("http://") or stripped.startswith("https://")):
         raise ValueError("base_url must be an http:// or https:// URL")
-    return stripped
+    try:
+        return sanitize_base_url(stripped)
+    except UnsafeURLError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 class SystemOneProviderCreate(BaseModel):

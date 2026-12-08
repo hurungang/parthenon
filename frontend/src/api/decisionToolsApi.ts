@@ -1,15 +1,15 @@
 /**
  * Typed API client functions for decision tools.
  *
- * Decision tools are user-definable tools behaving like system tools:
- * input/output contracts reference AgentDataType records, descriptions are
- * auto-generated, names are unique within the caller's tenant, and tools
- * are exposed as `decision____<name>` MCP tools.
+ * Decision tools are user-definable tools behaving like system tools: an input
+ * contract references an AgentDataType, the answer **contract** is derived from
+ * the tool's questions and persisted on save, descriptions are auto-generated,
+ * names are unique within the caller's tenant, and tools are exposed as
+ * `decision____<name>` MCP tools.
  */
 import apiClient from './apiClient'
 import type { DecisionEnabledModel } from './systemOneApi'
 
-export type DecisionToolStatus = 'draft' | 'active' | 'disabled'
 export type DecisionQuestionType = 'choice' | 'score' | 'noul'
 /** State maps from the execution input only (agent_data is retired). */
 export type StatePresetSource = 'input'
@@ -38,6 +38,37 @@ export interface StatePresetMapping {
   key: string
 }
 
+export type DecisionContractFieldType = 'choice' | 'score' | 'noul'
+
+/**
+ * One returned field of a decision tool. The contract is derived from the
+ * tool's questions and persisted on save — it is what the tool actually
+ * returns (answers are keyed by these field keys).
+ */
+export interface DecisionContractField {
+  key: string
+  type: DecisionContractFieldType
+  required: boolean
+  instructions?: string
+  /** choice: allowed option key → description. */
+  options?: { key: string; description: string }[]
+  /** score: ordered rubric legend. */
+  rubric?: string[]
+}
+
+export interface DecisionContract {
+  version: number
+  fields: DecisionContractField[]
+}
+
+/** Set when the referenced input data type changed since the contract save. */
+export interface DecisionInputDrift {
+  changed: boolean
+  added: string[]
+  removed: string[]
+  type_changed: string[]
+}
+
 export interface DecisionTool {
   id: string
   tenant_id: string | null
@@ -46,9 +77,15 @@ export interface DecisionTool {
   /** Auto-generated from the definition — what skills/agents/MCP clients see. */
   description: string | null
   input_data_type_id: string | null
+  /** @deprecated RETIRED — echoed for compatibility/audit only. */
   output_data_type_id: string | null
   input_data_type: AgentDataTypeSummary | null
+  /** @deprecated RETIRED — echoed for compatibility/audit only. */
   output_data_type: AgentDataTypeSummary | null
+  /** Persisted answer shape derived from the questions. */
+  contract: DecisionContract | null
+  /** Input drift since the contract was saved (null when in sync). */
+  input_drift: DecisionInputDrift | null
   state_preset: Record<string, StatePresetMapping> | null
   act_threshold: number
   confirm_threshold: number
@@ -58,9 +95,8 @@ export interface DecisionTool {
   provider_type: string | null
   provider_display_name: string | null
   model_name: string | null
-  status: DecisionToolStatus
   enabled: boolean
-  /** Readiness: both input and output data types are configured. */
+  /** Readiness: an input data type and a non-empty answer contract. */
   ready: boolean
   is_system: boolean
   created_at: string
@@ -72,13 +108,13 @@ export interface DecisionToolCreate {
   name: string
   purpose?: string
   input_data_type_id?: string | null
+  /** @deprecated RETIRED — seeds the contract when no questions are supplied. */
   output_data_type_id?: string | null
   state_preset?: Record<string, StatePresetMapping> | null
   act_threshold?: number
   confirm_threshold?: number
   provider_model?: string
   decision_model_availability_id?: string | null
-  status?: DecisionToolStatus
   enabled?: boolean
   questions: DecisionToolQuestion[]
 }
@@ -86,13 +122,13 @@ export interface DecisionToolCreate {
 export interface DecisionToolUpdate {
   purpose?: string
   input_data_type_id?: string | null
+  /** @deprecated RETIRED — seeds the contract when no questions are supplied. */
   output_data_type_id?: string | null
   state_preset?: Record<string, StatePresetMapping> | null
   act_threshold?: number
   confirm_threshold?: number
   provider_model?: string
   decision_model_availability_id?: string | null
-  status?: DecisionToolStatus
   enabled?: boolean
   questions?: DecisionToolQuestion[]
 }
@@ -105,13 +141,9 @@ export interface DecisionToolDescription {
 
 // ── CRUD ───────────────────────────────────────────────────────────────────
 
-/** List decision tools within the caller's tenant (filterable by status). */
-export async function listDecisionTools(
-  status?: DecisionToolStatus,
-): Promise<DecisionTool[]> {
-  const { data } = await apiClient.get<DecisionTool[]>('/decision-tools', {
-    params: { status: status || undefined },
-  })
+/** List decision tools within the caller's tenant. */
+export async function listDecisionTools(): Promise<DecisionTool[]> {
+  const { data } = await apiClient.get<DecisionTool[]>('/decision-tools')
   return data
 }
 

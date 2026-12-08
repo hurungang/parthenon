@@ -506,6 +506,7 @@ _KNOWLEDGE_ENTRIES: tuple[dict[str, Any], ...] = (
             "update_decision_tool", "list_decision_tools", "get_decision_tool",
             "when to use decision tool", "should i use a decision tool",
             "decision tool vs llm", "decision tool vs model",
+            "output contract", "answer contract",
         ],
         "rule_text": (
             "DECISION TOOLS (reference fact + suitability rule): a decision "
@@ -532,12 +533,13 @@ _KNOWLEDGE_ENTRIES: tuple[dict[str, Any], ...] = (
             "provider, model_name) and set decision_model_availability_id to "
             "one of those availability_ids; if the list is empty, no decision "
             "model is available and a decision tool cannot be enabled. "
-            "(b) BOTH input_data_type_id AND output_data_type_id from the "
-            "Agent Data Type registry are required for an ENABLED tool — a "
-            "tool without both is 'not ready' and cannot be enabled (create "
-            "it disabled as a draft, or set the types). (c) 'questions' is "
-            "optional: when omitted, one question is derived 1:1 from each "
-            "output data type field (manual questions override). (d) "
+            "(b) an input data type (input_data_type_id) AND at least one "
+            "question are required for an ENABLED tool — the questions define "
+            "the tool's returned shape (its persisted answer contract). A tool "
+            "without both is 'not ready' and cannot be enabled (create it "
+            "disabled as a draft, or fill them in). Do NOT send an output data "
+            "type: that field is RETIRED and changes nothing — it only seeds "
+            "the contract for legacy clients that send no questions. (d) "
             "'state_preset' optionally maps state keys to input fields "
             "({state_key: {source: 'input', key: '<input field>'}}); a key "
             "with no explicit mapping resolves 1:1 to the same-named input "

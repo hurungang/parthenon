@@ -1035,3 +1035,98 @@ describe('AgentTypeForm', () => {
     ).legacy_auto).toBe(true)
   })
 })
+
+// ── Identity kind labels, retired options, credential preview ────────────────
+// (builtin-agent-identities, Phase 7)
+
+describe('AgentTypeForm — identity kind & credential boundary', () => {
+  function mockIdentities(rows: unknown[]) {
+    return async () => {
+      const mockApiClient = (await import('../api/apiClient')).default
+      ;(mockApiClient.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+        if (String(url).includes('/agents/identities')) return Promise.resolve({ data: rows })
+        return Promise.resolve({ data: [] })
+      })
+    }
+  }
+
+  it('labels each identity option with its kind', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    await mockIdentities([
+      { id: 'id-b', name: 'Eval Bot', identity_kind: 'built_in', status: 'active', realm_name: null, realm_username: null, identity_type: 'realm_user' },
+      { id: 'id-p', name: 'OAuth Bot', identity_kind: 'provider_backed', status: 'active', realm_name: 'ai_agents', realm_username: 'oauth', identity_type: 'realm_user' },
+    ])()
+    render(
+      <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
+      { wrapper },
+    )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    // Open the identity select.
+    const identitySelect = screen.getByText('agents.types.identity', { selector: 'label' })
+    const selectRoot = identitySelect.closest('.MuiFormControl-root') as HTMLElement
+    const trigger = selectRoot.querySelector('[role="combobox"]') as HTMLElement
+    fireEvent.mouseDown(trigger)
+    await waitFor(() => {
+      expect(screen.getByText('agents.types.identityOptionBuiltIn')).toBeDefined()
+      expect(screen.getByText('agents.types.identityOptionProvider')).toBeDefined()
+    })
+  })
+
+  it('never offers a deprovisioned identity as a new selection (disabled)', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    await mockIdentities([
+      { id: 'id-retired', name: 'Retired Bot', identity_kind: 'built_in', status: 'deprovisioned', realm_name: null, realm_username: null, identity_type: 'realm_user' },
+    ])()
+    render(
+      <AgentTypeForm values={defaultAgentTypeFormValues} onChange={vi.fn()} />,
+      { wrapper },
+    )
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    const identitySelect = screen.getByText('agents.types.identity', { selector: 'label' })
+    const selectRoot = identitySelect.closest('.MuiFormControl-root') as HTMLElement
+    const trigger = selectRoot.querySelector('[role="combobox"]') as HTMLElement
+    fireEvent.mouseDown(trigger)
+    // A retired identity that is not the current selection is filtered out entirely.
+    await waitFor(() => {
+      expect(screen.queryByText('agents.types.identityOptionRetired')).toBeNull()
+    })
+  })
+
+  it('shows the credential-requirement warning for a built-in identity bound to a per-identity server', async () => {
+    const { AgentTypeForm } = await import('../pages/agents/AgentTypeForm')
+    const mockApiClient = (await import('../api/apiClient')).default
+    ;(mockApiClient.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      const u = String(url)
+      if (u.includes('/agents/identities')) {
+        return Promise.resolve({
+          data: [
+            { id: 'id-b', name: 'Eval Bot', identity_kind: 'built_in', status: 'active', realm_name: null, realm_username: null, identity_type: 'realm_user' },
+          ],
+        })
+      }
+      if (u.includes('/agents/roles/role-1/mcp-sessions')) {
+        return Promise.resolve({
+          data: [{ id: 'sess-1', name: 's', server_id: 'srv-1', server_name: 'oauth-server', server_slug: 'oauth' }],
+        })
+      }
+      if (u.includes('/mcp/servers/srv-1/sessions')) {
+        return Promise.resolve({
+          data: [{ id: 'sess-1', credential_requirement: 'per_identity' }],
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+
+    const values = {
+      ...defaultAgentTypeFormValues,
+      identity_id: 'id-b',
+      role_id: 'role-1',
+    }
+    render(<AgentTypeForm values={values} onChange={vi.fn()} />, { wrapper })
+    await waitFor(() => expect(screen.queryByTestId('agent-type-form-loading')).toBeNull())
+    await waitFor(() => {
+      expect(screen.getByTestId('identity-credential-requirement')).toBeDefined()
+    })
+    expect(screen.getByText('agents.types.credentialRequirementTitle')).toBeDefined()
+  })
+})

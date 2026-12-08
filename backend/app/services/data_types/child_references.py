@@ -243,10 +243,10 @@ class ChildReferenceService:
         )
         decision_rows = await db.execute(
             select(DecisionTool.id, DecisionTool.name)
-            .where(
-                (DecisionTool.input_data_type_id == data_type_id)
-                | (DecisionTool.output_data_type_id == data_type_id)
-            )
+            # Decision tools consume a data type as their INPUT only; the
+            # legacy output reference is retired and never blocks deletion
+            # (its FK is ON DELETE SET NULL).
+            .where(DecisionTool.input_data_type_id == data_type_id)
             .order_by(DecisionTool.name)
         )
 

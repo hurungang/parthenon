@@ -14,7 +14,9 @@
 - **WHEN** an agent triggers `system____send_notification` with a group slug, **THEN** a `NotificationLog` entry is created per assigned channel with per-channel delivery status.
 - **WHEN** one notification channel fails, **THEN** delivery continues to the remaining channels.
 - **WHEN** notification `source_type` is tool-triggered, **THEN** it is recorded as `AGENT`; **WHEN** UI-triggered, **THEN** `MANUAL`.
-- **WHEN** a channel credential is written, **THEN** it is encrypted at rest and secret properties are omitted from read responses.
+- **WHEN** a channel credential is written, **THEN** every property value is protected at rest, delivery decrypts
+  only inside Control Center, non-secret values still render as values, and secret values appear only as a
+  configured indicator.
 - **WHEN** a user without `scheduling:read` requests `GET /api/v1/schedules`, **THEN** 403 is returned.
 - **WHEN** a user without `conversation:read` requests `GET /api/v1/conversations`, **THEN** 403 is returned.
 - **WHEN** a user without `result:read` requests `GET /api/v1/results`, **THEN** 403 is returned.
@@ -66,3 +68,40 @@
 - `e2e/tests/notifications/channel-management.spec.ts`, `e2e/tests/notifications/recipient-group-management.spec.ts`, `e2e/tests/notifications/notification-sending.spec.ts`, `e2e/tests/notifications/real-backend-integration.spec.ts`
 - `e2e/tests/observability.spec.ts`
 - `e2e/tests/permission-errors.spec.ts` — structured 403 error rendering across all operations pages
+
+---
+
+## encrypt-tenant-secrets Update — Notifications & Operator Surfaces (2026-12)
+
+Notification channel properties are inside the platform secret-protection guarantee. The full coverage map lives
+in [`secret-protection-test-plan.md`](secret-protection-test-plan.md); the operations deltas are:
+
+**Notification channel credentials**
+- Every channel property value (secret and non-secret) is stored protected at rest; delivery decrypts only inside
+  Control Center. Non-secret values still render as values; a secret returns only a configured indicator, never a
+  value or a stored payload.
+- Saving a channel without re-entering a secret retains the stored value (omit means unchanged); re-entering
+  replaces it; no response echoes it.
+- Delivery keeps working after rollout without re-entering credentials; a genuine provider rejection still surfaces
+  today's actionable error detail, never a protection error.
+
+**Operator surfaces (no new screens)**
+- The `secrets-audit` command enumerates every secret-bearing location, prints only counts/classification and takes
+  its exit status as the verdict; `--json` is machine-readable.
+- The `secrets-backfill` dry-run classifies exactly as the audit and writes nothing; `secrets-rotate-kek` and
+  `secrets-rotate-tenant` support `--dry-run` and `--resume`; `secrets-rotation-status` is read-only. No command
+  prints a secret, key or ciphertext.
+- Production startup refuses an unsafe key; non-production warns explicitly. See `docs/master/operations/` for the
+  runbook.
+
+**Test files (verified present):**
+- `backend/tests/unit/test_notification_service.py` — scoped (channel-bound) decryption and delivery fallback.
+- `backend/tests/integration/test_notification_api.py` — channel/property response shape with secret values omitted;
+  `backend/tests/integration/test_notification_tenant_dispatch.py` — tenant-scoped dispatch.
+- `backend/tests/services/test_credential_response_indicators.py` — the `has_value` configured indicator on a
+  secret property response.
+- `backend/tests/db/test_secret_no_plaintext_db.py` — direct-column sentinel proof for `channel_properties`.
+- `backend/tests/services/test_secret_audit.py`, `backend/tests/services/test_secret_backfill.py`,
+  `backend/tests/services/test_secret_rotation.py`, `backend/tests/integration/test_secret_operator_cli.py` — the
+  operator commands above.
+- `backend/tests/unit/test_startup_key_validation.py` — startup refusal/warning.

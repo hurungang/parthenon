@@ -46,6 +46,11 @@ export interface Identity {
 
 export type McpServerStatus = 'active' | 'inactive' | 'error'
 export type McpSessionAuthType = 'api_key' | 'bearer_token' | 'basic_auth' | 'oauth2' | 'none' | 'passthrough'
+/**
+ * How an MCP session expects to be given credentials — a configuration-time
+ * declaration read by the save-time binding guard, never inferred at run time.
+ */
+export type CredentialRequirement = 'platform_held' | 'per_identity' | 'none'
 
 export interface McpServer {
   id: string
@@ -73,6 +78,8 @@ export interface McpSession {
   is_default: boolean
   identity_binding: Record<string, unknown> | null
   credential_config: Record<string, unknown> | null
+  /** Effective per-configuration credential declaration (read model). */
+  credential_requirement?: CredentialRequirement
   oauth_expires_at: string | null
   oauth_refresh_expires_at: string | null
   requires_reauth: boolean
@@ -91,6 +98,8 @@ export interface McpTool {
   description: string | null
   input_schema: Record<string, unknown> | null
   is_active: boolean
+  /** Null/absent = inherit the owning server's effective requirement. */
+  requires_per_identity_credentials?: boolean | null
   created_at: string
   updated_at: string
 }
@@ -231,6 +240,18 @@ export interface SopWorkflowPreviewResponse {
 export type AgentInstanceStatus = 'created' | 'active' | 'closed' | 'error'
 export type AgentIdentityType = 'realm_user'
 export type AgentIdentityStatus = 'active' | 'suspended' | 'deprovisioned'
+/**
+ * What backs an agent identity.
+ *
+ * - `provider_backed` — an OIDC principal backed by the tenant's identity
+ *   provider; token/realm/refresh attributes are meaningful.
+ * - `built_in` — a token-free, provider-free principal created inside
+ *   Parthenon for evaluation. It holds no credentials and never expires.
+ *
+ * Payloads that predate the discriminator (or omit it) read as
+ * `provider_backed` — see `identityKindOf` in `utils/agentIdentityUtils.ts`.
+ */
+export type AgentIdentityKind = 'provider_backed' | 'built_in'
 export type AgentJobStatus =
   | 'queued'
   | 'running'
@@ -270,6 +291,8 @@ export interface AgentRole {
 export interface AgentIdentity {
   id: string
   name: string
+  /** Kind discriminator; absent legacy payloads read as `provider_backed`. */
+  identity_kind?: AgentIdentityKind
   identity_type: AgentIdentityType
   realm_name: string | null
   realm_username: string | null
@@ -615,11 +638,30 @@ export interface SkillBindingInput {
   order: number
 }
 
+/**
+ * One bound MCP server whose effective credential requirement is
+ * `per_identity`. Surfaced on the agent-type read model so the form can warn
+ * that a built-in identity cannot satisfy it — no extra endpoint.
+ */
+export interface CredentialRequirementServer {
+  server_id: string
+  server_name: string
+  server_slug?: string | null
+  requirement: CredentialRequirement
+  /** Bound tool names reaching this server where known. */
+  tools: string[]
+}
+
 export interface AgentType {
   id: string
   name: string
   description: string | null
   identity_id: string | null
+  /** Kind/status of the bound identity (builtin-agent-identities read view). */
+  identity_kind?: AgentIdentityKind | null
+  identity_status?: AgentIdentityStatus | null
+  /** Bound servers requiring per-identity credentials (empty when unset). */
+  per_identity_credential_servers?: CredentialRequirementServer[]
   role_id: string | null
   model_id: string | null
   system_instruction: string | null
@@ -1197,6 +1239,7 @@ export interface AgentDataResponse {
   id: string
   agent_type_id: string | null
   session_id: string | null
+  conversation_session_id?: string | null
   data_name: string
   data_value: unknown
   data_type: string
@@ -1283,6 +1326,8 @@ export interface LicenseRead {
   max_users: number
   max_agent_types: number
   monthly_agent_executions: number
+  /** Effective built-in identity limit (legacy NULL is resolved server-side). */
+  max_builtin_agent_identities?: number | null
   assigned_at: string | null
 }
 
@@ -1292,15 +1337,26 @@ export interface TenantUsageRead {
   max_users: number
   max_agent_types: number
   monthly_agent_executions: number
+  /** Effective built-in identity limit (free tier 5; licensed value else 0). */
+  max_builtin_agent_identities: number
   users: number
   agent_types: number
   executions_this_month: number
+  /** Live count of the tenant's built-in identities (all statuses). */
+  builtin_agent_identities: number
 }
+
+/** One quota dimension the backend can refuse on. */
+export type QuotaType =
+  | 'users'
+  | 'agent_types'
+  | 'monthly_executions'
+  | 'builtin_agent_identities'
 
 /** Structured quota refusal payload (backend quota_exhausted contract). */
 export interface QuotaBlockedPayload {
   code: 'quota_exhausted'
-  quota_type: 'users' | 'agent_types' | 'monthly_executions'
+  quota_type: QuotaType
   tier: LicenseTier
   limit: number
   used: number

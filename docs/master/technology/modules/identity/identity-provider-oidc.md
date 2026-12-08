@@ -16,7 +16,7 @@ three-tier authentication pipeline, and super admin.
 | `Super Admin Auth` (functions) | Reads super admin credentials from environment variables; validates username/password against bcrypt-hashed password via `super_admin_login()`; issues short-lived internal JWT via `super_admin_reissue()` for UI access; `super_admin_enabled()` reads enable/disable state from env var |
 | `OIDCClient` (refactored) | Multi-provider JWT validation with per-provider config (issuer, audience, algorithm, claims mapping); per-provider JWKS and discovery caching; claim extraction with configurable mapping |
 | `JWTAuthMiddleware` (updated) | Three-tier pipeline: (1) super admin token validation, (2) per-provider OIDC JWT validation via registry, (3) public path bypass; detailed auth failure logging; also syncs user/groups after OIDC validation |
-| `CredentialVault` | AES-256-GCM encryption for OIDC client secrets stored in the database |
+| `CredentialVault` | Tenant-bound AES-256-GCM envelope encryption for OIDC client secrets stored in the database (see [security](../security/tech-spec.md)) |
 
 ### Frontend — System Config OIDC UI
 
@@ -43,7 +43,7 @@ All require super admin or admin role:
 
 | Method | Path | Auth | Purpose |
 |--------|------|------|---------|
-| `GET` | `/api/v1/system/identity-providers` | JWT (admin) | List all configured providers (user + agent), masked secrets |
+| `GET` | `/api/v1/system/identity-providers` | JWT (admin) | List all configured providers (user + agent); each returns a client-secret-configured indicator, never a secret or ciphertext |
 | `GET` | `/api/v1/system/identity-providers/{scope}` | JWT (admin) | Get single provider by scope (user or agent) |
 | `POST` | `/api/v1/system/identity-providers` | JWT (admin) | Create a new provider config; validates OIDC Discovery on save |
 | `PUT` | `/api/v1/system/identity-providers/{scope}` | JWT (admin) | Update existing provider config |
@@ -154,7 +154,7 @@ OIDC provider configuration is database-backed (`identity_provider_configs`, man
 | `OIDCError` | class | Exception raised on OIDC validation failure | `backend/app/core/oidc_client.py` |
 | `get_oidc_client` | function | Factory returning configured `OIDCClient` for a given provider | `backend/app/core/oidc_client.py` |
 | `get_settings` | function | Application settings (updated to load OIDC from DB) | `backend/app/core/config.py` |
-| `CredentialVault` | class | AES-256-GCM encryption for OIDC client secrets | `backend/app/core/credential_vault.py` |
+| `CredentialVault` | class | Tenant-bound envelope encryption for OIDC client secrets (see [security](../security/tech-spec.md)) | `backend/app/core/credential_vault.py` |
 
 ### OIDC Configuration & Auth Pipeline — Services
 

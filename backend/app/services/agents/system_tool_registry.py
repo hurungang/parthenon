@@ -1253,7 +1253,6 @@ _TOKEN_FALLBACK_MODES: tuple[str, ...] = (
 _CONVERSATIONAL_VISIBILITY_MODES: tuple[str, ...] = ("enabled", "disabled")
 _CONVERSATIONAL_CONTINUATION_POLICIES: tuple[str, ...] = ("allow",)
 _TARGET_TYPES: tuple[str, ...] = ("agent",)  # JobTargetType
-_DECISION_TOOL_STATUSES: tuple[str, ...] = ("draft", "active", "disabled")  # DecisionToolStatus
 _DECISION_QUESTION_TYPES: tuple[str, ...] = ("choice", "score", "noul")  # DecisionQuestionType
 
 _ID_OR_NAME = "(accepts a UUID or the entity's exact name, tenant-scoped; unknown value fails with 404 and no partial write)"
@@ -1596,13 +1595,14 @@ _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
                 "auto-generated tool description that skills/agents/MCP clients see."
             ),
             "input_data_type_id": _s(
-                f"Agent Data Type for the input contract {_ID_OR_NAME}. REQUIRED "
-                "for an enabled tool (the tool is not ready without both types)."
+                f"Agent Data Type for the input state {_ID_OR_NAME}. REQUIRED "
+                "for an enabled tool."
             ),
             "output_data_type_id": _s(
-                f"Agent Data Type for the typed output contract {_ID_OR_NAME}. "
-                "REQUIRED for an enabled tool; when no manual 'questions' are "
-                "supplied, one question is derived 1:1 from each output field."
+                "LEGACY / deprecated. Do NOT send it for new tools. When no "
+                "'questions' are supplied it still SEEDS the answer contract "
+                "from that data type's fields (compatibility only); the "
+                "reference itself is retired and changes nothing else."
             ),
             "state_preset": _obj_field(
                 "Optional mapping of state keys to input properties: "
@@ -1611,11 +1611,11 @@ _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
             ),
             "act_threshold": {
                 "type": "number",
-                "description": "Confidence at or above which the caller may act automatically (0–1; default 0.9; must be ≥ confirm_threshold).",
+                "description": "Confidence at or above which the caller may act automatically (0–1; default 0.6; must be ≥ confirm_threshold).",
             },
             "confirm_threshold": {
                 "type": "number",
-                "description": "Confidence at or above which the caller should confirm before acting (0–1; default 0.7).",
+                "description": "Confidence at or above which the caller should confirm before acting (0–1; default 0.2).",
             },
             "decision_model_availability_id": _s(
                 "Enabled decision model availability id — REQUIRED in practice. "
@@ -1623,30 +1623,26 @@ _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
                 "(provider enabled AND model enabled); a model name is also "
                 "accepted when it uniquely matches an enabled model."
             ),
-            "status": _enum_field(
-                _DECISION_TOOL_STATUSES,
-                "Lifecycle status (default active). A draft/disabled tool may omit the data types; an enabled tool cannot.",
-            ),
             "enabled": _bool_field(
-                "Whether the tool is enabled for use (default true). Enabling requires both input and output data types."
+                "Whether the tool is enabled for use (default true). Enabling requires an input data type and at least one question (the answer contract)."
             ),
             "questions": {
                 "type": "array",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "question_key": _s("REQUIRED unique key for this question (matches the output field it answers)."),
+                        "question_key": _s("REQUIRED unique key for this answer — it becomes the returned field key."),
                         "question_type": _enum_field(
                             _DECISION_QUESTION_TYPES,
                             "choice = pick an option; score = ordered rubric score; noul = binary numeric judgment.",
                         ),
-                        "instructions": _s("Question text / instructions the model evaluates."),
+                        "instructions": _s("Question text / instructions the model evaluates (multi-line allowed)."),
                         "criteria_options": {
                             "type": ["object", "array", "null"],
                             "description": (
                                 "choice → object mapping option key → description; score → ordered "
-                                "rubric list; noul → omit/null. Questions are optional: when omitted "
-                                "they are derived 1:1 from the output data type at execution time."
+                                "rubric list; noul → omit/null. These ARE the returned shape: the tool "
+                                "persists a contract derived 1:1 from them."
                             ),
                         },
                         "is_required": _bool_field("Whether an answer is required (default true)."),
@@ -1656,9 +1652,8 @@ _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
                     "additionalProperties": False,
                 },
                 "description": (
-                    "Optional manual question set. When omitted, questions are derived 1:1 "
-                    "from the output data type's fields. On update the provided list "
-                    "REPLACES the manual question set."
+                    "The questions define what the tool returns. On update the provided "
+                    "list REPLACES the question set (and therefore the saved contract)."
                 ),
             },
         },
@@ -1666,9 +1661,10 @@ _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
         "merge": (),
         "update_note": (
             "Decision-tool NAME is immutable after create. A decision tool is only "
-            "useful when enabled AND both input/output data types are set; bind it to "
-            "a SKILL (by 'decision____<name>' or its virtual tool id) so roles/agents "
-            "can reach it."
+            "useful when enabled AND it has an input data type and at least one "
+            "question (its answer contract); bind it to a SKILL (by "
+            "'decision____<name>' or its virtual tool id) so roles/agents can reach "
+            "it. Editing the tool expires the plans of the agents that use it."
         ),
     },
 }

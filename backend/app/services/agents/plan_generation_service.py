@@ -359,6 +359,29 @@ class PlanGenerationService:
         skill_data_list: list[dict[str, Any]] = []
         tool_data_list: list[dict[str, Any]] = []
 
+        # Decision tools have no ``mcp_tools`` row: a skill binds them through
+        # a deterministic virtual uuid5 id, so they are resolved separately and
+        # surfaced as ``decision____<name>`` alongside MCP tools.
+        decision_by_virtual_id: dict[str, Any] = {}
+        if all_skill_ids:
+            from app.db.models.decision_tools import DecisionTool
+            from app.services.system_one.decision_tool_service import (
+                decision_tool_virtual_tool_id,
+            )
+
+            decision_rows = await db.execute(
+                select(DecisionTool)
+                .where(
+                    DecisionTool.tenant_id == agent_type.tenant_id,
+                    DecisionTool.enabled.is_(True),
+                )
+                .options(selectinload(DecisionTool.questions))
+            )
+            for decision_tool in decision_rows.scalars().all():
+                decision_by_virtual_id[
+                    str(decision_tool_virtual_tool_id(decision_tool.id))
+                ] = decision_tool
+
         if all_skill_ids:
             skills_result = await db.execute(
                 select(Skill)
@@ -400,6 +423,27 @@ class PlanGenerationService:
                             tool_data["session_name"] = server_session_map[srv_key]["session_name"]
                             tool_data["auth_type"] = server_session_map[srv_key]["auth_type"]
                         tool_data_list.append(tool_data)
+                        continue
+                    decision_tool = decision_by_virtual_id.get(str(binding.tool_id))
+                    if decision_tool is None:
+                        continue
+                    from app.services.system_one.decision_tool_service import (
+                        generate_tool_description,
+                    )
+
+                    tool_data_list.append(
+                        {
+                            "name": build_tool_name(
+                                "decision", decision_tool.name
+                            ),
+                            "description": generate_tool_description(
+                                decision_tool
+                            ),
+                            "skill_id": str(skill.id),
+                            "server_id": "",
+                            "kind": "decision",
+                        }
+                    )
 
         # Filter skill_data_list based on bindings
         bound_skill_ids = await self._get_bound_skill_ids(agent_type, db)
@@ -570,7 +614,7 @@ class PlanGenerationService:
         authoring = await require_authoring_model(db)
         model_layer = ModelBindingLayer()
         provider_type = authoring.model_config.provider_type
-        model_config_dict = model_layer.build_completion_context(authoring.model_config)
+        model_config_dict = await model_layer.build_completion_context(authoring.model_config, db)
 
         messages = [
             {"role": "system", "content": "You generate structured JSON implementation plans for AI agents."},

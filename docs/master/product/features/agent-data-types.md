@@ -1,7 +1,7 @@
 # Agent Data Type Registry
 
 ## Overview
-The Agent Data Type Registry provides a centralized catalogue where platform administrators define reusable, typed schemas — each composed of named fields with declared types (string, number, boolean, date, enum, and multi-line text). A data type is the platform's **single contract unit**: the same registry entry defines an agent's input and/or its output, and the input/output schemas of user-defined [decision tools](decision-tools.md), whose authors select existing data types read-only when defining a tool. A structure such as a passenger list — a request with a list of passengers, each with a name, an adult/child/infant type, and a bag count — can be modelled entirely in the registry, with no hand-written schema. Administrators edit one definition through two interchangeable views (a guided field editor and a schema source view), lifetime safeguards protect consumers, and changes propagate everywhere the data type is used.
+The Agent Data Type Registry provides a centralized catalogue where platform administrators define reusable, typed schemas — each composed of named fields with declared types (string, number, boolean, date, enum, and multi-line text). A data type is the platform's **single contract unit**: the same registry entry defines an agent's input and/or its output, and the input data type that user-defined [decision tools](decision-tools.md) consume — their authors select existing data types read-only when defining a tool, while a decision tool's returned shape is the answer contract derived from its questions, not a second data type. A structure such as a passenger list — a request with a list of passengers, each with a name, an adult/child/infant type, and a bag count — can be modelled entirely in the registry, with no hand-written schema. Administrators edit one definition through two interchangeable views (a guided field editor and a schema source view), lifetime safeguards protect consumers, and changes propagate everywhere the data type is used.
 
 ## Business Goals
 - Eliminate schema duplication by providing one centralized, reusable data type catalogue that all agent types and decision tools reference.
@@ -26,7 +26,7 @@ The Agent Data Type Registry provides a centralized catalogue where platform adm
 - The editor offers two views over the **same** definition: a guided field editor and a schema source view into which a schema can be pasted and from which it can be copied. Switching views never silently discards content; a definition the guided view cannot fully display is preserved and reported as such, and a definition the product cannot represent is rejected on save with a message pointing at the specific issue.
 - At least one field is required per data type; the registry enforces this on create and update, identically from either view.
 - Duplicate data type names are rejected with a clear error message.
-- Delete operations are blocked while the data type is still referenced — by an agent type as its input or output contract, by a decision tool, or by a parent data type as a child reference. The error names the dependents (including the parent field names), so the administrator can reassign or remove those references before retrying.
+- Delete operations are blocked while the data type is still referenced — by an agent type as its input or output contract, by a decision tool as its input, or by a parent data type as a child reference. The error names the dependents (including the parent field names), so the administrator can reassign or remove those references before retrying. A legacy output reference from an older decision tool no longer blocks deletion.
 - Editing a data type that is used as a child warns that the change affects every consumer of that child.
 - Once a data type is deleted, its name becomes available for reuse as a new data type.
 - After any create, edit, or delete operation, the data types list refreshes automatically without manual page reload.
@@ -53,7 +53,7 @@ The Agent Data Type Registry provides a centralized catalogue where platform adm
 - Administrators can open an existing data type for editing; the form pre-populates with current values.
 - After saving edits, the data types list refreshes automatically to show updated values without manual page reload.
 - Administrators can delete a data type after confirming a delete dialog.
-- Deletion is blocked while the data type is still used — as an agent type's input or output contract, by a decision tool, or as a parent data type's child reference — and the error clearly names the dependents, including the parent field names where applicable.
+- Deletion is blocked while the data type is still used — as an agent type's input or output contract, by a decision tool as its input, or as a parent data type's child reference — and the error clearly names the dependents, including the parent field names where applicable.
 - After a successful deletion, the data type is removed from the list, and its name can be reused for a new data type.
 - The system rejects data type creation without at least one field and rejects duplicate names with clear error messages.
 - Enum fields enforce at least one allowed value; empty enum definitions are rejected.

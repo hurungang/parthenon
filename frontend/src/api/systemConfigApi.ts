@@ -12,7 +12,7 @@ export interface IdentityProviderConfigItem {
   display_name: string
   issuer_url: string
   client_id: string
-  encrypted_client_secret: string | null
+  has_client_secret: boolean
   ui_client_id: string | null
   public_client_id: string | null
   scopes: string

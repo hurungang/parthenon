@@ -45,10 +45,11 @@ class SaveResultRequest(BaseModel):
 
 class ChannelPropertyRead(BaseModel):
     """Property metadata returned in API responses.
-    
+
     - encrypted_value is never exposed
     - value is only populated for non-secret properties (for editing convenience)
-    - secret properties (is_secret=True) have value=None for security
+    - secret properties (is_secret=True) have value=None and surface only the
+      ``has_value`` configured indicator
     """
     model_config = ConfigDict(from_attributes=True)
 
@@ -56,12 +57,18 @@ class ChannelPropertyRead(BaseModel):
     key: str
     is_secret: bool
     value: str | None = None  # Only populated for non-secret properties
+    #: Configured indicator (secret properties only; never the value itself).
+    has_value: bool = False
 
 
 class ChannelPropertyWrite(BaseModel):
-    """Property key-value pair submitted by the client (plaintext — service encrypts)."""
+    """Property key-value pair submitted by the client (plaintext — service encrypts).
+
+    On update, a missing/``None`` ``value`` for an already-configured secret
+    property preserves the stored secret ("omit means unchanged").
+    """
     key: Annotated[str, StringConstraints(min_length=1, max_length=200)]
-    value: str
+    value: str | None = None
     is_secret: bool = False
 
 

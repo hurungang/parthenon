@@ -2,7 +2,7 @@
 
 ## Overview
 
-The foundation module provides the shared infrastructure on which all other backend and frontend modules depend. It covers application configuration loading via a layered config system (YAML file + environment variables + defaults, merged by pydantic-settings), the async database session factory, OIDC JWT validation against an external identity provider, the JWT authentication middleware that enforces token presence on every protected route, the AES-256 credential vault for safe storage of sensitive credentials, the OpenTelemetry telemetry initialisation that instruments all libraries and exporters for traces, metrics, and logs, shared FastAPI dependencies (`require_permission`, `get_current_claims`) used by every guarded router, and the centralised resource type registry (`ResourceTypeManifest` + RT_* constants) that acts as the authoritative source of valid module/action combinations for the permission engine.
+The foundation module provides the shared infrastructure on which all other backend and frontend modules depend. It covers application configuration loading via a layered config system (YAML file + environment variables + defaults, merged by pydantic-settings), the async database session factory, OIDC JWT validation against an external identity provider, the JWT authentication middleware that enforces token presence on every protected route, the credential-vault façade for AES-256-GCM envelope encryption of sensitive values (detail in the [security module](../security/tech-spec.md)), the OpenTelemetry telemetry initialisation that instruments all libraries and exporters for traces, metrics, and logs, shared FastAPI dependencies (`require_permission`, `get_current_claims`) used by every guarded router, and the centralised resource type registry (`ResourceTypeManifest` + RT_* constants) that acts as the authoritative source of valid module/action combinations for the permission engine.
 
 ---
 
@@ -16,7 +16,7 @@ The foundation module provides the shared infrastructure on which all other back
 | `get_db` | FastAPI dependency that provides a scoped async SQLAlchemy session per request; handles session lifecycle (begin, commit/rollback on exception, close) |
 | `OIDCClient` | Fetches the JWKS document from the configured identity provider, caches the key set in memory, and performs JWT signature verification plus expiry and audience claim validation on each token |
 | `JWTAuthMiddleware` | Starlette middleware applied to all non-public routes; extracts the bearer token from the `Authorization` header, delegates to `OIDCClient` for validation, and attaches the decoded identity claims to `request.state` |
-| `CredentialVault` | Thin wrapper around AES-256 symmetric encryption; provides `encrypt` and `decrypt` operations for storing and retrieving sensitive values such as MCP session credentials; plaintext values are never written to logs or returned in API responses |
+| `CredentialVault` | Compatibility façade over the AES-256-GCM envelope cipher (see [security](../security/tech-spec.md)); preserves the existing encrypt/decrypt call shape while resolving a mandatory tenant or platform scope; plaintext values are never written to logs or returned in API responses |
 | `setup_telemetry` | Called once at application startup; configures the OTEL `TracerProvider`, `MeterProvider`, and `LoggerProvider` with OTLP exporters pointed at the configured collector endpoint; delegates library patching to `_instrument_libraries` |
 | `_instrument_libraries` | Applies OTEL auto-instrumentation patches for FastAPI, SQLAlchemy, Redis, and httpx; isolated in a separate function so a patch failure for one library does not block application startup |
 | `limiter` | Global `slowapi.Limiter` instance attached to `app.state`; provides per-route rate limiting using the remote client address as the key function |
@@ -101,7 +101,7 @@ Additional `config/<domain>.yaml` files may be introduced by future modules foll
 
 ### Secrets Policy
 
-The YAML config files contain **no secrets**. Sensitive values (tokens, passwords, API keys) are encrypted and stored in the database via `CredentialVault`. The YAML layer is safe to version-control.
+The YAML config files contain **no secrets**. Sensitive values (tokens, passwords, API keys) are protected through the credential-vault façade and stored in the database as tenant-scoped envelopes; the operator-held master key is supplied by environment configuration and never persisted. See the [security module](../security/tech-spec.md) for envelope, key-management, rotation and startup-validation detail. The YAML layer is safe to version-control.
 
 ### Config Reload
 
@@ -153,7 +153,7 @@ The foundation module does not expose its own HTTP endpoints. It provides the sh
 | `OIDCClient` | class | Fetches and caches JWKS; validates JWT signatures, expiry, and audience claims | `backend/app/core/oidc_client.py` |
 | `JWTAuthMiddleware` | class | Starlette middleware validating bearer tokens on all protected routes; attaches identity claims to `request.state`; also stores the raw bearer token string on `request.state.raw_token` immediately after extraction (used by passthrough session endpoints for JWT forwarding). Token validation itself is delegated to the shared `validate_raw_token()` tiered pipeline (super admin → OIDC registry → legacy client) so self-authenticating endpoints — e.g. the SSE runtime-topology stream registered in `PUBLIC_PATHS` — reuse the exact same validation as header-based auth | `backend/app/middleware/auth.py` |
 | `validate_raw_token` | function | Shared token-validation tiers (super admin → OIDC provider registry → legacy client) extracted from the auth middleware; returns the validated identity alongside claims; the single source of truth for self-authenticating endpoints (`?token=` query-param auth) | `backend/app/middleware/auth.py` |
-| `CredentialVault` | class | AES-256 encrypt/decrypt wrapper for stored credentials; decrypt at call time only | `backend/app/core/credential_vault.py` |
+| `CredentialVault` | class | Compatibility façade over tenant-bound envelope encryption for stored credentials; decrypt at call time only (details in the [security module](../security/tech-spec.md)) | `backend/app/core/credential_vault.py` |
 | `setup_telemetry` | function | Configures TracerProvider, MeterProvider, and LoggerProvider with OTLP exporters; applies auto-instrumentation | `backend/app/core/telemetry.py` |
 | `_instrument_libraries` | function | Applies OTEL auto-instrumentation patches for FastAPI, SQLAlchemy, Redis, and httpx; isolated for fault tolerance | `backend/app/core/telemetry.py` |
 | `limiter` | object | Global slowapi.Limiter instance with remote-address key function; attached to app.state | `backend/app/main.py` |

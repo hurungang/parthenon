@@ -24,7 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_internal_tenant_context, require_service_certificate
 from app.core.tenant_context import TenantContext
-from app.db.models.agents import AgentOutputType, AgentType
+from app.db.models.agents import AgentJob, AgentOutputType, AgentType
+from app.db.models.conversations import ConversationSession
 from app.db.session import get_db
 
 logger = logging.getLogger(__name__)
@@ -782,30 +783,64 @@ async def save_data_tool(
         if data_value is None:
             raise HTTPException(status_code=400, detail="data_value is required")
 
+        # Conversation turns execute without a backing AgentJob, so their
+        # conversation id cannot satisfy agent_data.session_id's FK. Resolve
+        # the real owner: a conversation-scoped save carries the conversation
+        # link and leaves session_id NULL; a task/delegated run keeps the job
+        # link (and may additionally record its parent conversation).
+        session_uuid = uuid.UUID(session_id_str)
+        conversation_uuid = (
+            uuid.UUID(body.conversation_session_id)
+            if body.conversation_session_id
+            else None
+        )
+        session_is_job = await db.get(AgentJob, session_uuid) is not None
+        if not session_is_job:
+            if conversation_uuid is None:
+                conversation = await db.get(ConversationSession, session_uuid)
+                if conversation is not None:
+                    conversation_uuid = conversation.id
+            if conversation_uuid is None:
+                logger.warning(
+                    "save_data session %s is neither an agent job nor a "
+                    "conversation session; saving without a session link",
+                    session_id_str,
+                )
+            session_job_id = None
+        else:
+            session_job_id = session_uuid
+
         service = AgentDataService()
         record = await service.save(
             db=db,
-            session_id=uuid.UUID(session_id_str),
+            session_id=session_job_id,
             data_name=data_name,
             data_value=data_value,
             agent_type_id=uuid.UUID(agent_type_id_raw) if agent_type_id_raw else None,
             data_type=data_type,
             tenant_id=tenant_ctx.tenant_id,
+            conversation_session_id=conversation_uuid,
         )
         await db.commit()
 
         logger.info(
-            "AgentData saved: id=%s, data_name=%s, session=%s",
+            "AgentData saved: id=%s, data_name=%s, session=%s, conversation=%s",
             record.id,
             data_name,
             session_id_str,
+            conversation_uuid,
         )
         return SystemToolResponse(
             result={
                 "id": str(record.id),
                 "data_name": record.data_name,
                 "data_type": record.data_type,
-                "session_id": str(record.session_id),
+                "session_id": str(record.session_id) if record.session_id else None,
+                "conversation_session_id": (
+                    str(record.conversation_session_id)
+                    if record.conversation_session_id
+                    else None
+                ),
                 "created_at": record.created_at.isoformat() if record.created_at else None,
             }
         )
@@ -851,15 +886,35 @@ async def get_data_tool(
         data_name = body.tool_args.get("data_name")
         agent_type_id_raw = body.tool_args.get("agent_type_id")
         session_id_raw = body.tool_args.get("session_id")
+        conversation_session_id_raw = body.tool_args.get("conversation_session_id")
         limit = int(body.tool_args.get("limit", 50))
         offset = int(body.tool_args.get("offset", 0))
 
-        if not data_name and not agent_type_id_raw and not session_id_raw:
+        # Conversation-scoped saves live on ``conversation_session_id``. When a
+        # conversation turn asks for its own session by id, route the filter to
+        # the conversation link instead of the agent_jobs link.
+        session_filter = uuid.UUID(session_id_raw) if session_id_raw else None
+        conversation_filter = (
+            uuid.UUID(conversation_session_id_raw)
+            if conversation_session_id_raw
+            else None
+        )
+        if session_filter is not None and body.conversation_session_id:
+            if uuid.UUID(body.conversation_session_id) == session_filter:
+                conversation_filter = session_filter
+                session_filter = None
+
+        if (
+            not data_name
+            and not agent_type_id_raw
+            and session_filter is None
+            and conversation_filter is None
+        ):
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "At least one filter (data_name, agent_type_id, or session_id) "
-                    "must be provided."
+                    "At least one filter (data_name, agent_type_id, session_id, or "
+                    "conversation_session_id) must be provided."
                 ),
             )
 
@@ -868,10 +923,11 @@ async def get_data_tool(
             db=db,
             data_name=data_name,
             agent_type_id=uuid.UUID(agent_type_id_raw) if agent_type_id_raw else None,
-            session_id=uuid.UUID(session_id_raw) if session_id_raw else None,
+            session_id=session_filter,
             limit=limit,
             offset=offset,
             tenant_id=tenant_ctx.tenant_id,
+            conversation_session_id=conversation_filter,
         )
 
         return SystemToolResponse(
@@ -883,6 +939,11 @@ async def get_data_tool(
                         "data_value": r.data_value,
                         "data_type": r.data_type,
                         "session_id": str(r.session_id) if r.session_id else None,
+                        "conversation_session_id": (
+                            str(r.conversation_session_id)
+                            if r.conversation_session_id
+                            else None
+                        ),
                         "agent_type_id": str(r.agent_type_id) if r.agent_type_id else None,
                         "created_at": r.created_at.isoformat() if r.created_at else None,
                     }
@@ -1779,6 +1840,7 @@ async def execute_semantic_bridge_internal(
             agent_type=agent_type,
             model_config=model_config,
             messages=[{"role": "user", "content": user_message}],
+            db=db,
         )
     except ModelBindingError as exc:
         raise HTTPException(status_code=422, detail=str(exc))

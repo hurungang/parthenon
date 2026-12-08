@@ -1,12 +1,17 @@
 """Pydantic v2 schemas for decision tools, questions, and execution results.
 
 Decision tools are user-definable tools behaving like system tools: a name
-(unique per tenant), a purpose, input/output contracts as AgentDataType
-references (``input_data_type_id`` / ``output_data_type_id`` — no inline
-schema storage), a state preset, act/confirm thresholds, and an
+(unique per tenant), a purpose, an input contract as an AgentDataType
+reference (``input_data_type_id``), a persisted answer **contract** derived
+from the questions, a state preset, act/confirm thresholds, and an
 auto-generated description derived from the definition. The
 ``decision____`` prefix is applied only at the MCP/tool surface; names are
 stored plain.
+
+The former ``output_data_type_id`` is RETIRED as a configuration surface: it
+is still accepted (legacy clients) and echoed on read, and it seeds the
+contract when no questions are supplied, but the contract is what the tool
+actually returns.
 """
 import uuid
 from datetime import datetime
@@ -14,7 +19,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from app.db.models.decision_tools import DecisionQuestionType, DecisionToolStatus
+from app.db.models.decision_tools import DecisionQuestionType
 from app.db.models.results import DecisionExecutionStatus, DecisionOutcome
 
 # Sources allowed in a state-preset mapping. State maps FROM THE INPUT ONLY:
@@ -111,18 +116,17 @@ class DecisionToolCreate(BaseModel):
     input_data_type_id: uuid.UUID | None = None
     output_data_type_id: uuid.UUID | None = None
     state_preset: dict[str, StatePresetMapping] | None = None
-    act_threshold: float = Field(default=0.9, ge=0.0, le=1.0)
-    confirm_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+    act_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
+    confirm_threshold: float = Field(default=0.2, ge=0.0, le=1.0)
     provider_model: str = "jev-latest"
     # Selected enabled decision model (replaces the legacy free-text
     # provider_model for new tools). Validated server-side: must exist and
     # be enabled within the tenant.
     decision_model_availability_id: uuid.UUID | None = None
-    status: DecisionToolStatus = DecisionToolStatus.active
     enabled: bool = True
-    # Manual questions are OPTIONAL: when omitted, questions are derived
-    # 1:1 from the output data type at execution time (manual wins when
-    # present as the override).
+    # Manual questions are OPTIONAL: when omitted, the persisted answer
+    # contract is used at execution time. A legacy ``output_data_type_id``
+    # seeds the contract when no questions are supplied (manual wins).
     questions: list[DecisionToolQuestionCreate] = []
 
     @model_validator(mode="after")
@@ -153,14 +157,13 @@ class DecisionToolUpdate(BaseModel):
     confirm_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     provider_model: str | None = None
     decision_model_availability_id: uuid.UUID | None = None
-    status: DecisionToolStatus | None = None
     enabled: bool | None = None
     questions: list[DecisionToolQuestionCreate] | None = None
 
 
 class DecisionToolRead(BaseModel):
     """Decision tool as returned by the REST API (includes the generated
-    description and question children)."""
+    description, the saved answer contract and question children)."""
 
     model_config = {"from_attributes": True}
 
@@ -170,9 +173,16 @@ class DecisionToolRead(BaseModel):
     purpose: str | None
     description: str | None
     input_data_type_id: uuid.UUID | None
+    #: RETIRED legacy reference — echoed for compatibility/audit only.
     output_data_type_id: uuid.UUID | None
     input_data_type: AgentDataTypeSummary | None = None
     output_data_type: AgentDataTypeSummary | None = None
+    #: Persisted answer shape derived from the questions (key/type/required/
+    #: options|rubric). The source of truth for what the tool returns.
+    contract: dict[str, Any] | None = None
+    #: Set when the referenced input data type changed since the contract was
+    #: saved: {changed, added, removed, type_changed}. None when in sync.
+    input_drift: dict[str, Any] | None = None
     state_preset: dict[str, Any] | None
     act_threshold: float
     confirm_threshold: float
@@ -181,7 +191,6 @@ class DecisionToolRead(BaseModel):
     provider_type: str | None = None
     provider_display_name: str | None = None
     model_name: str | None = None
-    status: DecisionToolStatus
     enabled: bool
     ready: bool = True
     is_system: bool = False

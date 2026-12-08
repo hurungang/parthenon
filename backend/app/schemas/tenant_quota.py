@@ -1,11 +1,11 @@
 """Structured quota contract schemas (Phase 10).
 
-One payload shape shared by ALL three enforcement gates (users, agent
-types, monthly executions); one HTTP mapping (403 Forbidden — deliberate
-choice: quota refusal is a plan/entitlement limit, not rate-based
-traffic throttling like 429, and it flows through the same 403 handling
-as other forbidden responses).  The frontend renders this payload
-as-is via the shared blocked-action alert (QuotaBlockedAlert).
+One payload shape shared by ALL quota enforcement gates (users, agent
+types, built-in agent identities, monthly executions); one HTTP mapping
+(403 Forbidden — deliberate choice: quota refusal is a plan/entitlement
+limit, not rate-based traffic throttling like 429, and it flows through
+the same 403 handling as other forbidden responses).  The frontend renders
+this payload as-is via the shared blocked-action alert (QuotaBlockedAlert).
 """
 from __future__ import annotations
 
@@ -16,7 +16,9 @@ from pydantic import BaseModel, Field
 #: Stable error code carried by every quota refusal.
 QUOTA_EXHAUSTED_CODE = "quota_exhausted"
 
-QuotaTypeLiteral = Literal["users", "agent_types", "monthly_executions"]
+QuotaTypeLiteral = Literal[
+    "users", "agent_types", "monthly_executions", "builtin_agent_identities"
+]
 
 
 class QuotaBlockedPayload(BaseModel):
@@ -56,6 +58,8 @@ class TenantUsageRead(BaseModel):
     max_users: int
     max_agent_types: int
     monthly_agent_executions: int
+    max_builtin_agent_identities: int
     users: int
     agent_types: int
     executions_this_month: int
+    builtin_agent_identities: int

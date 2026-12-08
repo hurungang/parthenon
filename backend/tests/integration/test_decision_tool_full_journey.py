@@ -965,7 +965,10 @@ class TestDecisionToolReadinessGate:
         with pytest.raises(DecisionToolValidationError) as excinfo:
             await DecisionToolService().create(db, payload, tenant_a.id)
         message = "; ".join(excinfo.value.errors)
-        assert "input data type" in message and "output data type" in message
+        # The questions already form the answer contract; only the input data
+        # type is missing.
+        assert "input data type" in message
+        assert "answer contract" not in message
 
     async def test_enable_without_types_rejected_disable_first_then_clear_works(
         self, db: AsyncSession
@@ -1352,7 +1355,7 @@ class TestDerivedQuestionsJourney:
         assert answers["escalate"]["noul"] == 0
         assert result.outcome.value == "act"
 
-    async def test_engine_without_questions_or_output_type_fails(
+    async def test_engine_without_questions_or_contract_fails(
         self, db: AsyncSession, monkeypatch
     ):
         from app.db.models.decision_tools import DecisionTool
@@ -1365,7 +1368,7 @@ class TestDerivedQuestionsJourney:
         tool = DecisionTool(
             tenant_id=tenant_a.id,
             name="empty-decision",
-            purpose="no questions, no output type",
+            purpose="no questions, no contract",
             enabled=True,
         )
         db.add(tool)
@@ -1385,7 +1388,7 @@ class TestDerivedQuestionsJourney:
             db, tool, input_state={}, tenant_id=tenant_a.id
         )
         assert result.status.value == "failed"
-        assert "no output data type" in (result.error_message or "")
+        assert "saved answer contract" in (result.error_message or "")
 
     async def test_manual_questions_override_derivation(
         self, db: AsyncSession, monkeypatch

@@ -12,8 +12,10 @@ This directory contains all master QA documentation for the Parthenon Enterprise
 
 **Platform Core:**
 - [Identity & Auth](test-plans/identity-test-plan.md)
+- [Agent Identity](test-plans/agent-identity-test-plan.md)
 - [Auth Pipeline](test-plans/auth-test-plan.md)
 - [Multi-Tenancy](test-plans/multi-tenancy-test-plan.md)
+- [Secret Protection (tenant secrets at rest)](test-plans/secret-protection-test-plan.md)
 - [Refine OIDC Integration](test-plans/refine-oidc-integration-test-plan.md)
 - [Production-Ready Configuration](test-plans/production-ready-configuration-test-plan.md)
 - [Control Center](test-plans/control-center-test-plan.md)

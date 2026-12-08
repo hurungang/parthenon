@@ -60,7 +60,9 @@ export function AgentDataDetailDrawer({ open, record, onClose }: Props) {
                 <TableCell sx={{ fontWeight: 600 }}>
                   {t('admin.agentData.columnSessionId', { defaultValue: 'Session ID' })}
                 </TableCell>
-                <TableCell>{record.session_id ?? '—'}</TableCell>
+                <TableCell>
+                  {record.session_id ?? record.conversation_session_id ?? '—'}
+                </TableCell>
               </TableRow>
               <TableRow>
                 <TableCell sx={{ fontWeight: 600 }}>

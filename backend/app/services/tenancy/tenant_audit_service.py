@@ -19,6 +19,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.log_redaction import redact_secrets
 from app.db.models.tenant_audit_event import (
     TenantAuditActorType,
     TenantAuditEvent,
@@ -56,7 +57,7 @@ class TenantAuditService:
             actor_id=actor_id,
             actor_ip=actor_ip,
             target_resource=target_resource,
-            detail=detail,
+            detail=redact_secrets(detail) if detail is not None else None,
             is_security_relevant=is_security_relevant,
         )
         db.add(event)

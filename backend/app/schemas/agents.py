@@ -4,10 +4,11 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 from sqlalchemy import inspect as sa_inspect
 
 from app.db.models.agents import (
+    AgentIdentityKind,
     AgentIdentityStatus,
     AgentIdentityType,
     AgentInputType,
@@ -26,6 +27,7 @@ from app.db.models.agents import (
     ModelProvider,
 )
 from app.schemas.agent_type_bindings import (
+    CredentialRequirementServer,
     SkillBindingCreate,
     SkillBindingResponse,
     SopBindingCreate,
@@ -275,58 +277,72 @@ class AgentRoleAssignment(BaseModel):
 
 
 class AgentIdentityCreate(BaseModel):
-    name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
-    identity_type: AgentIdentityType = AgentIdentityType.realm_user
-    realm_name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
-    realm_username: Annotated[str, StringConstraints(min_length=1, max_length=500)]
-    status: AgentIdentityStatus = AgentIdentityStatus.active
+    """Create an agent identity of either kind.
 
+    A ``provider_backed`` identity must supply ``realm_name`` and
+    ``realm_username`` (the OIDC principal). A ``built_in`` identity is
+    token-free and provider-free, so it needs only ``name``.
+    """
 
-class AgentIdentityUpdate(BaseModel):
-    name: str | None = None
-    realm_name: str | None = None
-    realm_username: str | None = None
-    status: AgentIdentityStatus | None = None
-
-
-class AgentIdentityCreate(BaseModel):
     name: Annotated[
         str,
         StringConstraints(min_length=1, max_length=200, pattern=r"^[a-z0-9\-]+$"),
     ]
+    identity_kind: AgentIdentityKind = AgentIdentityKind.provider_backed
     identity_type: AgentIdentityType = AgentIdentityType.realm_user
-    realm_name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
-    realm_username: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    realm_name: Annotated[
+        str, StringConstraints(min_length=1, max_length=200)
+    ] | None = None
+    realm_username: Annotated[
+        str, StringConstraints(min_length=1, max_length=500)
+    ] | None = None
     status: AgentIdentityStatus = AgentIdentityStatus.active
+
+    @model_validator(mode="after")
+    def _validate_realm_fields_for_kind(self) -> "AgentIdentityCreate":
+        """Realm fields are required for provider-backed, forbidden for built-in."""
+        if self.identity_kind == AgentIdentityKind.provider_backed:
+            missing = [
+                field
+                for field in ("realm_name", "realm_username")
+                if not getattr(self, field)
+            ]
+            if missing:
+                raise ValueError(
+                    "realm_name and realm_username are required for a "
+                    f"provider-backed agent identity (missing: {', '.join(missing)})"
+                )
+        else:
+            supplied = [
+                field
+                for field in ("realm_name", "realm_username")
+                if getattr(self, field)
+            ]
+            if supplied:
+                raise ValueError(
+                    "realm_name and realm_username cannot be set on a built-in "
+                    f"agent identity (got: {', '.join(supplied)})"
+                )
+        return self
 
 
 class AgentIdentityUpdate(BaseModel):
+    """Kind-aware update payload.
+
+    Name and status are always editable. ``realm_name``/``realm_username``
+    are meaningful only for provider-backed identities (the service refuses
+    them for a built-in identity rather than silently dropping them), and
+    ``identity_kind`` is immutable after creation.
+    """
+
     name: Annotated[
         str,
         StringConstraints(min_length=1, max_length=200, pattern=r"^[a-z0-9\-]+$"),
     ] | None = None
+    identity_kind: AgentIdentityKind | None = None
     realm_name: str | None = None
     realm_username: str | None = None
     status: AgentIdentityStatus | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _compute_has_refresh_token(cls, v: Any) -> Any:
-        """Derive has_refresh_token from the ORM model without exposing the encrypted token."""
-        if not isinstance(v, dict) and hasattr(v, "refresh_token"):
-            return {
-                "id": v.id,
-                "name": v.name,
-                "identity_type": v.identity_type,
-                "realm_name": v.realm_name,
-                "realm_username": v.realm_username,
-                "status": v.status,
-                "token_expires_at": v.token_expires_at,
-                "has_refresh_token": v.refresh_token is not None,
-                "created_at": v.created_at,
-                "updated_at": v.updated_at,
-            }
-        return v
 
 
 class AgentIdentityRead(BaseModel):
@@ -334,6 +350,7 @@ class AgentIdentityRead(BaseModel):
 
     id: uuid.UUID
     name: str
+    identity_kind: AgentIdentityKind = AgentIdentityKind.provider_backed
     identity_type: AgentIdentityType
     realm_name: str | None
     realm_username: str | None
@@ -353,6 +370,9 @@ class AgentIdentityRead(BaseModel):
             return {
                 "id": v.id,
                 "name": v.name,
+                "identity_kind": getattr(
+                    v, "identity_kind", AgentIdentityKind.provider_backed
+                ),
                 "identity_type": v.identity_type,
                 "realm_name": v.realm_name,
                 "realm_username": v.realm_username,
@@ -556,12 +576,32 @@ class A2ASessionRead(BaseModel):
 # ── ModelConfig Schemas ────────────────────────────────────────────────────
 
 
+def _validate_optional_base_url(value: str | None) -> str | None:
+    """Reject credentials embedded in a model provider base address."""
+    if value is None:
+        return None
+    from app.core.url_sanitizer import UnsafeURLError, sanitize_base_url
+
+    stripped = value.strip()
+    if not stripped:
+        return stripped
+    try:
+        return sanitize_base_url(stripped)
+    except UnsafeURLError as exc:
+        raise ValueError(str(exc)) from exc
+
+
 class ModelConfigCreate(BaseModel):
     display_name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     provider_type: ModelProvider
     api_base_url: str | None = None
     api_key: str | None = None  # Plaintext — encrypted before storage
     enabled_models: list[str] = []  # Allowlist of model IDs; empty = all models allowed
+
+    @field_validator("api_base_url")
+    @classmethod
+    def _check_api_base_url(cls, value: str | None) -> str | None:
+        return _validate_optional_base_url(value)
 
 
 class ModelConfigUpdate(BaseModel):
@@ -570,6 +610,11 @@ class ModelConfigUpdate(BaseModel):
     api_base_url: str | None = None
     api_key: str | None = None  # When omitted, existing credential is unchanged
     enabled_models: list[str] | None = None  # None = leave unchanged; [] = clear allowlist
+
+    @field_validator("api_base_url")
+    @classmethod
+    def _check_api_base_url(cls, value: str | None) -> str | None:
+        return _validate_optional_base_url(value)
 
 
 class ModelConfigRead(BaseModel):
@@ -589,12 +634,14 @@ class ModelConfigRead(BaseModel):
     def model_validate(cls, obj: Any, **kwargs: Any) -> "ModelConfigRead":  # type: ignore[override]
         """Derive has_credentials from encrypted_api_key presence."""
         if hasattr(obj, "encrypted_api_key"):
+            from app.core.api_masking import configured_indicator
+
             data = {
                 "id": obj.id,
                 "display_name": obj.display_name,
                 "provider_type": obj.provider_type,
                 "api_base_url": obj.api_base_url,
-                "has_credentials": bool(obj.encrypted_api_key),
+                "has_credentials": configured_indicator(obj.encrypted_api_key),
                 "enabled_models": obj.enabled_models or [],
                 "is_disabled": bool(getattr(obj, "is_disabled", False)),
                 "created_at": obj.created_at,
@@ -1060,6 +1107,14 @@ class AgentTypeRead(BaseModel):
     input_data_type_id: uuid.UUID | None = None
     input_data_type_name: str | None = None
     input_data_type_slug: str | None = None
+    # ── identity binding view (builtin-agent-identities) ──────────────────
+    #: Kind/status of the bound identity, and the bound MCP servers whose
+    #: effective credential requirement is ``per_identity`` — enough for the
+    #: form to warn that a built-in identity is incompatible, with no extra
+    #: endpoint. Populated by the read endpoints; empty when unset.
+    identity_kind: AgentIdentityKind | None = None
+    identity_status: AgentIdentityStatus | None = None
+    per_identity_credential_servers: list[CredentialRequirementServer] = []
     # ── resolved contract (task 2.7) ──────────────────────────────────────
     #: Normalised declared result type (``auto`` reads as ``text`` for task
     #: agents and ``markdown`` for conversational agents).

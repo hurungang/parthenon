@@ -17,7 +17,7 @@ Resolving CA initialization failures, certificate expiry and renewal issues, cer
 
 **Resolution**:
 1. Confirm database is reachable and migrations are current (`alembic current` shows the expected revision).
-2. Verify `CREDENTIAL_VAULT_KEY` is set in the deployment environment.
+2. Verify `CREDENTIAL_VAULT_KEY` is set in the deployment environment. This variable is the **external master key (KEK) for all tenant secrets**, not just the CA — it must be identical on every Control Center replica and must never be replaced without a rotation, or CA material and tenant secrets both become undecryptable. Provision it from the operator-held secret store; see [secret-protection-failure.md](secret-protection-failure.md).
 3. Run `setup certificates` to bootstrap the CA. If the CA already exists, the command is idempotent and will emit `setup.certificates.ca_exists`. See [setup-tool.md](setup-tool.md) for detailed setup tool guidance.
 4. Restart the backend service after resolving connectivity or configuration issues.
 5. Confirm `ca.initialized` INFO log appears after restart; verify `GET /api/v1/certificates/ca` returns `200 OK`.
@@ -80,7 +80,9 @@ Resolving CA initialization failures, certificate expiry and renewal issues, cer
 
 ## 5. Agent Identity Token Refresh Failed
 
-**Trigger Alert**: `AgentIdentityRefreshFailed` — count of `agent_identities.token_status = 'refresh_failed'` > 0.
+**Trigger Alert**: `AgentIdentityRefreshFailed` — count of `agent_identities.token_status = 'refresh_failed'` for `identity_kind = provider_backed` > 0.
+
+**Applies to provider-backed identities only.** A built-in identity holds no token, no refresh token and no expiry: it has no token status and must never be sent through re-authorisation or refresh. If a built-in identity appears here, that is a classification regression, not a credential fault — raise a defect and see [builtin-agent-identity.md](builtin-agent-identity.md).
 
 **Symptoms**: Agent identity cannot execute; sessions fail with authentication errors; `identity.token_refresh_failed` ERROR log present; `identity.token_expired` WARN log may appear mid-session.
 

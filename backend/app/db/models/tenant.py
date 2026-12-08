@@ -96,6 +96,19 @@ class Tenant(Base):
     invitations: Mapped[list["TenantInvitation"]] = relationship(  # type: ignore[name-defined]
         "TenantInvitation", back_populates="tenant"
     )
+    # Secret-protection key ownership: one wrapped data key per tenant (plus a
+    # NULL-tenant platform-scope row that belongs to no tenant) and the
+    # operator-visible rotation runs requested for this tenant.
+    data_keys: Mapped[list["TenantDataKey"]] = relationship(  # type: ignore[name-defined]
+        "TenantDataKey",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
+    rotation_runs: Mapped[list["KeyRotationRun"]] = relationship(  # type: ignore[name-defined]
+        "KeyRotationRun",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
 
     def __repr__(self) -> str:
         return (

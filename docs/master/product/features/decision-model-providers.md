@@ -12,7 +12,7 @@ Decision Model Providers is the central catalogue for decision-skill vendors and
 ## What It Does
 - Provides a multi-vendor catalogue of Decision Model Providers, each with a display name, endpoint configuration (where applicable), and securely stored credentials
 - Supports the full provider lifecycle: create, edit, delete, and connection testing (before saving and at any time afterwards)
-- Credentials are stored securely, never displayed back after entry, and can be replaced or explicitly cleared on edit
+- Credentials are protected at rest as tenant secrets (see [Secret Protection](secret-protection.md)), never displayed back after entry, and can be replaced or explicitly cleared on edit; every surface shows only a configured / not-configured indicator
 - Each provider exposes a model catalogue; administrators individually enable or disable models, and a vendor-level enable/disable cascades to all its models
 - Decision tools explicitly select an enabled decision model at authoring/configuration time; the selection is visible on the tool's detail and list views
 - Changing a tool's selected model takes effect on its next evaluation, with no restart or re-deploy
@@ -73,5 +73,5 @@ Decision Model Providers is the central catalogue for decision-skill vendors and
 ## Dependencies & Constraints
 - Mirrors the Model Configurations management pattern (encrypted credentials, enabled-model lists) as its UX and governance baseline
 - Relies on the shared platform guardrail and budget/spend enforcement pipeline
-- Credentials are encrypted at rest and never returned in read responses, consistent with platform-wide credential handling
+- Credentials are protected at rest as tenant secrets and never returned in read responses — only their configured state is shown — consistent with the platform-wide [Secret Protection](secret-protection.md) guarantee; an endpoint or base address may not carry embedded credentials
 - Only administrators with the appropriate permissions can manage providers

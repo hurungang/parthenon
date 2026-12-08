@@ -240,3 +240,32 @@ Covers the refined OIDC integration: super admin credential bootstrap and authen
 | Backend — API | `test_setup_identity.py` | ✅ UPDATED |
 | Frontend (Vitest) | `IdentityProviderConfigForm.test.tsx`, `IdentityProvidersConfigPage.test.tsx`, `SuperAdminConfigSection.test.tsx`, `OIDCTestConfigModal.test.tsx`, `OIDCTestLoginModal.test.tsx`, `LoginPage.refined.test.tsx`, `AuthContext.test.tsx` | ✅ CREATED |
 | E2E (Playwright) | `oidc-login-flows.spec.ts`, `auth-required/oidc-callback.spec.ts` | ✅ CREATED/UPDATED |
+
+---
+
+## encrypt-tenant-secrets Update — Identity Provider Secrets (2026-12)
+
+Identity-provider client secrets moved fully inside the platform secret-protection guarantee. Full coverage lives
+in [`secret-protection-test-plan.md`](secret-protection-test-plan.md); the identity deltas are:
+
+- The client secret is a tenant-bound envelope in its protected column; the client-configuration response returns
+  only a configured / not-configured indicator (`has_client_secret`) — never the masked value and never the raw
+  stored payload. The detail shape matches the list shape in its indicator.
+- Saving a provider without re-entering the secret retains the stored value and still reports configured; a newly
+  supplied secret is never echoed back.
+- Provider hot-reload still decrypts the secret inside Control Center only; a protection failure is a typed error,
+  never a fall-through to a blank or default secret.
+- Attribute **note:** the earlier edge-case row "client secret encryption key rotated or lost" is superseded — a lost
+  key is unrecoverable by design and reads fail closed; operators re-enter the secret after restoring the key.
+
+**Test files (verified present):**
+- `backend/tests/test_oidc_config_service.py`, `backend/tests/test_oidc_config_crud_slots.py`,
+  `backend/tests/test_system_config_api.py` — indicator responses, no masked/raw payload, omission semantics.
+- `backend/tests/db/test_secret_no_plaintext_db.py` — direct-column sentinel proof for
+  `identity_provider_configs.encrypted_client_secret`.
+- `backend/tests/security/test_tenant_secret_boundary.py` — cross-tenant decryption fails closed.
+- `frontend/src/__tests__/IdentityProviderConfigForm.test.tsx`,
+  `frontend/src/__tests__/IdentityProvidersConfigPage.test.tsx`,
+  `frontend/src/__tests__/LoginPage.refined.test.tsx` — consumers of `has_client_secret`, configured placeholder,
+  omission.
+- `e2e/tests/oidc-login-flows.spec.ts` — fixture updated to the indicator shape.

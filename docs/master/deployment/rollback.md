@@ -55,6 +55,7 @@ Review any environment variable or secret changes made during the failed deploym
 - If new OIDC client credentials were created in the identity provider for this deployment, decide whether to retain or delete them based on whether they were partially used
 - Do not leave orphaned OIDC clients in the identity provider — they represent unused credential exposure
 - If the `MCP_HUB_CREDENTIAL_ENCRYPTION_KEY` was changed, restore the previous value — changing the key invalidates all previously encrypted MCP session credentials
+- If the external master key (`CREDENTIAL_VAULT_KEY`) was changed, restore the **previous generation, never an older arbitrary value** — and only while no value has been written as an envelope under the new key. Once envelopes exist, the key that wrote them is the only key that can read them; swapping it back is data loss, not a rollback. See [rollback-change-specific.md](rollback-change-specific.md) Change-Specific Rollback: Tenant Secret Encryption.
 - Remove any Keycloak-specific variables added during this deployment: `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`, `IDENTITY_PROVIDER_TYPE`, `OIDC_REALM`. Restore `OIDC_PROVIDER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_AUDIENCE` to their pre-deployment values if they were modified.
 - Delete `config/identity.yaml` if it was written during the failed deployment. Leaving this file in place would cause the previous API version to encounter an unrecognised configuration source on startup.
 - Remove the `keycloak_data` Docker volume if the Keycloak container was started during this deployment. If no production traffic passed through the bundled Keycloak and no user accounts were created, the volume contains no data worth preserving.
@@ -132,8 +133,13 @@ Per-change rollback procedures live in [rollback-change-specific.md](rollback-ch
 | Refine OIDC Integration | [Refine OIDC Integration](rollback-change-specific.md#change-specific-rollback-refine-oidc-integration) |
 | Multi-Tenant Support | [Multi-Tenant Support](rollback-change-specific.md#change-specific-rollback-multi-tenant-support) |
 | Strict Tenant Isolation | [Strict Tenant Isolation](rollback-change-specific.md#change-specific-rollback-strict-tenant-isolation) |
+| Tenant Secret Encryption | [Tenant Secret Encryption](rollback-change-specific.md#change-specific-rollback-tenant-secret-encryption) |
+| Built-in Agent Identities | [Built-in Agent Identities](rollback-change-specific.md#change-specific-rollback-built-in-agent-identities) |
+| License Tier Defaults | [License Tier Defaults](rollback-change-specific.md#change-specific-rollback-license-tier-defaults) |
 
 Conversational activity state and durable paused turns have their own focused file: [rollback-conversational-durability.md](rollback-conversational-durability.md).
+
+> **Secret-protection warning:** once any secret has been written or upgraded as a tenant-bound envelope, the previous build cannot read it and there is no plaintext fallback. Loss of the external master key makes every envelope-protected secret **unrecoverable by design** — restore the key from custody first and never substitute a placeholder, attempt brute force, or disable key validation to get running.
 
 Use the general procedure above first (Steps 1–7), then the section for the change being rolled back.
 

@@ -113,7 +113,7 @@ Running an agent and optimizing it are separate acts in the agent surface:
 - **Filtering**: Ability to filter agent executions by agent type for targeted review
 - **Dialog-Based Details**: Agent type details, plan preview, and execution logs are accessible in a single, tabbed dialog
 - **Column Visibility**: Role and identity columns are visible in the agent types table, with clickable names for direct navigation
-- **Agent Identity as OIDC Principal**: All agent identities must be supported as first-class OIDC principals. The MCP Demo App provides a reference implementation for this requirement.
+- **Agent Identity as Principal**: Provider-backed agent identities must be supported as first-class OIDC principals, and the MCP Demo App provides a reference implementation of that requirement. Built-in agent identities are internal authorization principals with the same roles and permissions but no external credentials, so they are never propagated to MCP servers or third-party APIs (see [Agent Identity](./agent-identity.md)).
 - **Guardrail Profile**: A per-Agent-Type policy definition for cycle prevention, execution boundaries, delegation boundaries, timeout, and token-budget behavior. Its Max Delegation Depth is the sole delegation depth limit for that agent type
 - **Declared Result Type**: The explicit statement of what an agent returns — typed (validated against an assigned data type) or text — visible wherever a result is shown
 - **Input Contract**: The registry data type assigned to a non-conversational agent type, which makes structured input mandatory and is validated before a run starts

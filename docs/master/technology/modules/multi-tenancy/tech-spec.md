@@ -39,8 +39,8 @@ Related modules: [identity](../identity/tech-spec.md) (RBAC and resource types),
 | Permission containment | Tenant-scoped role collection, root blanket grant, no-membership gate | tenancy & scoping |
 | OIDC registry + JIT | Per-tenant/shared/root provider slots, claim injection, default-tenant-role admission | tenancy & scoping |
 | Registration & accounts | Atomic account-first signup, bcrypt platform accounts, tenant-bound JWTs | licensing & quotas |
-| Licensing | Tiers, supersede semantics, free-tier defaults, effective limits | licensing & quotas |
-| Quotas | Three enforcement points + calendar-month counter + structured 403 | licensing & quotas |
+| Licensing | Tiers, supersede semantics, editable tier defaults, effective limits (override → default), explicit license on provisioning | licensing & quotas |
+| Quotas | Four enforcement points (users, agent types, built-in identities, executions) + calendar-month counter + structured 403 | licensing & quotas |
 | Root protection | Immutable root membership, root-only alias edits, slug immutability | licensing & quotas |
 | Platform / tenant APIs + UI | Platform console, tenant workspace, quota alerts, license panel | licensing & quotas |
 | Default role presets | Four seeded presets, backfill sweep, root assignment | licensing & quotas |

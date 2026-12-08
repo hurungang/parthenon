@@ -11,10 +11,90 @@ export interface PermissionDeniedDetail {
 
 /** One structured binding-validation failure (backend `BindingError`). */
 export interface BindingErrorDetail {
-  resource_type: 'role' | 'sop' | 'skill'
+  resource_type: 'role' | 'sop' | 'skill' | 'mcp_server'
   resource_id?: string | null
   rule: string
   message: string
+}
+
+/** One structured credential-requirement failure (backend `CredentialRequirementBindingError`). */
+export interface CredentialRequirementBindingErrorDetail extends BindingErrorDetail {
+  resource_type: 'mcp_server'
+  rule: 'credential_requirement'
+  server_id: string
+  server_name: string
+  server_slug?: string | null
+  requirement: 'platform_held' | 'per_identity' | 'none'
+  tools: string[]
+}
+
+/**
+ * Backend 422 detail shape for `credential_requirement_failed` — returned by
+ * agent-type create/update when a built-in identity is bound to a server that
+ * requires per-identity credentials.
+ */
+export interface CredentialRequirementFailureDetail {
+  error: 'credential_requirement_failed'
+  message: string
+  identity_id?: string | null
+  errors: CredentialRequirementBindingErrorDetail[]
+  /** UI remedy route (connect the tenant's own identity provider). */
+  provider_route: string
+}
+
+/** Backend 422 detail shape for `identity_deprovisioned`. */
+export interface DeprovisionedIdentityFailureDetail {
+  error: 'identity_deprovisioned'
+  message: string
+  identity_id: string
+}
+
+function readErrorDetail(error: unknown): Record<string, unknown> | null {
+  if (!error || typeof error !== 'object') return null
+  const detail = (error as { response?: { data?: { detail?: unknown } } })?.response
+    ?.data?.detail
+  if (!detail || typeof detail !== 'object') return null
+  return detail as Record<string, unknown>
+}
+
+/**
+ * Extracts the structured `422 credential_requirement_failed` refusal from a
+ * failed agent-type save. Returns null for any other failure so the standard
+ * dialog error handling applies.
+ */
+export function extractCredentialRequirementFailure(
+  error: unknown,
+): CredentialRequirementFailureDetail | null {
+  const detail = readErrorDetail(error)
+  if (!detail || detail.error !== 'credential_requirement_failed') return null
+  if (!Array.isArray(detail.errors)) return null
+  return {
+    error: 'credential_requirement_failed',
+    message: typeof detail.message === 'string' ? detail.message : '',
+    identity_id:
+      typeof detail.identity_id === 'string' ? detail.identity_id : null,
+    errors: detail.errors as CredentialRequirementBindingErrorDetail[],
+    provider_route:
+      typeof detail.provider_route === 'string'
+        ? detail.provider_route
+        : '/system/identity-providers',
+  }
+}
+
+/**
+ * Extracts the structured `422 identity_deprovisioned` refusal (a retired
+ * identity selected on an agent-type save).
+ */
+export function extractDeprovisionedIdentityFailure(
+  error: unknown,
+): DeprovisionedIdentityFailureDetail | null {
+  const detail = readErrorDetail(error)
+  if (!detail || detail.error !== 'identity_deprovisioned') return null
+  return {
+    error: 'identity_deprovisioned',
+    message: typeof detail.message === 'string' ? detail.message : '',
+    identity_id: typeof detail.identity_id === 'string' ? detail.identity_id : '',
+  }
 }
 
 /** Backend 422 detail shape for `binding_validation_failed`. */

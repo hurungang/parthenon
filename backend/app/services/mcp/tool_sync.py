@@ -15,9 +15,10 @@ try:
 except ImportError:
     _ssl_context = None
 
+from app.core.log_redaction import redact_text
 from app.db.models.mcp_hub import McpServer, McpServerStatus, McpTool, McpSession, McpSessionAuthType
-from app.core.credential_vault import get_vault
 from app.services.agents.tool_naming import build_tool_name
+from app.services.mcp.oauth_secret import decrypt_session_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -160,8 +161,12 @@ class ToolSyncService:
         }
         if session and session.encrypted_credentials:
             try:
-                vault = get_vault()
-                creds_json = vault.decrypt(session.encrypted_credentials)
+                creds_json = await decrypt_session_credentials(
+                    session.id,
+                    session.encrypted_credentials,
+                    server.tenant_id,
+                    db,
+                )
                 creds = json.loads(creds_json)
                 
                 # Add authentication based on auth type
@@ -187,7 +192,7 @@ class ToolSyncService:
                 
                 logger.info("Using session %s (%s) for tool sync", session.name, session.auth_type.value)
             except Exception as exc:
-                logger.warning("Failed to decrypt session credentials: %s", exc)
+                logger.warning("Failed to decrypt session credentials: %s", redact_text(str(exc)))
         else:
             if not session:
                 logger.info("No session provided for tool sync - attempting without authentication")
@@ -252,8 +257,12 @@ class ToolSyncService:
                         
                         # Rebuild headers with new token
                         try:
-                            vault = get_vault()
-                            creds_json = vault.decrypt(session.encrypted_credentials)
+                            creds_json = await decrypt_session_credentials(
+                                session.id,
+                                session.encrypted_credentials,
+                                server.tenant_id,
+                                db,
+                            )
                             creds = json.loads(creds_json)
                             access_token = creds.get("access_token")
                             if access_token:

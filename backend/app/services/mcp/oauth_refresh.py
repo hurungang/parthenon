@@ -18,7 +18,13 @@ except ImportError:
 
 from app.db.models.mcp_hub import McpSession
 from app.db.models.agent_security import TokenRefreshOutcome
-from app.core.credential_vault import get_vault
+from app.core.log_redaction import redact_text
+from app.services.mcp.oauth_secret import (
+    decrypt_session_credentials,
+    encrypt_session_credentials,
+    resolve_session_oauth_client_secret,
+    resolve_session_tenant_id,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,12 +71,17 @@ class OAuthRefreshService:
                 logger.error("Session %s has no encrypted credentials", session.id)
                 return False
 
+            tenant_id = await resolve_session_tenant_id(session, db)
             try:
-                vault = get_vault()
-                creds_json = vault.decrypt(session.encrypted_credentials)
+                creds_json = await decrypt_session_credentials(
+                    session.id,
+                    session.encrypted_credentials,
+                    tenant_id,
+                    db,
+                )
                 creds = json.loads(creds_json)
             except Exception as exc:
-                logger.error("Failed to decrypt credentials for session %s: %s", session.id, exc)
+                logger.error("Failed to decrypt credentials for session %s: %s", session.id, redact_text(str(exc)))
                 return False
 
             refresh_token = creds.get("refresh_token")
@@ -85,7 +96,12 @@ class OAuthRefreshService:
 
             token_url = session.oauth_metadata.get("token_url")
             client_id = session.oauth_metadata.get("client_id")
-            client_secret = session.oauth_metadata.get("client_secret")
+            # Protected column first; a legacy plaintext metadata value is
+            # read and upgraded (written protected + stripped) in this same
+            # transaction so pre-change rows keep refreshing.
+            client_secret = await resolve_session_oauth_client_secret(
+                session, db, tenant_id=tenant_id, upgrade_legacy=True
+            )
 
             if not token_url or not client_id:
                 logger.error("Session %s missing token_url or client_id in oauth_metadata", session.id)
@@ -137,11 +153,11 @@ class OAuthRefreshService:
                             "Token refresh failed for session %s: HTTP %s - %s",
                             session.id,
                             response.status_code,
-                            response.text,
+                            redact_text(response.text),
                         )
                         # If refresh fails with 400/401
                         if response.status_code in (400, 401):
-                            error_text = response.text or ""
+                            error_text = redact_text(response.text or "")
                             error_lower = error_text.lower()
                             unrecoverable_indicators = [
                                 "invalid_grant",
@@ -179,7 +195,7 @@ class OAuthRefreshService:
 
                     new_tokens: dict[str, Any] = response.json()
             except Exception as exc:
-                logger.error("Token refresh request failed for session %s: %s", session.id, exc)
+                logger.error("Token refresh request failed for session %s: %s", session.id, redact_text(str(exc)))
                 return False
 
             # Update credentials with new tokens
@@ -201,7 +217,12 @@ class OAuthRefreshService:
             # Encrypt and update session
             try:
                 updated_creds_json = json.dumps(updated_creds)
-                updated_encrypted = vault.encrypt(updated_creds_json)
+                updated_encrypted = await encrypt_session_credentials(
+                    session.id,
+                    updated_creds_json,
+                    tenant_id,
+                    db,
+                )
                 session.encrypted_credentials = updated_encrypted
 
                 # Update expiry timestamps

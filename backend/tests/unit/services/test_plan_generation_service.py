@@ -869,3 +869,86 @@ async def test_plan_staleness_uses_a_single_grouped_lookup():
 
     assert (impl_stale, opt_stale) == (False, False)
     assert db.execute.await_count == 1
+
+
+# ── Decision tools in the plan graph ─────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_resolve_graph_includes_skill_bound_decision_tools():
+    """Decision tools have no ``mcp_tools`` row: they are resolved through the
+    skill's virtual uuid5 binding and surfaced as ``decision____<name>`` so the
+    authored plan and topology can reference them."""
+    from app.db.models.decision_tools import DecisionTool
+    from app.services.system_one.decision_tool_service import (
+        decision_tool_virtual_tool_id,
+    )
+
+    service = PlanGenerationService()
+    role_id = uuid.uuid4()
+    skill_id = uuid.uuid4()
+    tool_id = uuid.uuid4()
+
+    at = _make_agent_type(role_id=role_id)
+    at.identity_id = None
+    at.tenant_id = None
+
+    role = _make_role(role_id)
+
+    decision_tool = DecisionTool(
+        id=tool_id,
+        name="best-flight-strategy-picker",
+        purpose="Pick the single best flight",
+        contract={
+            "version": 1,
+            "fields": [{"key": "best_flight_slot", "type": "choice", "required": True}],
+        },
+    )
+    decision_tool.questions = []
+
+    binding = MagicMock()
+    binding.tool = None
+    binding.tool_id = decision_tool_virtual_tool_id(tool_id)
+
+    skill = MagicMock()
+    skill.id = skill_id
+    skill.name = "book-flight"
+    skill.description = None
+    skill.instructions = None
+    skill.tool_bindings = [binding]
+
+    db = AsyncMock()
+    role_result = MagicMock()
+    role_result.scalar_one_or_none.return_value = role
+    sessions_result = MagicMock()
+    sessions_result.all.return_value = []
+    no_sops = MagicMock()
+    no_sops.fetchall.return_value = []
+    direct_skills = MagicMock()
+    direct_skills.fetchall.return_value = [(skill_id,)]
+    decision_rows = MagicMock()
+    decision_rows.scalars.return_value.all.return_value = [decision_tool]
+    skill_rows = MagicMock()
+    skill_rows.scalars.return_value.all.return_value = [skill]
+    no_bound_skills = MagicMock()
+    no_bound_skills.fetchall.return_value = []
+
+    db.execute.side_effect = [
+        role_result,
+        sessions_result,
+        no_sops,          # role SOP ids
+        direct_skills,    # role skill ids
+        decision_rows,    # enabled decision tools for the tenant
+        skill_rows,       # skills with tool bindings
+        no_bound_skills,  # agent_type_skill_bindings
+    ]
+
+    graph = await service._resolve_graph(at, db)
+
+    names = [tool["name"] for tool in graph["tools"]]
+    assert "decision____best-flight-strategy-picker" in names
+    entry = next(
+        t for t in graph["tools"] if t["name"] == "decision____best-flight-strategy-picker"
+    )
+    assert entry["skill_id"] == str(skill_id)
+    assert "best_flight_slot" in entry["description"]

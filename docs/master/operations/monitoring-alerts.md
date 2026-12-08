@@ -34,6 +34,19 @@ Route Warning alerts to the operations on-call channel. Route Critical alerts to
 | `AgentSessionTimeout` | `rate(agent.session.timeouts_total) > 0` for 5 min | Warning | Inspect timed-out sessions; check LLM provider latency and MCP server responsiveness |
 | `LangGraphStateErrors` | `rate(agent.runtime.langgraph_errors_total) > 0` for 2 min | Critical | Inspect LangGraph state machine errors; validate agent type configurations |
 
+### Built-in Agent Identity Alerts
+
+Built-in identities hold no tokens: **no token-expiry, token-refresh or re-authorisation alert applies to them, and none should be expected.** Their signal is quota and a deliberate exclusion from token health.
+
+| Alert Name | Condition | Severity | Action |
+|------------|-----------|----------|--------|
+| `BuiltinIdentityQuotaSaturation` | A tenant's built-in identity count equals its resolved limit for more than 24 h | Warning | Commercial/onboarding follow-up: offer the upgrade or the connect-your-provider route; not an incident |
+| `BuiltinIdentityQuotaRefusalSpike` | Refusals for one tenant above its own baseline over 1 h | Warning | Confirm the structured 403 reached the client (not a generic error); check whether an automated or scripted client is retrying in a loop |
+| `BuiltinIdentityTokenHealthLeak` | Any built-in identity counted, itemised, or audited in the token-health path | Critical | **Defect guard, not a credential incident.** Capture the identity id and tenant, compare against the classification exclusion, raise a defect. Do not page on credential grounds |
+| `BuiltinIdentityPreflightTargetUnexpected` | A preflight for an agent type bound to a built-in identity returns a non-zero credential-target list | Warning | Misclassification in the target-selection path; raise a defect, do not attempt re-authorisation |
+
+Do **not** add a token-expiry alert for built-in identities for symmetry with provider-backed identities; there is no state to alert on.
+
 ### Agent Execution Guardrail Alerts
 
 | Alert Name | Condition | Severity | Action |
@@ -175,7 +188,27 @@ Metrics are emitted via OpenTelemetry; panels live in the **MCP Demo App** panel
 | `CACertificateExpirySoon` | CA certificate expires within 6 months | Warning | Begin CA rotation planning; check `GET /api/v1/certificates/ca` `expires_at` field |
 | `AgentCertRenewalFailure` | `cert.renewal_failed` ERROR log present | Critical | Certificate will expire without intervention; re-provision immediately; see [certificate-security.md](runbooks/certificate-security.md) |
 | `AgentCertExpired` | `cert.validation.failed` WARN with `outcome = expired` sustained | Critical | Agent runtime shutting down; manually issue replacement certificate; see [certificate-security.md](runbooks/certificate-security.md) |
-| `AgentIdentityRefreshFailed` | Count of `agent_identities.token_status = 'refresh_failed'` > 0 | Critical | Agent identity requires manual re-authorization via Admin UI → Agent Identities; see [certificate-security.md](runbooks/certificate-security.md) |
+| `AgentIdentityRefreshFailed` | Count of `agent_identities.token_status = 'refresh_failed'` for `identity_kind = provider_backed` > 0 | Critical | Agent identity requires manual re-authorization via Admin UI → Agent Identities; see [certificate-security.md](runbooks/certificate-security.md). Built-in identities have no token status and are never included |
+
+### Secret Protection Alerts
+
+Security-severity alerts (binding failures, plaintext rows) route as security events; unwrap and startup failures are availability alerts (credentials stop working for the affected scope); backfill and rotation alerts are change-window alerts. These are Control Center-only signals.
+
+| Alert Name | Condition | Severity | Action |
+|------------|-----------|----------|--------|
+| `SecretDecryptionFailureSpike` | Sustained non-zero `secret.protection.decrypt_failures_total` in production, or more than a handful in 5 min | Critical | Page on-call. Check key identifier/generation against the stored envelope, whether a rotation is running, and whether a restore occurred; see [secret-protection-failure.md](runbooks/secret-protection-failure.md) |
+| `SecretKeyUnwrapFailure` | Any `secret.protection.unwrap_failures_total` | Critical | Key-custody incident: the KEK or a wrapped DEK cannot be unwrapped. Verify key presence and generation on **every** replica; do not restart-loop a replica with a bad key |
+| `SecretBindingFailure` | Any `secret.protection.binding_failures_total` | Critical | **Security event — possible tamper.** AAD mismatch means ciphertext was moved between tenant, column, or record. Isolate the record, preserve evidence, never retry against another key |
+| `SecretStartupKeyRefused` | Any `secret.key.startup_validation_failures_total` | Critical | Startup was refused (production) or warned (non-production). Block rollout until the key is valid; see [startup-validation-failure.md](runbooks/startup-validation-failure.md) |
+| `SecretPlaintextRemaining` | `secret.protection.plaintext_suspect_rows > 0` at any time after cutover | Critical | A write path is still storing plaintext. Locate it, check for an unregistered path or old-format blob, run backfill, fix the writer |
+| `SecretLegacyRowsNotDraining` | `secret.protection.legacy_rows` shows no decrease over 24 h of an active backfill | Warning | Backfill is not progressing or is failing per row; resume with the same cursor and inspect failure counts |
+| `SecretCoverageIncomplete` | `secret.protection.coverage_ratio` below 100% after backfill is declared complete | Warning | Do not sign off. Identify the location and residual rows and re-run the secrets audit |
+| `SecretRotationStalled` | No increase in processed records for 15 min while rotation status is `running` | Warning | Treat as stalled: check the run cursor, database health, and whether the operator session stopped. Resume; never start a second run for the same scope |
+| `SecretRotationFailed` | Any rotation run ending `failed` | Warning | Inspect the run's last error and resume cursor; do not retry blindly against another scope's key |
+| `SecretWriteProtectionGap` | `new_secrets_total` diverges from `protected_new_secrets_total` | Critical | A protected write failed or a path bypassed the façade — a defect or an old build still running; stop and investigate |
+| `SecretVerificationFailed` | Any non-clean `secret.verification.failures_total` | Warning | Legacy or plaintext-suspect work remains; re-run backfill and re-verify |
+| `SecretKeyAgeExceeded` | `secret.key.age_days` above the agreed rotation policy interval | Warning | Schedule a master-key rotation; no emergency unless compromise is suspected |
+
 
 ### Startup Validation and Configuration Alerts
 

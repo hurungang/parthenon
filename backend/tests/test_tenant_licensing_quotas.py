@@ -51,7 +51,15 @@ from app.core.resource_types import (  # noqa: E402
     RT_TENANT_SETTINGS,
 )
 from app.core.tenant_context import TenantContext, set_tenant_context  # noqa: E402
-from app.db.models.agents import AgentRole, AgentRoleSkill, AgentType  # noqa: E402
+from app.db.models.agents import (
+    AgentIdentity,
+    AgentIdentityKind,
+    AgentIdentityStatus,
+    AgentIdentityType,
+    AgentRole,
+    AgentRoleSkill,
+    AgentType,
+)  # noqa: E402
 from app.db.models.platform_user import PlatformUser  # noqa: E402
 from app.db.models.skills import Skill  # noqa: E402
 from app.db.models.tenant import Tenant  # noqa: E402
@@ -73,6 +81,7 @@ from app.services.tenancy.licensing_service import (  # noqa: E402
     get_tenant_licensing_service,
 )
 from app.services.tenancy.quota_service import (  # noqa: E402
+    BUILTIN_IDENTITY_UPGRADE_PATH,
     QuotaExceededError,
     TenantQuotaService,
     get_tenant_quota_service,
@@ -1264,3 +1273,416 @@ class TestTenantDeletionWithLicenseRows:
             usage = await svc.get_usage(db, reborn.id)
             assert usage["tier"] == "free"
             assert usage["executions_this_month"] == 0
+
+
+# ── Built-in agent identity quota dimension ──────────────────────────────────
+
+
+async def _seed_builtin_identities(
+    world: dict,
+    count: int,
+    *,
+    status: AgentIdentityStatus = AgentIdentityStatus.active,
+) -> list[uuid.UUID]:
+    """Seed ``count`` tenant-scoped built_in identities; return their ids."""
+    SessionLocal = world["sf"]
+    ids: list[uuid.UUID] = []
+    async with SessionLocal() as db:
+        for _ in range(count):
+            identity = AgentIdentity(
+                tenant_id=world["tenant"].id,
+                name=f"builtin-{uuid.uuid4().hex[:12]}",
+                identity_kind=AgentIdentityKind.built_in,
+                identity_type=AgentIdentityType.realm_user,
+                status=status,
+            )
+            db.add(identity)
+            ids.append(identity.id)
+        await db.commit()
+    return ids
+
+
+class TestBuiltinIdentityQuota:
+    async def test_limit_resolution_free_licensed_null_and_value(self, world):
+        """Free tier → 5; licensed with a value → that value; licensed with
+        NULL → the tier's plan default (team = 25); remove → back to 5."""
+        svc = get_tenant_licensing_service()
+        SessionLocal = world["sf"]
+
+        async with SessionLocal() as db:
+            free = await svc.get_effective_limits(db, world["tenant"].id)
+            assert free.max_builtin_agent_identities == 5
+
+        async with SessionLocal() as db:
+            await svc.assign_license(
+                db, world["tenant"].id,
+                tier=LicenseTier.team, max_users=10, max_agent_types=10,
+                monthly_agent_executions=1000, max_builtin_agent_identities=12,
+            )
+            await db.commit()
+        async with SessionLocal() as db:
+            licensed = await svc.get_effective_limits(db, world["tenant"].id)
+            assert licensed.max_builtin_agent_identities == 12
+
+        # Licensed WITHOUT a value → the tier's plan default (team = 25).
+        async with SessionLocal() as db:
+            await svc.assign_license(
+                db, world["tenant"].id,
+                tier=LicenseTier.team, max_users=10, max_agent_types=10,
+                monthly_agent_executions=1000,
+            )
+            await db.commit()
+        async with SessionLocal() as db:
+            licensed_null = await svc.get_effective_limits(db, world["tenant"].id)
+            # NULL on a license means "not overridden" → the tier default.
+            assert licensed_null.max_builtin_agent_identities == 25
+
+        # Remove → free-tier fallback (5).
+        async with SessionLocal() as db:
+            await svc.remove_license(db, world["tenant"].id)
+            await db.commit()
+        async with SessionLocal() as db:
+            removed = await svc.get_effective_limits(db, world["tenant"].id)
+            assert removed.max_builtin_agent_identities == 5
+
+    async def test_assign_license_validation_accepts_non_negative_zero(
+        self, world
+    ):
+        """0 is accepted (grants none); negative/bool are rejected."""
+        svc = get_tenant_licensing_service()
+        SessionLocal = world["sf"]
+        async with SessionLocal() as db:
+            row = await svc.assign_license(
+                db, world["tenant"].id,
+                tier=LicenseTier.team, max_users=5, max_agent_types=5,
+                monthly_agent_executions=100, max_builtin_agent_identities=0,
+            )
+            await db.commit()
+            assert row.max_builtin_agent_identities == 0
+
+        async with SessionLocal() as db:
+            for bad in (-1, True):
+                with pytest.raises(TenantLicenseError):
+                    await svc.assign_license(
+                        db, world["tenant"].id,
+                        tier=LicenseTier.team, max_users=5, max_agent_types=5,
+                        monthly_agent_executions=100,
+                        max_builtin_agent_identities=bad,
+                    )
+            await db.rollback()
+
+    async def test_boundary_limit_minus_one_limit_and_plus_one(
+        self, world, test_engine
+    ):
+        """limit-1 allowed, at limit blocked, over limit blocked — with the
+        live count spanning all statuses."""
+        await _enable_tenancy(test_engine)
+        SessionLocal = world["sf"]
+        async with SessionLocal() as db:
+            await get_tenant_licensing_service().assign_license(
+                db, world["tenant"].id,
+                tier=LicenseTier.team, max_users=10, max_agent_types=10,
+                monthly_agent_executions=1000, max_builtin_agent_identities=2,
+            )
+            await db.commit()
+
+        svc = get_tenant_quota_service()
+
+        await _seed_builtin_identities(world, 1)  # limit - 1
+        async with SessionLocal() as db:
+            under = await svc.check_builtin_agent_identities(db, world["tenant"].id)
+            assert under.allowed is True
+            assert under.used == 1 and under.limit == 2
+
+        await _seed_builtin_identities(world, 1)  # at the limit
+        async with SessionLocal() as db:
+            at = await svc.check_builtin_agent_identities(db, world["tenant"].id)
+            assert at.allowed is False
+            assert at.used == 2 and at.limit == 2
+            assert at.payload is not None
+            assert at.payload.quota_type == "builtin_agent_identities"
+            assert at.payload.upgrade_path == BUILTIN_IDENTITY_UPGRADE_PATH
+            assert "identity provider" in at.payload.upgrade_path.lower()
+
+        await _seed_builtin_identities(world, 1)  # over the limit
+        async with SessionLocal() as db:
+            over = await svc.check_builtin_agent_identities(db, world["tenant"].id)
+            assert over.allowed is False
+            assert over.used == 3 and over.limit == 2
+
+    async def test_create_blocked_over_quota_with_structured_payload(
+        self, world, test_engine
+    ):
+        """The create endpoint gates BEFORE any write; at the limit it returns
+        the structured 403 with the provider-aware upgrade path and no row."""
+        await _enable_tenancy(test_engine)
+        SessionLocal = world["sf"]
+        async with SessionLocal() as db:
+            await get_tenant_licensing_service().assign_license(
+                db, world["tenant"].id,
+                tier=LicenseTier.team, max_users=10, max_agent_types=10,
+                monthly_agent_executions=1000, max_builtin_agent_identities=1,
+            )
+            await db.commit()
+        await _seed_builtin_identities(world, 1)  # consume the single slot
+
+        blocked_name = _unique("builtin-over-quota")
+        app, patches = _make_client(world)
+        for p in patches:
+            p.start()
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                blocked = await client.post(
+                    "/api/v1/agents/identities",
+                    json={"name": blocked_name, "identity_kind": "built_in"},
+                )
+                assert blocked.status_code == 403, blocked.text
+                detail = blocked.json()["detail"]
+                assert detail["code"] == "quota_exhausted"
+                assert detail["quota_type"] == "builtin_agent_identities"
+                assert detail["tier"] == "team"
+                assert detail["limit"] == 1
+                assert detail["used"] == 1
+                assert "identity provider" in detail["upgrade_path"].lower()
+        finally:
+            for p in patches:
+                p.stop()
+
+        async with SessionLocal() as db:
+            created = (
+                await db.execute(
+                    select(AgentIdentity).where(
+                        AgentIdentity.name == blocked_name,
+                        AgentIdentity.tenant_id == world["tenant"].id,
+                    )
+                )
+            ).scalar_one_or_none()
+            assert created is None  # nothing written past the gate
+
+    async def test_delete_releases_slot_and_frees_name(self, world, test_engine):
+        """Deleting a built-in identity releases its live quota slot and makes
+        the name reusable (delete is the single release path)."""
+        await _enable_tenancy(test_engine)
+        SessionLocal = world["sf"]
+        name = _unique("builtin-release")
+        app, patches = _make_client(world)
+        for p in patches:
+            p.start()
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                created = await client.post(
+                    "/api/v1/agents/identities",
+                    json={"name": name, "identity_kind": "built_in"},
+                )
+                assert created.status_code == 201, created.text
+                body = created.json()
+                assert body["identity_kind"] == "built_in"
+                assert body["has_refresh_token"] is False
+                assert body["realm_name"] is None and body["realm_username"] is None
+                identity_id = body["id"]
+
+                deleted = await client.delete(
+                    f"/api/v1/agents/identities/{identity_id}"
+                )
+                assert deleted.status_code == 204, deleted.text
+        finally:
+            for p in patches:
+                p.stop()
+
+        svc = get_tenant_quota_service()
+        async with SessionLocal() as db:
+            assert await svc.count_builtin_identities(
+                db, world["tenant"].id
+            ) == 0
+
+        # The name is reusable after deletion.
+        app2, patches2 = _make_client(world)
+        for p in patches2:
+            p.start()
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app2), base_url="http://test"
+            ) as client:
+                recreated = await client.post(
+                    "/api/v1/agents/identities",
+                    json={"name": name, "identity_kind": "built_in"},
+                )
+                assert recreated.status_code == 201, recreated.text
+        finally:
+            for p in patches2:
+                p.stop()
+
+    async def test_retire_retains_slot(self, world, test_engine):
+        """Retiring keeps the row and its quota slot; retire is idempotent."""
+        await _enable_tenancy(test_engine)
+        SessionLocal = world["sf"]
+        app, patches = _make_client(world)
+        for p in patches:
+            p.start()
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                created = await client.post(
+                    "/api/v1/agents/identities",
+                    json={
+                        "name": _unique("builtin-retire"),
+                        "identity_kind": "built_in",
+                    },
+                )
+                assert created.status_code == 201, created.text
+                identity_id = created.json()["id"]
+
+                first = await client.post(
+                    f"/api/v1/agents/identities/{identity_id}/retire"
+                )
+                assert first.status_code == 200, first.text
+                assert first.json()["status"] == "deprovisioned"
+
+                second = await client.post(
+                    f"/api/v1/agents/identities/{identity_id}/retire"
+                )
+                assert second.status_code == 200
+                assert second.json()["status"] == "deprovisioned"
+        finally:
+            for p in patches:
+                p.stop()
+
+        svc = get_tenant_quota_service()
+        async with SessionLocal() as db:
+            # Retired row still counts — only deletion releases the slot.
+            assert await svc.count_builtin_identities(
+                db, world["tenant"].id
+            ) == 1
+
+    async def test_inert_when_tenancy_off(self, world, test_engine):
+        """With multi-tenancy off the dimension is inert even far over the
+        free-tier value (mirrors the other checks)."""
+        # Tenancy NOT enabled on purpose.
+        await _seed_builtin_identities(world, 10)
+        svc = get_tenant_quota_service()
+        SessionLocal = world["sf"]
+        async with SessionLocal() as db:
+            result = await svc.check_builtin_agent_identities(
+                db, world["tenant"].id
+            )
+            assert result.allowed is True
+            # ensure is a no-op (does not raise) with the switch off.
+            await svc.ensure_builtin_agent_identities(db, world["tenant"].id)
+
+
+# ── License tier plan defaults ───────────────────────────────────────────────
+
+
+class TestLicenseTierDefaults:
+    async def test_defaults_are_seeded_and_editable(self, world):
+        """All three tiers resolve, and an edit replaces only that tier."""
+        from app.services.tenancy.license_tier_defaults_service import (
+            get_license_tier_defaults_service,
+        )
+
+        svc = get_license_tier_defaults_service()
+        SessionLocal = world["sf"]
+        async with SessionLocal() as db:
+            items = await svc.list_defaults(db)
+            await db.commit()
+        by_tier = {item.tier.value: item for item in items}
+        assert set(by_tier) == {"free", "team", "enterprise"}
+        assert by_tier["free"].max_builtin_agent_identities == 5
+        assert by_tier["team"].max_builtin_agent_identities == 25
+        assert by_tier["enterprise"].max_builtin_agent_identities == 100
+        assert (
+            by_tier["enterprise"].max_users
+            > by_tier["team"].max_users
+            > by_tier["free"].max_users
+        )
+
+        async with SessionLocal() as db:
+            updated = await svc.update_defaults(
+                db,
+                LicenseTier.team,
+                max_users=77,
+                max_agent_types=66,
+                monthly_agent_executions=4321,
+                max_builtin_agent_identities=33,
+            )
+            await db.commit()
+            assert updated.max_builtin_agent_identities == 33
+        async with SessionLocal() as db:
+            team = await svc.get_defaults(db, LicenseTier.team)
+            free = await svc.get_defaults(db, LicenseTier.free)
+            assert team.max_users == 77
+            # Other tiers are untouched by a single-tier edit.
+            assert free.max_users == 10
+
+        # Restore the plan default so later tests in the module see the seed.
+        async with SessionLocal() as db:
+            await svc.update_defaults(
+                db,
+                LicenseTier.team,
+                max_users=50,
+                max_agent_types=50,
+                monthly_agent_executions=5000,
+                max_builtin_agent_identities=25,
+            )
+            await db.commit()
+
+    async def test_new_tenant_gets_license_from_plan_defaults(self, world):
+        """Provisioning seeds an explicit, editable license from defaults."""
+        from app.services.tenancy.tenant_provisioning_service import (
+            TenantProvisioningService,
+        )
+        from app.db.models.tenant_license import TenantLicense
+
+        SessionLocal = world["sf"]
+        async with SessionLocal() as db:
+            tenant = await TenantProvisioningService().provision_tenant(
+                db,
+                name="Provisioned Tenant",
+                slug=_unique("prov"),
+                admin_user_id=world["root"].id,
+                license_tier=LicenseTier.free,
+            )
+            await db.commit()
+        async with SessionLocal() as db:
+            license_row = (
+                await db.execute(
+                    select(TenantLicense).where(
+                        TenantLicense.tenant_id == tenant.id,
+                        TenantLicense.is_active.is_(True),
+                    )
+                )
+            ).scalar_one()
+            assert license_row.tier == LicenseTier.free
+            assert license_row.max_users == 10
+            assert license_row.max_agent_types == 5
+            assert license_row.monthly_agent_executions == 100
+            assert license_row.max_builtin_agent_identities == 5
+
+    async def test_license_assign_defaults_fill_omitted_limits(self, world):
+        """Omitted limits persist the tier defaults; explicit 0 is kept."""
+        from app.services.tenancy.license_tier_defaults_service import (
+            get_license_tier_defaults_service,
+        )
+
+        svc = get_tenant_licensing_service()
+        SessionLocal = world["sf"]
+        async with SessionLocal() as db:
+            team_defaults = await get_license_tier_defaults_service().get_defaults(
+                db, LicenseTier.team
+            )
+            row = await svc.assign_license(
+                db,
+                world["tenant"].id,
+                tier=LicenseTier.team,
+                max_builtin_agent_identities=0,
+            )
+            await db.commit()
+            assert row.max_users == team_defaults.max_users
+            assert row.max_agent_types == team_defaults.max_agent_types
+            assert row.monthly_agent_executions == team_defaults.monthly_agent_executions
+            assert row.max_builtin_agent_identities == 0

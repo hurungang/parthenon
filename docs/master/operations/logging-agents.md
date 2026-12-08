@@ -46,6 +46,32 @@ Hub: [logging.md](logging.md) · Operations index: [README.md](README.md)
 | `identity.token_refresh_failed` | ERROR | `identity_id`, `oidc_error` | Token refresh failed; OIDC provider error detail included |
 | `identity.token_expired` | WARN | `identity_id`, `job_id` | Token discovered expired mid-execution |
 
+Built-in agent identities never emit the three `identity.token_*` events: they hold no token, no refresh token and no expiry, so absence of these lines for a built-in identity is correct.
+
+### Agent Identity Lifecycle and Refusal Log Lines
+
+Identity lifecycle changes are ordinary Control Center **application log lines**, not structured events, and are not written to the tenant audit table — the identity row (with `identity_kind`) is the durable record. The one audit exception is quota exhaustion (see [logging-security.md](logging-security.md) under Quota Exhaustion Audit Event).
+
+| Message fragment (as emitted) | Level | Fields that matter | When |
+|---|---|---|---|
+| `Created built-in AgentIdentity <id> (<name>)` | INFO | identity id, name | Built-in creation — no provider call, token, or expiry; the "built-in" wording is the only kind marker on the line |
+| `Created AgentIdentity <id> (<name>)` | INFO | identity id, name | Provider-backed creation (unchanged) |
+| `Updated AgentIdentity <id>` | INFO | identity id | Kind-aware name/status update |
+| `Retired AgentIdentity <id> (status=deprovisioned)` | INFO | identity id, `status=deprovisioned` | Idempotent retire; roles, agent-type references and history kept, quota slot retained |
+| `Deleted AgentIdentity <id> (name: <name>)` | INFO | identity id, name | Delete; quota slot released, name reusable |
+| `Delete blocked: …` (service) / `Cannot delete agent identity <id>: …` (route) | ERROR | identity id, referencing agent-type id(s) and name(s) | Delete refused while an agent type still references the identity |
+| `Token refresh refused (kind): …` | INFO | refusal reason | Refresh-token route called for a built-in identity (HTTP 400) |
+| `Quota exhausted: tenant=<id> type=builtin_agent_identities used=<n> limit=<n>` | WARNING | tenant, quota type, used, limit | Built-in creation refused; the HTTP 403 carries the structured payload and the `quota_exhausted` audit row |
+| `Quota gate refused <METHOD> <path>: {…}` | WARNING | method, path, structured payload | Same refusal at the HTTP boundary |
+
+Reading rules:
+
+- Retire/delete/update lines do **not** carry an `identity_kind` field. Use the `Created built-in AgentIdentity …` line or the row's `identity_kind` column; do not infer the kind from empty token columns.
+- A save-time binding refusal logs nothing. `credential_requirement_failed` and `identity_deprovisioned` are returned in the 422 response body (naming the server, requirement, affected tools, and remedy route) and rendered in the agent-type save banner; there is no matching log event.
+- A refused save writes no agent-type row. Absence of a new/updated agent type is the expected outcome, not a failed write.
+- **Wording rule:** a save-time or token-operation refusal must be logged as a configuration/policy refusal — never phrased `auth_failed`, `token_expired`, `401`, `reauth_required`, or `credential_invalid`. Those phrasings imply a runtime authentication failure and send operators into the token-refresh runbooks for expected product behaviour.
+- A built-in identity's execution log is indistinguishable in detail from a provider-backed run: the run is attributed to the session's identity id, which resolves to either kind with the same detail. No credentials are involved on the built-in path, so there is no new sensitive-data field to redact.
+
 ---
 
 ## Agent Execution Guardrail Events

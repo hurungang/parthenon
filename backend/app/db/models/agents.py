@@ -36,6 +36,25 @@ class AgentIdentityType(str, enum.Enum):
     user_delegate = "user_delegate"
 
 
+class AgentIdentityKind(str, enum.Enum):
+    """What backs an agent identity (the kind discriminator).
+
+    ``provider_backed`` — a principal backed by the tenant's identity
+    provider (OIDC). Token, realm and refresh attributes are meaningful.
+
+    ``built_in`` — a token-free, provider-free principal for evaluation and
+    internal execution. Every token, realm and refresh attribute stays empty
+    and is never written.
+
+    This is *not* ``AgentIdentityType``: that field keeps describing the
+    principal flavour of a provider-backed identity and is never overloaded
+    as the kind discriminator.
+    """
+
+    provider_backed = "provider_backed"
+    built_in = "built_in"
+
+
 class AgentIdentityStatus(str, enum.Enum):
     """Lifecycle status of an agent identity."""
 
@@ -421,7 +440,33 @@ class AgentRoleMcpSession(Base):
 
 
 class AgentIdentity(Base):
-    """A first-class OIDC principal representing an agent's credentials in the identity provider.
+    """A first-class agent principal — either provider-backed or built-in.
+
+    Two kinds share this one record shape, discriminated by
+    ``identity_kind``:
+
+    * ``provider_backed`` — an OIDC principal representing an agent's
+      credentials in the tenant's identity provider.
+    * ``built_in`` — a token-free, provider-free principal (evaluation and
+      internal execution) with full parity on roles, agent-type bindings and
+      execution/audit history.
+
+    Provider-backed-only attributes
+    -------------------------------
+    The token, realm and refresh attributes — ``identity_type``,
+    ``realm_name``, ``realm_username``, ``access_token``, ``refresh_token``,
+    ``token_expires_at``, ``encrypted_refresh_token``,
+    ``last_token_refresh_at``, ``refresh_token_expires_at``,
+    ``last_token_refresh_outcome``, ``token_health_state``,
+    ``token_status``, ``client_id`` and ``auth_provider`` — are only
+    meaningful for a ``provider_backed`` identity. For a ``built_in``
+    identity they stay empty and are never written.
+
+    Delete restriction
+    ------------------
+    An identity may not be deleted while any ``AgentType`` still references
+    it (``AgentType.identity_id``); the tenant retires it through the
+    lifecycle ``status`` instead.
 
     Tenant ownership is mandatory; the NULL-tenant global name variant is
     retired. NOT NULL on ``tenant_id`` is enforced at the database level
@@ -442,9 +487,21 @@ class AgentIdentity(Base):
         UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="SET NULL"), nullable=True
     )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    #: Kind discriminator. Every pre-existing row is ``provider_backed``; a
+    #: missing value is read as ``provider_backed``. Never NULL.
+    identity_kind: Mapped[AgentIdentityKind] = mapped_column(
+        Enum(AgentIdentityKind, name="agent_identity_kind_enum"),
+        nullable=False,
+        default=AgentIdentityKind.provider_backed,
+        server_default=AgentIdentityKind.provider_backed.value,
+    )
     identity_type: Mapped[AgentIdentityType] = mapped_column(
         Enum(AgentIdentityType, name="agent_identity_type_enum"), nullable=False
     )
+    # ── Provider-backed-only attributes ───────────────────────────────────
+    # The fields below are meaningful for ``identity_kind = provider_backed``
+    # only. A ``built_in`` identity leaves all of them empty; none is ever
+    # written for it.
     # OAuth agent realm fields (used when identity_type = realm_user)
     realm_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     realm_username: Mapped[str | None] = mapped_column(String(500), nullable=True)

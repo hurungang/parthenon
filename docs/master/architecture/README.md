@@ -10,18 +10,18 @@ integration detail; they never repeat the system-level narrative.
 
 | Document | Covers |
 |---|---|
-| [System Overview](system-overview.md) | End-to-end topology, service boundaries, startup validation, agent I/O contract and result envelope, multi-tenancy, authentication paths, permission authorization, conversational turn ownership, decision pathways, token expiry alerting |
+| [System Overview](system-overview.md) | End-to-end topology, service boundaries, secret protection at rest, startup validation, agent I/O contract and result envelope, agent identity kinds, multi-tenancy and licence tier defaults, authentication paths, permission authorization, conversational turn ownership, decision pathways with contract materialisation and plan expiry, token expiry alerting |
 
 ## Platform Modules
 
 | Document | Covers |
 |---|---|
-| [Multi-Tenancy](modules/multi-tenancy.md) | Tenancy switch, tenant resolution, root-tenant model, isolation invariants |
+| [Multi-Tenancy](modules/multi-tenancy.md) | Tenancy switch, tenant resolution, root-tenant model, isolation invariants, licence tier defaults and quota dimensions |
 | [IAM](modules/iam.md) | Roles → policy statements → resource types, wildcard evaluation, permission containment |
-| [Identity](modules/identity.md) | Identity providers, principals, RBAC entities and bootstrap |
-| [Control Center](modules/control-center/architecture.md) | Security authority, internal data plane, certificate and permission resolution |
+| [Identity](modules/identity.md) | Identity providers, identity kinds (provider-backed / built-in), principals, RBAC entities and bootstrap |
+| [Control Center](modules/control-center/architecture.md) | Security authority, internal data plane, credential vault and key custody, licensing tier defaults, certificate and permission resolution |
 | [Control Center — Conversations](modules/control-center/conversations.md) | Turn ownership, persisted activity state, durable pause/resume |
-| [Control Center — Optimization & Plans](modules/control-center/optimization-and-plans.md) | Authoring models, plan generation, optimization lifecycle |
+| [Control Center — Optimization & Plans](modules/control-center/optimization-and-plans.md) | Authoring models, plan generation, optimization lifecycle, plan expiry fan-out |
 | [Control Center — Runtime Monitoring](modules/control-center/runtime-monitoring.md) | Topology projection, live stream, polling fallback |
 | [Control Center Assistant](security/control-center-assistant.md) | Assistant management tools, confirm-before-write, preview/approval contract |
 | [Agent Runtime](modules/agent-runtime/architecture.md) | Execution-time certificate handling, tenant binding, checkpoint courier, live-test endpoint |
@@ -33,16 +33,17 @@ integration detail; they never repeat the system-level narrative.
 | [Agent Management Panel](modules/agent-management-panel.md) | Draft composition, resource pickers, shared topology canvas |
 | [Agent Instance Dashboard](modules/agent-instance-dashboard.md) | Live instance inventory and controls |
 | [Tool Execution](modules/tool-execution.md) | Tool routing, permission filtering, system/decision/MCP tool families |
-| [MCP Hub](modules/mcp-hub/architecture.md) | Server registry, slug namespacing, sessions, tool-call proxy |
-| [Decision Models](modules/decision-models/architecture.md) | Vendor catalogue, encrypted credentials, model enablement, guardrails |
-| [Decision Tools](modules/decision-tools/architecture.md) | Typed question derivation, answer gating, execution routing |
+| [MCP Hub](modules/mcp-hub/architecture.md) | Server registry, slug namespacing, sessions, protected OAuth secrets, tool-call proxy |
+| [Decision Models](modules/decision-models/architecture.md) | Vendor catalogue, protected credentials, model enablement, guardrails |
+| [Decision Tools](modules/decision-tools/architecture.md) | Typed question derivation, persisted answer contract, input drift, answer gating, execution routing, plan expiry |
 | [Sandboxed Scripting](modules/sandboxed-scripting.md) | Script-first dispatch, sandbox boundaries, fallback, LLM mock layer |
 | [Sandboxed Scripts — Security](security/sandboxed-scripts.md) | Sandbox invariants and rationale |
 | [Third-Party Agent Integration](modules/third-party-agent-integration/architecture.md) | Client grants, gateway, publishable-origin rules |
 | [API Key Security](security/api-key-security.md) | Key classes, hashing, validation path, rate limits |
+| [Secret Protection & Key Custody](security/secret-protection.md) | Credential classes, envelope binding, key lifecycle, startup refusal, destruction, audit evidence |
 | [Certificate Management](security/certificate-management.md) | CA, certificate classes, validity and revocation |
 | [Token Refresh Service](modules/token-refresh.md) | Agent identity token refresh and health |
-| [Model Configuration Service](modules/model-config.md) | Provider configs, encrypted credentials, enabled models |
+| [Model Configuration Service](modules/model-config.md) | Provider configs, protected credentials, enabled models |
 | [Scheduling](modules/scheduling/architecture.md) | Cron engine, job store, dispatch |
 | [Execution Logs](modules/execution-logs.md) | Log capture and audit surfaces |
 | [Dashboard](modules/dashboard.md) | Permission-aware operational metrics aggregation |

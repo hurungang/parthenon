@@ -99,7 +99,12 @@ class IdentityProviderConfigToggle(BaseModel):
 
 
 class IdentityProviderConfigResponse(BaseModel):
-    """Response schema for a single identity provider config."""
+    """Response schema for a single identity provider config.
+
+    Never carries the stored client secret or its ciphertext — only the
+    boolean ``has_client_secret`` configured indicator. The secret is
+    write-only through the create/update request schemas.
+    """
 
     id: str
     provider_scope: str
@@ -107,7 +112,7 @@ class IdentityProviderConfigResponse(BaseModel):
     display_name: str
     issuer_url: str
     client_id: str
-    encrypted_client_secret: Optional[str] = None  # masked in list, raw in detail
+    has_client_secret: bool = False
     public_client_id: Optional[str] = None
     scopes: str
     claim_mappings: Optional[dict] = None

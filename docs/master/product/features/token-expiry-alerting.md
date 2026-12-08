@@ -1,7 +1,7 @@
 # Token Expiry Alerting
 
 ## Overview
-Agent identities and MCP sessions rely on refresh credentials that can expire. Previously, users discovered credential failures only when an agent execution failed mid-run, causing wasted work and eroding trust in scheduled workloads. Token Expiry Alerting makes credential health visible and actionable: the dashboard surfaces expired and soon-to-expire (within 7 days) credentials for agent identities and MCP sessions, warnings link directly to the re-authentication flow, agent execution is blocked up-front when a required credential is not usable, and the agent topology diagram reflects credential health at a glance.
+Agent identities and MCP sessions rely on refresh credentials that can expire. Previously, users discovered credential failures only when an agent execution failed mid-run, causing wasted work and eroding trust in scheduled workloads. Token Expiry Alerting makes credential health visible and actionable: the dashboard surfaces expired and soon-to-expire (within 7 days) credentials for agent identities and MCP sessions, warnings link directly to the re-authentication flow, agent execution is blocked up-front when a required credential is not usable, and the agent topology diagram reflects credential health at a glance. Built-in agent identities hold no credentials and never expire, so this feature does not apply to them (see [Agent Identity](agent-identity.md)).
 
 ## Business Goals
 - Eliminate agent executions that fail due to expired credentials (target: zero within one release cycle)
@@ -23,7 +23,7 @@ Agent identities and MCP sessions rely on refresh credentials that can expire. P
 - Prioritises actionable dashboard tiles: anything expired or expiring is sorted to the top with an "Action required" highlight
 
 ## Key Concepts
-- **Refresh-Token Health States**: valid / expiring within 7 days / expired — applied to agent identities and to each named MCP session, driven by the refresh token's expiry. An identity with no refresh token falls back to its access-token expiry; an MCP session with no recorded refresh expiry does the same.
+- **Refresh-Token Health States**: valid / expiring within 7 days / expired — applied to provider-backed agent identities and to each named MCP session, driven by the refresh token's expiry. An identity with no refresh token falls back to its access-token expiry; an MCP session with no recorded refresh expiry does the same.
 - **Pre-Flight Validation**: credential health check performed before any agent execution begins, covering the agent and all subagents
 - **Warning-to-Remediation Routing**: direct navigation from a dashboard warning to the relevant remediation page
 
@@ -35,6 +35,7 @@ Agent identities and MCP sessions rely on refresh credentials that can expire. P
 - In the agent topology diagram, a container whose identity or MCP session expires within 7 days shows a warning state; an expired one shows an error state
 - Warnings respect tenant isolation: users see only credentials in their own tenant
 - Agents never receive or hold credential tokens; all refresh and resolution remains under Control Center's control
+- Built-in agent identities never appear in expiry warnings, dashboards, remediation lists, or pre-execution credential checks
 - Warnings disappear automatically once the credential is refreshed/re-authenticated
 
 ## Out of Scope
@@ -46,7 +47,7 @@ Agent identities and MCP sessions rely on refresh credentials that can expire. P
 
 ## Dependencies & Constraints
 - Depends on OIDC-compliant identity providers (Keycloak / Azure EntraID) exposing refresh-token expiry information the Control Center can evaluate; a provider that reports no refresh expiry results in no false warning (treated as having no known expiry)
-- Agent identities live in the agent realm as first-class OIDC principals; alerting must align with the existing automatic refresh mechanism — the refresh token, not the short-lived access token, is the credential whose expiry matters
+- Provider-backed agent identities live in the agent realm as first-class OIDC principals; alerting must align with the existing automatic refresh mechanism — the refresh token, not the short-lived access token, is the credential whose expiry matters. Built-in identities hold no tokens and are outside this mechanism
 - MCP session expiry depends on the credential/identity binding of each named session per MCP server
 - Agents never hold sensitive data including identity tokens; all token resolution and refresh stays in the Control Center
 - Strict tenant isolation applies: credential health data and warnings are tenant-scoped end to end

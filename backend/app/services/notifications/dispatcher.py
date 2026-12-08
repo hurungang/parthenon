@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.log_redaction import redact_text
 from app.core.credential_vault import get_vault
 from app.db.models.notifications import (
     ChannelType,
@@ -68,7 +69,7 @@ class NotificationDispatcher:
                 vault = get_vault()
                 config = json.loads(vault.decrypt(channel.encrypted_config))
             except Exception as exc:
-                logger.error("Failed to decrypt channel config for %s: %s", channel.id, exc)
+                logger.error("Failed to decrypt channel config for %s: %s", channel.id, redact_text(str(exc)))
                 event.status = DeliveryStatus.failed
                 event.error = "Failed to decrypt channel configuration"
                 await db.flush()

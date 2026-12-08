@@ -6,6 +6,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from app.db.models.mcp_hub import CredentialRequirement
+
+#: Frontend route where a tenant connects its own identity provider — the
+#: remedy named by a credential-requirement refusal.
+PROVIDER_CONFIG_ROUTE = "/system/identity-providers"
+
 
 class SopBindingCreate(BaseModel):
     """Request schema for creating a new SOP binding entry."""
@@ -27,6 +33,7 @@ class BindingResourceType(str, Enum):
     ROLE = "role"
     SOP = "sop"
     SKILL = "skill"
+    MCP_SERVER = "mcp_server"
 
 
 class BindingRule(str, Enum):
@@ -36,6 +43,7 @@ class BindingRule(str, Enum):
     ROLE_ACCESS = "role_access"
     DUPLICATE = "duplicate"
     CONFLICT = "conflict"
+    CREDENTIAL_REQUIREMENT = "credential_requirement"
 
 
 class BindingError(BaseModel):
@@ -66,6 +74,62 @@ class BindingConflictFailureDetail(BaseModel):
     error: Literal["binding_conflict"]
     messages: list[str]
     errors: list[BindingError]
+
+
+class CredentialRequirementServer(BaseModel):
+    """One MCP server that requires per-identity credentials.
+
+    Exposed on the agent-type read model so the management UI can warn before
+    saving that a built-in identity cannot satisfy this server.
+    """
+
+    server_id: uuid.UUID
+    server_name: str
+    server_slug: str | None = None
+    requirement: CredentialRequirement = CredentialRequirement.per_identity
+    #: Bound tool names that reach this server where known (empty for a
+    #: server reached only through a role MCP session).
+    tools: list[str] = []
+
+
+class CredentialRequirementBindingError(BindingError):
+    """A structured binding error for a per-identity credential conflict.
+
+    Extends the existing :class:`BindingError` shape (so generic binding-error
+    handling keeps working) with the server, requirement and affected tools.
+    """
+
+    resource_type: BindingResourceType = BindingResourceType.MCP_SERVER
+    rule: BindingRule = BindingRule.CREDENTIAL_REQUIREMENT
+    server_id: uuid.UUID
+    server_name: str
+    server_slug: str | None = None
+    requirement: CredentialRequirement = CredentialRequirement.per_identity
+    tools: list[str] = []
+
+
+class CredentialRequirementFailureDetail(BaseModel):
+    """422 response detail shape for a per-identity credential conflict.
+
+    Returned by agent-type create/update (REST and the management/assistant
+    path) when a built-in identity is bound to a server whose effective
+    credential requirement is ``per_identity``. ``provider_route`` names the
+    UI remedy (connect the tenant's own identity provider).
+    """
+
+    error: Literal["credential_requirement_failed"]
+    message: str
+    identity_id: uuid.UUID | None = None
+    errors: list[CredentialRequirementBindingError]
+    provider_route: str = PROVIDER_CONFIG_ROUTE
+
+
+class DeprovisionedIdentityFailureDetail(BaseModel):
+    """422 response detail shape when an agent type selects a retired identity."""
+
+    error: Literal["identity_deprovisioned"]
+    message: str
+    identity_id: uuid.UUID
 
 
 class SopBindingResponse(BaseModel):

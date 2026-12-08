@@ -15,6 +15,7 @@ must not erode:
 """
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -195,3 +196,152 @@ def test_hub_a2a_relay_repasses_the_envelope_byte_identically():
         "the CH envelope pass-through suite disappeared — the transport-only "
         "guarantee loses its behavioural pin"
     )
+
+
+# ── no key, vault, or envelope cipher reaches AR / CH (Phase 8.4) ───────────
+
+#: Modules that hold the sole crypto/secret machinery. Agent Runtime and
+#: Communication Hub must never import them (the key is Control Center only).
+_SECRET_PROTECTION_MODULES = (
+    "app.core.credential_vault",
+    "app.core.key_management",
+    "app.core.secret_envelope",
+    "app.core.secret_registry",
+    "app.services.security",
+    "app.services.security.backfill_service",
+    "app.services.security.rotation_service",
+    "app.services.security.protection_audit",
+)
+
+#: The environment variable that carries the external master key.
+_SECRET_KEY_VARIABLE = "CREDENTIAL_VAULT_KEY"
+
+
+def _docstring_ids(tree: ast.AST) -> set[int]:
+    """ids of string constants that are module/class/function docstrings."""
+    ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            body = getattr(node, "body", None) or []
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                ids.add(id(body[0].value))
+    return ids
+
+
+def _imported_modules(tree: ast.AST) -> list[tuple[int, str]]:
+    """Every ``import`` / ``from ... import`` target as (lineno, dotted name)."""
+    modules: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                modules.append((node.lineno, alias.name))
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if base:
+                modules.append((node.lineno, base))
+            for alias in node.names:
+                name = f"{base}.{alias.name}" if base else alias.name
+                modules.append((node.lineno, name))
+    return modules
+
+
+def _string_constants(tree: ast.AST) -> list[tuple[int, str]]:
+    """Non-docstring string literals (catches dynamic import machinery)."""
+    docstrings = _docstring_ids(tree)
+    return [
+        (node.lineno, node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and id(node) not in docstrings
+    ]
+
+
+def _is_secret_module(name: str) -> bool:
+    return any(
+        name == module or name.startswith(f"{module}.")
+        for module in _SECRET_PROTECTION_MODULES
+    )
+
+
+def _secret_protection_violations(path: Path) -> list[str]:
+    """Return every secret-machinery reference in one source file."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    violations: list[str] = []
+    import_hits: set[tuple[int, str]] = set()
+    for lineno, module in _imported_modules(tree):
+        if not _is_secret_module(module):
+            continue
+        root = next(
+            item
+            for item in _SECRET_PROTECTION_MODULES
+            if module == item or module.startswith(f"{item}.")
+        )
+        import_hits.add((lineno, f"imports {root!r} (line {lineno})"))
+    violations.extend(message for _lineno, message in sorted(import_hits))
+    for lineno, value in _string_constants(tree):
+        if _is_secret_module(value.strip()):
+            # Dynamic import (importlib / __import__) of a prohibited module.
+            violations.append(f"references {value!r} in a string (line {lineno})")
+        if _SECRET_KEY_VARIABLE in value:
+            violations.append(
+                f"reads {_SECRET_KEY_VARIABLE} (line {lineno})"
+            )
+    return violations
+
+
+def _assert_no_secret_protection(root: Path, service: str) -> None:
+    problems: list[str] = []
+    for path in _python_files(root):
+        for violation in _secret_protection_violations(path):
+            problems.append(f"{path.relative_to(BACKEND_ROOT)} {violation}")
+    assert problems == [], (
+        f"ARCHITECTURE VIOLATION: {service} must hold no key and perform no "
+        "decryption — only Control Center may import the vault, key manager, "
+        f"envelope cipher, secret registry, or rotation/backfill services: {problems}"
+    )
+
+
+def test_agent_runtime_holds_no_key_or_vault():
+    _assert_no_secret_protection(_AR_ROOT, "Agent Runtime")
+
+
+def test_communication_hub_holds_no_key_or_vault():
+    _assert_no_secret_protection(_CH_ROOT, "Communication Hub")
+
+
+def test_secret_protection_scan_detects_a_prohibited_import(tmp_path: Path):
+    """Robustness control: the scan fails on a newly added offending file."""
+    offending = tmp_path / "future_module.py"
+    offending.write_text(
+        "from app.core.key_management import TenantKeyStore\n"
+        "import os\n"
+        "KEY = os.environ['CREDENTIAL_VAULT_KEY']\n",
+        encoding="utf-8",
+    )
+    problems = _secret_protection_violations(offending)
+    assert len(problems) == 2
+    assert any("app.core.key_management" in problem for problem in problems)
+    assert any("CREDENTIAL_VAULT_KEY" in problem for problem in problems)
+
+
+def test_secret_protection_scan_ignores_docstring_and_comment_references(
+    tmp_path: Path,
+):
+    """A documented (non-executable) reference is not an architecture breach."""
+    harmless = tmp_path / "documented.py"
+    harmless.write_text(
+        '"""Talks about app.core.credential_vault and CREDENTIAL_VAULT_KEY only."""\n'
+        "# A comment mentioning CREDENTIAL_VAULT_KEY and app.core.key_management\n"
+        "VALUE = 'plain'\n",
+        encoding="utf-8",
+    )
+    assert _secret_protection_violations(harmless) == []
+

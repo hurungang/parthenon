@@ -294,8 +294,13 @@ async def update_data_type(
 
     dt = result.data_type
     # Push-stamp: agents using this type (or a parent referencing it as a
-    # child) now have outdated authored plans.
+    # child, or a decision tool consuming it) now have outdated authored plans.
     await AgentConfigChangeService.mark_data_type_changed(db, data_type_id)
+    # Keep decision tools that consume this type honest: their stored
+    # description and input signature must reflect the new field list.
+    from app.services.system_one.decision_tool_service import DecisionToolService
+
+    await DecisionToolService().refresh_descriptions_for_data_type(db, data_type_id)
     usage_map = await _service.get_usage_map(db, [dt.id])
     return _to_response(
         dt,

@@ -5,13 +5,20 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from app.core.log_redaction import redact_text
 from app.core.credential_vault import get_vault
+from app.core.secret_registry import build_secret_context
 from app.db.models.agents import AgentType, ModelConfig, ModelProvider
 
 if TYPE_CHECKING:
+    from app.db.session import AsyncSession
     from app.agent_runtime.data_client import ControlCenterDataClient
 
 logger = logging.getLogger(__name__)
+
+#: AAD location for the protected provider API key.
+MODEL_CONFIGS_TABLE = "model_configs"
+MODEL_API_KEY_COLUMN = "encrypted_api_key"
 
 
 def _convert_to_lc_messages(messages: list[dict[str, Any]]) -> list[Any]:
@@ -138,6 +145,7 @@ class ModelBindingLayer:
         max_tokens: int = 4096,
         response_format: dict[str, Any] | None = None,
         callbacks: list[Any] | None = None,
+        db: "AsyncSession | None" = None,
     ) -> Any:
         """
         Send a chat completion request to the configured LLM provider via LangChain.
@@ -168,7 +176,7 @@ class ModelBindingLayer:
                 f"AgentType '{agent_type.name}' has no model_id set"
             )
 
-        api_key = self._resolve_api_key(model_config)
+        api_key = await self._resolve_api_key(model_config, db)
         provider = model_config.provider_type
         provider_key = provider.value if isinstance(provider, ModelProvider) else str(provider)
         base_url = model_config.api_base_url
@@ -194,20 +202,48 @@ class ModelBindingLayer:
         return await llm.ainvoke(lc_messages, config=invoke_config or None)
 
 
-    def _resolve_api_key(self, model_config: ModelConfig) -> str | None:
-        """Decrypt the API key from stored credentials (returns None if not set)."""
+    async def _resolve_api_key(
+        self, model_config: ModelConfig, db: "AsyncSession | None" = None
+    ) -> str | None:
+        """Decrypt the API key from stored credentials (returns None if not set).
+
+        Control Center only: decryption needs the database session to load the
+        tenant-bound data key. A caller without a session (outside CC) must use
+        the internal model-config resolution endpoint instead and never sees
+        stored material.
+        """
         if not model_config.encrypted_api_key:
+            return None
+        if db is None:
+            logger.warning(
+                "ModelBindingLayer._resolve_api_key called without a DB session; "
+                "cannot decrypt envelope-protected credentials for ModelConfig %s",
+                getattr(model_config, "id", None),
+            )
             return None
         vault = get_vault()
         try:
-            creds_json = vault.decrypt(model_config.encrypted_api_key)
+            creds_json = await vault.decrypt_scoped(
+                model_config.encrypted_api_key,
+                build_secret_context(
+                    MODEL_CONFIGS_TABLE,
+                    MODEL_API_KEY_COLUMN,
+                    model_config.id,
+                    getattr(model_config, "tenant_id", None),
+                ),
+                db,
+            )
             creds: dict[str, Any] = json.loads(creds_json)
             return creds.get("api_key") or None
         except Exception as exc:
-            logger.warning("Failed to decrypt credentials for ModelConfig %s: %s", model_config.id, exc)
+            logger.warning("Failed to decrypt credentials for ModelConfig %s: %s", model_config.id, redact_text(str(exc)))
             return None
 
-    def build_completion_context(self, model_config: ModelConfig) -> dict[str, Any]:
+    async def build_completion_context(
+        self,
+        model_config: ModelConfig,
+        db: "AsyncSession | None" = None,
+    ) -> dict[str, Any]:
         """Build the ``complete_from_context`` config dict from an ORM ModelConfig.
 
         Returns ``{provider_type, api_base_url, api_key}`` (the same shape the
@@ -225,7 +261,7 @@ class ModelBindingLayer:
         return {
             "provider_type": provider_key,
             "api_base_url": model_config.api_base_url,
-            "api_key": self._resolve_api_key(model_config),
+            "api_key": await self._resolve_api_key(model_config, db),
         }
 
     @staticmethod

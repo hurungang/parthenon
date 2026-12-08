@@ -611,10 +611,15 @@ def _get_test_callback_url(request: Request) -> str:
 def _config_to_response(
     config, *, mask_secret: bool = False
 ) -> IdentityProviderConfigResponse:
-    """Convert a model instance to a response schema."""
-    secret = config.encrypted_client_secret
-    if mask_secret:
-        secret = OIDCConfigService.mask_secret(secret)
+    """Convert a model instance to a response schema.
+
+    ``mask_secret`` is retained for call-site compatibility but is no longer
+    meaningful: the response never carries the secret or its ciphertext, only
+    the ``has_client_secret`` configured indicator (see
+    :func:`app.core.api_masking.configured_indicator`).
+    """
+    from app.core.api_masking import configured_indicator
+
     return IdentityProviderConfigResponse(
         id=str(config.id),
         provider_scope=config.provider_scope,
@@ -622,7 +627,9 @@ def _config_to_response(
         display_name=config.display_name,
         issuer_url=config.issuer_url,
         client_id=config.client_id,
-        encrypted_client_secret=secret,
+        has_client_secret=configured_indicator(
+            getattr(config, "encrypted_client_secret", None)
+        ),
         public_client_id=getattr(config, "ui_client_id", None),
         scopes=config.scopes,
         claim_mappings=config.claim_mappings,

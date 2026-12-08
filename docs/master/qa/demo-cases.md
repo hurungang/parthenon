@@ -6,14 +6,19 @@
 > **Maintenance log:** per-change pattern additions/removals and verification
 > notes live in [`docs/changes/archive/demo-cases-merge-log.md`](../../changes/archive/demo-cases-merge-log.md).
 >
-> **Last verified:** 2026-12-06 by `/es-change-update-master` — every grep pattern
-> below matches a real test title in `e2e/tests/` (Playwright), `frontend/src/__tests__/`
-> (Vitest) or `backend/`/`mcp-demo-app/`/`sdk/` (pytest). No stale patterns were
-> removed in this pass. Patterns added by `remove-delegation-depth-cap` (5) and
-> `unified-agent-io-contract` (6).
+> **Last verified:** 2026-12-08 by `/es-change-update-master` — every grep pattern
+> below matches a real **Playwright** test title in `e2e/tests/`. Patterns are
+> `<describe> > <test>` only; Vitest/pytest-only titles were removed from this
+> section (their Scenario Index rows remain as documentation).
+> Added by `builtin-agent-identities` (6). Removed in this pass (17): 5 bare
+> `mcp-demo-app` pytest names, 4 `ContentRenderer`, 2 `MaximizableContent`,
+> 1 `OutputTypeResultTab`, 1 `Control Center Assistant entry point (AppShell)`,
+> 3 ConversationDialog-family and 1 `InlineInterventionDialog expand` Vitest titles.
+> `encrypt-tenant-secrets` adds no pattern (no browser journey; its operator CLI
+> walkthrough is indexed with a CLI marker).
 
 ## Grep Patterns
-<!-- Matches Playwright test titles and Vitest describe > it names (same format) -->
+<!-- Playwright only: one `<describe> > <test>` title per line, each verified against e2e/tests/ -->
 <!-- One pattern per line; joined with | at runtime for --grep / regex matching -->
 - Dashboard Operational Metrics > operational metric cards are visible
 - Dashboard Operational Metrics > time-sensitive metrics section is visible
@@ -136,11 +141,6 @@
 - Real Backend Integration - Service Segregation Deny Paths > internal system-tools endpoint is wired and rejects missing service certificate
 - Real Backend Integration - Service Segregation Deny Paths > revocation contract endpoint uses revoked/{serial_number} path
 - Browser Boundary - Frontend Uses API/WS Boundaries Only > dashboard traffic does not attempt direct database connections
-- test_hello_agent_tool_with_role_returns_greeting
-- test_hello_agent_tool_without_role_returns_access_denied
-- test_hello_user_tool_with_role_returns_greeting
-- test_hello_user_tool_without_role_returns_access_denied
-- test_tools_call_with_real_jwt_returns_agent_sub
 - Human Intervene > submitting approval response sends API call
 - Real Backend Integration - Conversational Agent Intervention > GET /api/v1/intervene/requests returns data
 - agent-save-data-get-tools > agent context does not expose save_result
@@ -156,13 +156,6 @@
 - Agent Outputs Query > shows validation status badges
 - Typed Execution Flow > agent management page shows output data type badge
 - Typed Execution Flow > execution logs page shows typed sessions
-- ContentRenderer > renders complex nested HTML
-- ContentRenderer > strips script tags via DOMPurify
-- ContentRenderer > handles mixed HTML and markdown-like content by following HTML path
-- ContentRenderer > does not treat angle bracket comparison as HTML
-- MaximizableContent > opens dialog when maximize button is clicked
-- MaximizableContent > closes dialog via Escape key
-- OutputTypeResultTab > extracts text from Claude content blocks for auto output type
 - API Key Management - Mocked Admin CRUD > displays status chips
 - API Key Management - Create Key Flow > can select identity and role then create
 - API Key Management - Revoke Key Flow > revoke dialog shows key name and warning
@@ -212,11 +205,6 @@
 - Real Backend Integration - Control Center Assistant > OAuth token establishes a session and lists management tools
 - Real Backend Integration - Control Center Assistant > unauthenticated MCP request is rejected (401)
 - External MCP client parity - Control Center Assistant > tools/list filters and tools/call authorizes with parity
-- Control Center Assistant entry point (AppShell) > opens ConversationDialog with the resolved system agent type id on click
-- ConversationDialog — View All Sessions upgrades (FIX-120618 WI1) > toggling show-ended refetches with ended sessions included
-- ConversationDialog — action bar > New Session starts a FRESH session without ending/archiving the current one
-- InlineInterventionDialog expand (FIX-20261101-223511) > expanded dialog shows the full-width preview table
-- ConversationDialog assistant model guidance > shows the guidance banner, Configure-model action, and disables input when unconfigured
 - MCP Session re-auth state > shows a "Needs re-authentication" status for a session flagged requires_reauth
 - Agent Clients - Mocked Management > lists clients with agent type and credential type
 - Agent Clients - Mocked Management > shows the publishable soft warning in the create dialog
@@ -255,6 +243,12 @@
 - Unified IO — structured launch > repeatable child rows block an invalid launch and submit a valid one
 - Unified IO — envelope result rendering > markdown delegated result shows the badge and the semantic-step hint
 - Unified IO — envelope result rendering > a failed run renders the failure reason without a result payload
+- Built-in identities — create with no provider > create a built-in identity, see it in the list with kind + quota strip update
+- Built-in identities — role assignment > assign a role via the shared dialog
+- Built-in identities — agent-type binding credential refusal > saving a built-in identity bound to a per-identity server shows the refusal banner
+- Built-in identities — retire > retiring keeps the row and shows Deprovisioned
+- Built-in identities — delete lifecycle > delete is blocked while an agent type references it, then succeeds
+- Built-in identities — quota 403 in dialog > a 403 at creation renders the structured QuotaBlockedAlert in the dialog
 
 ## Scenario Index
 | # | Feature | What it Shows | Change | Spec File |
@@ -533,3 +527,10 @@
 | 272 | Structured Typed Input | Passenger repeatable rows derived from the input contract; an invalid launch is blocked with field-level errors, a valid launch posts N records rather than one delimited string | unified-agent-io-contract | e2e/tests/unified-io-contract.spec.ts |
 | 273 | Envelope Result Rendering | A delegated markdown result shows the declared result type badge and "Semantic step — not scriptable"; the payload renders as markdown | unified-agent-io-contract | e2e/tests/unified-io-contract.spec.ts |
 | 274 | Failure Envelope | A failed run renders the failure reason with no fabricated result payload | unified-agent-io-contract | e2e/tests/unified-io-contract.spec.ts |
+| 275 | Built-in identity — provider-free creation | A tenant with no identity provider creates a built-in identity from a dialog with one limitations bar and a help dialog; the row appears with its Built-in kind, no token surface, and an updated quota strip — no reload | builtin-agent-identities | e2e/tests/builtin-agent-identities.spec.ts |
+| 276 | Built-in identity — role assignment parity | Assigning an agent role to a built-in identity through the same shared dialog provider-backed identities use | builtin-agent-identities | e2e/tests/builtin-agent-identities.spec.ts |
+| 277 | Built-in identity — save-time credential refusal | Binding a built-in identity to a role/SOP that reaches a per-identity-credential MCP server shows the structured refusal banner naming the server before anything is saved | builtin-agent-identities | e2e/tests/builtin-agent-identities.spec.ts |
+| 278 | Built-in identity — retire lifecycle | Retiring explains the Active → Deprovisioned transition and keeps the row listed as Deprovisioned instead of deleting it | builtin-agent-identities | e2e/tests/builtin-agent-identities.spec.ts |
+| 279 | Built-in identity — delete blocked vs delete success | Delete on a referenced identity is refused with the referencing agent type and a re-point instruction; after re-pointing, delete removes the row and frees the quota slot and name | builtin-agent-identities | e2e/tests/builtin-agent-identities.spec.ts |
+| 280 | Built-in identity — quota boundary feedback | Creating past the built-in identity limit renders the actionable tier/limit/usage alert with upgrade-or-connect-provider guidance inside the still-open dialog | builtin-agent-identities | e2e/tests/builtin-agent-identities.spec.ts |
+| 281 | Secret protection — operator CLI walkthrough | **CLI (no browser test)** — the value-free secrets audit and rotation-status reads enumerate every protected location; backfill and rotation dry-runs write nothing; the database shows envelopes, and production refuses an unsafe key. No browser journey exists for this change; the walkthrough runs against the dev stack | encrypt-tenant-secrets | CLI (no browser test) — `backend/app/cli.py` (secret audit / backfill / KEK- and tenant-rotation sub-commands) |

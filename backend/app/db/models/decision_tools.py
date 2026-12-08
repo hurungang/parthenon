@@ -37,14 +37,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base
 
 
-class DecisionToolStatus(str, enum.Enum):
-    """Lifecycle status of a decision tool (mirrors system-tool conventions)."""
-
-    draft = "draft"
-    active = "active"
-    disabled = "disabled"
-
-
 class DecisionQuestionType(str, enum.Enum):
     """Type of a decision question (noul = binary numeric judgment)."""
 
@@ -91,18 +83,40 @@ class DecisionTool(Base):
     )
     output_data_type_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("agent_data_types.id", ondelete="RESTRICT"),
+        ForeignKey("agent_data_types.id", ondelete="SET NULL"),
         nullable=True,
-        comment="Output contract: AgentDataType reference (nullable)",
+        comment=(
+            "RETIRED: legacy output data type. Accepted/echoed for compatibility "
+            "and kept for audit only — never read by readiness, execution, "
+            "description or usage maps. The returned shape is `contract`."
+        ),
+    )
+    contract: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+        comment=(
+            "Persisted decision contract: the answer shape produced by the "
+            "tool's questions (key/type/required/options|rubric per field). "
+            "Derived and written on every save; the source of truth at "
+            "execution and for the authoring preview."
+        ),
+    )
+    input_signature: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+        comment=(
+            "Signature of the referenced input data type captured at save "
+            "time; compared on read to warn the author that the input drifted."
+        ),
     )
     state_preset: Mapped[dict | None] = mapped_column(
         JSON, nullable=True, comment="Mapping of input/agent data to state fields"
     )
     act_threshold: Mapped[float] = mapped_column(
-        Float, nullable=False, default=0.9, server_default="0.9"
+        Float, nullable=False, default=0.6, server_default="0.6"
     )
     confirm_threshold: Mapped[float] = mapped_column(
-        Float, nullable=False, default=0.7, server_default="0.7"
+        Float, nullable=False, default=0.2, server_default="0.2"
     )
     # Legacy free-text model identifier. Superseded by
     # decision_model_availability_id; kept readable/backfilled during
@@ -118,12 +132,8 @@ class DecisionTool(Base):
         nullable=True,
         comment="Selected enabled decision model (replaces legacy provider_model)",
     )
-    status: Mapped[DecisionToolStatus] = mapped_column(
-        Enum(DecisionToolStatus, name="decision_tool_status_enum"),
-        nullable=False,
-        default=DecisionToolStatus.active,
-        server_default=DecisionToolStatus.active.value,
-    )
+    # No `status` column: callability is `enabled` only. The former
+    # draft/active/disabled lifecycle label gated nothing and was removed.
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_system: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, comment="False; mirrors system-tool flag"
@@ -169,10 +179,17 @@ class DecisionTool(Base):
 
     @property
     def ready(self) -> bool:
-        """Readiness: both input and output data types are configured."""
+        """Readiness: an input data type and a non-empty answer contract.
+
+        Legacy rows that predate the contract still count as ready when they
+        reference a (now retired) output data type.
+        """
         return (
             self.input_data_type_id is not None
-            and self.output_data_type_id is not None
+            and (
+                bool((self.contract or {}).get("fields"))
+                or self.output_data_type_id is not None
+            )
         )
 
 

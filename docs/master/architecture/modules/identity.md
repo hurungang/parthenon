@@ -13,6 +13,8 @@ Multiple OIDC providers can be configured concurrently — one for human users a
 
 Regardless of which authentication path is used (mTLS cert, API key, or OIDC JWT), the **identity → role → permission resolution chain is unchanged**. Each path adds a new entry point but does not alter the underlying permission model.
 
+An agent identity itself is not unconditionally provider-dependent: it comes in two kinds — **provider-backed** (an OIDC principal with tokens) and **built-in** (owned entirely by Parthenon, token-free). See [Agent Identity Kinds](#agent-identity-kinds).
+
 ## Authentication Pipeline
 
 ```mermaid
@@ -103,7 +105,7 @@ flowchart TB
 | **Setup Wizard UI** | React multi-step wizard shown on first run; guides admin through provider selection and credentials entry |
 | **Setup Wizard API** | Unauthenticated REST endpoints for first-run identity configuration; delegates persistence to OIDC Config Service |
 | **System Config API** | JWT-protected REST endpoints for CRUD on identity providers, super admin enable/disable, OIDC connectivity test, and test-login validation |
-| **OIDC Config Service** | Full CRUD for identity provider configurations in the database (replacing static `identity.yaml`); validates OIDC Discovery endpoints; encrypts client secrets at rest |
+| **OIDC Config Service** | Full CRUD for identity provider configurations in the database (replacing static `identity.yaml`); validates OIDC Discovery endpoints; stores client secrets as tenant-bound protected envelopes (decrypted only inside Control Center, returned as a configured indicator) |
 | **Bootstrap Service** | Startup initialisation: one-time migration from `identity.yaml` to database, super admin credential seeding from environment variables, OIDC Provider Registry initialisation |
 | **Auth Middleware** | Three-tier pipeline: super admin local auth → OIDC JWT validation → public fallback; per-request provider resolution |
 | **Super Admin Auth Service** | Local credential validation against stored hashes; short-lived JWT issuance; enable/disable toggle |
@@ -143,7 +145,51 @@ sequenceDiagram
 
 ## Agent Authentication Paths
 
-Both agent authentication paths converge at the same permission engine. The resolution chain — `identity → role → policy evaluation → allowed tools/skills/SOPs` — is identical regardless of whether the agent authenticated via mTLS certificate or API key. For the full authentication architecture with Mermaid diagrams, see [Communication Hub Architecture](communication-hub/architecture.md#authentication-paths).
+Both agent authentication paths converge at the same permission engine. The resolution chain — `identity → role → policy evaluation → allowed tools/skills/SOPs` — is identical regardless of whether the agent authenticated via mTLS certificate or API key. Per-identity credential requirements are declared once per tool and per session and enforced when configuration is saved, so a built-in (token-free) identity is never bound to a connection that would need credentials of its own — see [Capability Boundary at Configuration Time](#capability-boundary-at-configuration-time). For the full authentication architecture with Mermaid diagrams, see [Communication Hub Architecture](communication-hub/architecture.md#authentication-paths).
+
+## Agent Identity Kinds
+
+An agent identity is one principal with a **kind**. Both kinds sit in the same permission chain — same role assignment, agent-type binding, permission resolution, audit detail and tenant containment. They differ only in credential capability:
+
+| | **Provider-backed** | **Built-in** |
+|---|---|---|
+| Provisioning | OAuth sign-in against the tenant's own OIDC provider | Created, edited and retired entirely inside Parthenon |
+| Credentials | Access + refresh tokens; refreshed and health-classified by Control Center | None — no tokens, no expiry, no refresh or re-authentication duty |
+| Pass-through authentication | Yes — can authenticate to MCP servers and third-party APIs as itself | No — refused where the connection requires per-identity credentials |
+| Permission model | Identity → role → permission | Identical chain, no reduced path |
+| Audit & execution logs | Full detail | Full detail |
+| Quota | Counted as an agent identity | Counted against the tier's built-in-identity quota dimension |
+
+```mermaid
+flowchart TB
+    subgraph IM["Identity management (Control Center)"]
+        K["Identity kind<br/>provider-backed | built-in"]
+        Q["Identity-count quota<br/>tier limit · usage"]
+        BIND["Agent-type binding<br/>credential requirement declared"]
+    end
+    PE["Permission engine<br/>identity → role → permission"]
+    TH["Token health<br/>built-in = not applicable"]
+    IDP["Tenant OIDC provider<br/>provider-backed only"]
+    AR["Agent Runtime<br/>no credentials · no tokens"]
+    TOOL["MCP servers and tools<br/>platform-held credential per call"]
+
+    Q --> K
+    IDP -->|"provider-backed only"| K
+    K --> PE
+    K --> TH
+    K --> BIND
+    PE --> AR
+    BIND --> AR
+    AR -->|"tool call · no credential"| TOOL
+```
+
+### Capability Boundary at Configuration Time
+
+Per-identity credential requirements are **declared once, enforced on save**. Each tool and each MCP session records whether the connection needs credentials belonging to the identity; an agent type or session that binds a credential-requiring tool to a built-in identity is **refused when configuration is saved**, naming the requirement and pointing to the tenant's provider route. Refusal therefore never arrives as a mid-run surprise. Connections that use platform-held credentials (server API keys, static session credentials) run normally under either kind, because nothing is injected on the identity's behalf.
+
+### Provider Upgrade Path
+
+Connecting the tenant's own provider later does not create a dual-provider runtime and never chains built-in identities to a provider: agent types are **re-pointed** to provider-backed identities, while built-in identities remain as internal historical principals so execution and audit history stays intact.
 
 ## Agent Identity Token Health
 
@@ -154,9 +200,11 @@ Every agent identity's **refresh token** is continuously classified by the Contr
 
 The identity → role → permission resolution chain is unchanged by token health.
 
+**Built-in identities are not applicable.** They hold no token, so they are never classified, never selected as preflight credential targets, never counted in health totals, and never enter the `healthy` / `expiring-within-7-days` / `expired` table or an audit row. They surface no "unknown" state and have no refresh, re-authentication or expiry-warning duty. The "no refresh token → fall back to access-token expiry" rule continues to apply only to provider-backed identities.
+
 ## Inline Identity Provisioning (Agent Management Panel)
 
-The [Agent Management Panel](agent-management-panel.md) provisions an agent identity inline by mounting the shared identity dialog, which reuses the **existing OAuth sign-in popup flow** end-to-end via Control Center only: the authorization URL is requested from the existing Control Center endpoint, the provider consent happens in the popup, and the existing popup callback route completes sign-in. No new authentication path is introduced; tokens remain stored encrypted and refreshed automatically by Control Center, and the identity → role → permission resolution chain is unchanged.
+The [Agent Management Panel](agent-management-panel.md) provisions an agent identity inline by mounting the shared identity dialog, which reuses the **existing OAuth sign-in popup flow** end-to-end via Control Center only: the authorization URL is requested from the existing Control Center endpoint, the provider consent happens in the popup, and the existing popup callback route completes sign-in. No new authentication path is introduced; tokens remain stored as tenant-bound protected envelopes and refreshed automatically by Control Center, and the identity → role → permission resolution chain is unchanged. Creating a **built-in** identity inline uses the same dialog with no provider round-trip: the principal is persisted token-free, and the same save-time capability check applies.
 
 ## Sandboxed Scripts
 

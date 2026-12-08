@@ -38,12 +38,39 @@ The backend session fixture (`backend/tests/conftest.py`) now performs step 3 au
 **Backend integration tests must:**
 - Run against a real PostgreSQL database (not in-memory mocks)
 - Verify schema changes took effect by querying `information_schema.columns`
+- Assert the migration's **schema invariants**, not just "the column exists": nullability, server defaults, enum
+  membership (and that no legacy value remains), unique/partial-unique indexes with their predicates, and FK
+  `ON DELETE` actions — a schema change is only done when those invariants hold in the live database
+- Exercise at least one constraint the database must **reject** and one state that was illegal before and must now
+  succeed
 - Include negative tests for constraint violations (e.g., rejected legacy enum values)
 - Test nullable column acceptance and non-nullable constraint enforcement
 
 **E2E tests for database changes must include:**
 - At least one `test.describe('Real Backend Integration - ...')` block per domain area that hits the running backend without `page.route()` mocking
 - This catches migration issues that purely mocked tests cannot detect
+
+Exception: when the change has **no UI surface** (backend-only security or data hardening), browser E2E is N/A and
+the real-database layer carries the real-backend role — see "Backend-Only Security Changes" below.
+
+## Backend-Only Security Changes — Real-Database Layer Instead of Browser E2E
+
+Introduced by `encrypt-tenant-secrets` (2026-12). When a change hardens how data is stored, returned or rotated and
+adds no route, screen or user journey, a page-render E2E proves nothing about the guarantee. For these changes:
+
+- **Replace browser E2E with a real-PostgreSQL direct-column layer.** Write a uniquely identifiable sentinel through
+  each real write path (API or service entry point), then read the underlying column **by SQL** and assert the
+  stored value is in the protected shape, contains no sentinel, and carries no legacy payload. Assert the column,
+  never the service's return value. Reference: `backend/tests/db/test_secret_no_plaintext_db.py`.
+- **Pair it with a contract layer.** Assert every response field-by-field for the disclosure rule (indicator only,
+  no echo, omission means unchanged) — "no crash" is not evidence.
+- **Keep a machine-checkable verdict.** An operator/audit command that classifies every affected location and whose
+  exit status is the pass/fail signal, with value-free output, replaces "looked at the screen".
+- **A 500 from a migration-backed read is a hard failure**, not a skip, in whatever layer stands in for E2E.
+- **Do not add a page-render-only E2E** to satisfy a checkbox; state the substitution explicitly in the module test
+  plan and record any manual security exercise (e.g. a database copy without the key) as a drill, not a test pass.
+
+Refer to `test-plans/secret-protection-test-plan.md` for the reference implementation.
 
 ## Frontend Component Test Infrastructure
 
@@ -131,7 +158,9 @@ Refer to `test-plans/multi-tenancy-test-plan.md` for the full coverage map and t
 - 100% pass rate required for all test layers before release
 - All PRD acceptance criteria must be mapped to at least one test scenario
 - Edge cases and failure modes must be covered in test plans
-- For changes with DB schema changes: at least one real-backend E2E test must pass before deployment
+- For changes with DB schema changes: migration/schema invariants must be proven against real PostgreSQL, and at
+  least one real-backend layer must pass before deployment — a Playwright `Real Backend Integration` block, or the
+  direct-column real-database suite when the change has no UI surface
 
 ## Certificate-Based Authentication Testing
 

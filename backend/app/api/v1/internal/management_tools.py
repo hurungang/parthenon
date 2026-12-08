@@ -1227,6 +1227,8 @@ def _serialize_decision_tool(d) -> dict[str, Any]:
         output_data_type_id=str(d.output_data_type_id) if d.output_data_type_id else None,
         input_data_type=_data_type_summary(getattr(d, "input_data_type", None)),
         output_data_type=_data_type_summary(getattr(d, "output_data_type", None)),
+        contract=getattr(d, "contract", None),
+        input_signature=getattr(d, "input_signature", None),
         state_preset=d.state_preset,
         act_threshold=d.act_threshold,
         confirm_threshold=d.confirm_threshold,
@@ -1236,7 +1238,6 @@ def _serialize_decision_tool(d) -> dict[str, Any]:
             else None
         ),
         model_name=getattr(availability, "model_name", None),
-        status=d.status.value if hasattr(d.status, "value") else str(d.status),
         enabled=d.enabled,
         ready=(
             d.input_data_type_id is not None and d.output_data_type_id is not None
@@ -1518,6 +1519,44 @@ async def _get_resource(
 # ── Write handlers ─────────────────────────────────────────────────────────
 
 
+async def _enforce_agent_type_identity_guard(
+    db: AsyncSession,
+    obj: Any,
+    data: dict[str, Any],
+    tenant_id: Any,
+    *,
+    identity_selected: bool,
+) -> None:
+    """Apply the shared save-time identity-binding guard (assistant parity).
+
+    Delegates resolution + refusal to ``enforce_agent_type_binding_guard`` so
+    the management path and the REST path share one implementation.
+    """
+    from app.db.models.agents import AgentTypeSkillBinding
+    from app.services.agents.binding_validation import enforce_agent_type_binding_guard
+
+    skill_ids: set[uuid.UUID] = set()
+    if "skill_ids" in data:
+        skill_ids.update(
+            await _resolve_capability_ids(db, tenant_id, data["skill_ids"], "skill")
+        )
+    if getattr(obj, "id", None) is not None:
+        existing = await db.execute(
+            select(AgentTypeSkillBinding.skill_id).where(
+                AgentTypeSkillBinding.agent_type_id == obj.id
+            )
+        )
+        skill_ids.update(row[0] for row in existing.all())
+
+    await enforce_agent_type_binding_guard(
+        db,
+        identity_id=getattr(obj, "identity_id", None),
+        role_id=getattr(obj, "role_id", None),
+        skill_ids=list(skill_ids),
+        check_retired=identity_selected,
+    )
+
+
 async def _create_resource(
     db: AsyncSession,
     resource: str,
@@ -1551,6 +1590,10 @@ async def _create_resource(
         raise _validation_error(exc) from exc
     except ReferenceNotFoundError as exc:
         raise _reference_error(exc) from exc
+    if resource == "agent_types":
+        await _enforce_agent_type_identity_guard(
+            db, obj, data, tenant_id, identity_selected=True
+        )
     db.add(obj)
     try:
         await db.flush()
@@ -2239,6 +2282,28 @@ async def _write_sop_steps(db: AsyncSession, sop_id: Any, resolved_steps: list[d
         pm.invalidate(role_id)
 
 
+def _coerce_tenant_uuid(value: Any) -> uuid.UUID | None:
+    """Normalise a tenant id to ``uuid.UUID | None`` for secret AAD binding."""
+    if value is None:
+        return None
+    if isinstance(value, uuid.UUID):
+        return value
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def _sanitize_base_url_field(value: str, field: str) -> str:
+    """Reject credentials embedded in a base address (structured error)."""
+    from app.core.url_sanitizer import UnsafeURLError, sanitize_base_url
+
+    try:
+        return sanitize_base_url(value)
+    except UnsafeURLError as exc:
+        raise structured_error(field, "must not embed credentials", str(exc)) from exc
+
+
 async def _build_create(
     db: AsyncSession, resource: str, model: Any, name: str, data: dict[str, Any], tenant_id: Any, user_sub: str
 ) -> Any:
@@ -2381,20 +2446,32 @@ async def _build_create(
                 f"Provide one of: {', '.join(m.value for m in ModelProvider)}.",
             )
         provider_type = validator.coerce_enum(ModelProvider, data.get("provider_type"), "provider_type")
-        # api_key is WRITE-ONLY: encrypted at the storage boundary (same vault
-        # shape as ModelConfigService) and never echoed in any result.
+        # api_key is WRITE-ONLY: encrypted at the storage boundary (same scoped
+        # envelope shape as ModelConfigService) and never echoed in any result.
         api_key = data.get("api_key")
+        config_id = uuid.uuid4()
         encrypted_api_key = None
         if api_key:
-            import json
-
             from app.core.credential_vault import get_vault
+            from app.core.secret_registry import build_secret_context
 
-            encrypted_api_key = get_vault().encrypt(json.dumps({"api_key": str(api_key)}))
+            encrypted_api_key = await get_vault().encrypt_scoped(
+                json.dumps({"api_key": str(api_key)}),
+                build_secret_context(
+                    "model_configs",
+                    "encrypted_api_key",
+                    config_id,
+                    _coerce_tenant_uuid(tenant_id),
+                ),
+                db,
+            )
+        api_base_url = data.get("api_base_url")
+        if api_base_url:
+            api_base_url = _sanitize_base_url_field(api_base_url, "api_base_url")
         return model(
-            tenant_id=tenant_id, display_name=name,
+            id=config_id, tenant_id=tenant_id, display_name=name,
             provider_type=provider_type,
-            api_base_url=data.get("api_base_url"),
+            api_base_url=api_base_url,
             encrypted_api_key=encrypted_api_key,
             enabled_models=data.get("enabled_models", []),
             is_disabled=bool(data.get("is_disabled", False)),
@@ -2459,6 +2536,7 @@ async def _build_create(
         base_url = validator.require(
             data.get("base_url"), "base_url", "Provide the MCP server base URL (e.g. https://host/mcp)."
         )
+        base_url = _sanitize_base_url_field(base_url, "base_url")
         return model(
             tenant_id=tenant_id, name=name, slug=slug,
             description=description, base_url=base_url,
@@ -2583,6 +2661,16 @@ async def _update_resource(
         raise _validation_error(exc) from exc
     except ReferenceNotFoundError as exc:
         raise _reference_error(exc) from exc
+    # Agent types: the identity-binding guard runs BEFORE any binding row is
+    # written (shared implementation with the REST write path).
+    if resource == "agent_types":
+        await _enforce_agent_type_identity_guard(
+            db,
+            obj,
+            data,
+            tenant_id,
+            identity_selected="identity_id" in data,
+        )
     # Agent types: skill_ids / sop_ids ADD bindings (additive merge, never a
     # replacement — existing bindings are never silently removed).  Resolution
     # happens before any row is added: unknown id/name → 404, no partial write.
@@ -2837,7 +2925,10 @@ async def _apply_update(
         if "provider_type" in data:
             obj.provider_type = validator.coerce_enum(ModelProvider, data["provider_type"], "provider_type")
         if "api_base_url" in data:
-            obj.api_base_url = data["api_base_url"]
+            value = data["api_base_url"]
+            if value:
+                value = _sanitize_base_url_field(value, "api_base_url")
+            obj.api_base_url = value
         if "enabled_models" in data:
             obj.enabled_models = data["enabled_models"]
         if "is_disabled" in data:
@@ -2845,11 +2936,19 @@ async def _apply_update(
         # api_key is WRITE-ONLY (omit = unchanged, mirrors ModelConfigUpdate):
         # encrypted at the storage boundary, never echoed.
         if data.get("api_key"):
-            import json
-
             from app.core.credential_vault import get_vault
+            from app.core.secret_registry import build_secret_context
 
-            obj.encrypted_api_key = get_vault().encrypt(json.dumps({"api_key": str(data["api_key"])}))
+            obj.encrypted_api_key = await get_vault().encrypt_scoped(
+                json.dumps({"api_key": str(data["api_key"])}),
+                build_secret_context(
+                    "model_configs",
+                    "encrypted_api_key",
+                    obj.id,
+                    _coerce_tenant_uuid(getattr(obj, "tenant_id", tenant_id)),
+                ),
+                db,
+            )
     elif resource == "schedules":
         if "cron_expression" in data:
             cron = data["cron_expression"]
@@ -2890,7 +2989,7 @@ async def _apply_update(
                 raise structured_error(
                     "base_url", "must not be empty", "Provide the MCP server base URL."
                 )
-            obj.base_url = data["base_url"]
+            obj.base_url = _sanitize_base_url_field(data["base_url"], "base_url")
     # Common: allow renaming via the top-level "name" argument (or data.name).
     new_name = args.get("name") or data.get("name")
     if new_name:
@@ -2926,6 +3025,13 @@ async def _post_update_side_effects(db: AsyncSession, resource: str, obj: Any) -
         await AgentConfigChangeService.mark_role_changed(db, obj.id)
     elif resource == "data_types":
         await AgentConfigChangeService.mark_data_type_changed(db, obj.id)
+        from app.services.system_one.decision_tool_service import (
+            DecisionToolService,
+        )
+
+        await DecisionToolService().refresh_descriptions_for_data_type(db, obj.id)
+    elif resource == "decision_tools":
+        await AgentConfigChangeService.mark_decision_tool_changed(db, obj.id)
     elif resource == "agent_types":
         await AgentConfigChangeService.mark_agents(db, [obj.id])
 

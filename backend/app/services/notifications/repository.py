@@ -129,8 +129,13 @@ class NotificationRepository:
         key: str,
         encrypted_value: str,
         is_secret: bool,
+        property_id: uuid.UUID | None = None,
     ) -> ChannelProperty:
-        """Upsert a channel property (insert or update by channel_id + key)."""
+        """Upsert a channel property (insert or update by channel_id + key).
+
+        ``property_id`` lets the caller pre-assign the row id so the encrypted
+        value can be AAD-bound to that id before the insert is flushed.
+        """
         result = await self._db.execute(
             select(ChannelProperty).where(
                 ChannelProperty.channel_id == channel_id,
@@ -140,6 +145,7 @@ class NotificationRepository:
         prop = result.scalar_one_or_none()
         if prop is None:
             prop = ChannelProperty(
+                id=property_id or uuid.uuid4(),
                 channel_id=channel_id,
                 key=key,
                 encrypted_value=encrypted_value,

@@ -178,3 +178,31 @@ Control Center is the **only contract resolver and result writer**: it resolves 
 - `backend/tests/api/v1/internal/test_session_status_string_output.py` — raw string script result still completes (regression)
 - `backend/tests/test_agent_io_contract.py` — resolution matrix and invariants
 - `backend/tests/test_service_segregation_structure.py` — CC-only datastore access
+
+---
+
+## encrypt-tenant-secrets Update (2026-12)
+
+Control Center is the **only** component that holds the protection key and decrypts tenant secrets. The full
+guarantee lives in [`secret-protection-test-plan.md`](secret-protection-test-plan.md); the Control Center deltas
+are:
+
+- The protection key is loaded from the environment at startup and never persisted or logged. Production startup is
+  refused with a distinct, actionable message when the key is missing, the shipped placeholder, or too weak; other
+  environments warn explicitly; a present-but-unloadable key is fatal rather than degrading to unprotected mode.
+- The tenant key store unwraps the active data key per scope, serves it from cache, and re-unwraps after
+  invalidation; retired generations stay readable; there is no fallback to another key or to plaintext.
+- Backfill, audit, master-key rotation, per-tenant rotation and rotation-status are Control-Center-only operator
+  commands whose output is value-free and whose exit status is the verdict.
+- Credential response builders mask to a configured / not-configured indicator and strip any stored payload; a
+  newly supplied secret is never echoed and omitting it on save retains the stored value.
+- Agent Runtime and Communication Hub import no key/envelope module and receive no key, stored envelope or data key.
+
+**Test files (verified present):**
+- `backend/tests/unit/test_startup_key_validation.py` — startup rule matrix and app-factory wiring.
+- `backend/tests/core/test_secret_envelope.py`, `backend/tests/core/test_tenant_data_key_seeding.py` — key manager,
+  key store, seeding.
+- `backend/tests/services/test_secret_backfill.py`, `backend/tests/services/test_secret_rotation.py`,
+  `backend/tests/services/test_secret_audit.py` — operator flows.
+- `backend/tests/integration/test_secret_operator_cli.py` — CLI exit codes and value-free output.
+- `backend/tests/test_service_segregation_structure.py` — CC-only key custody.

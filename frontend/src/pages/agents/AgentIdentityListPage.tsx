@@ -7,6 +7,7 @@ import {
   Chip,
   CircularProgress,
   IconButton,
+  LinearProgress,
   Paper,
   Table,
   TableBody,
@@ -19,25 +20,24 @@ import {
   Typography,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
+import ArchiveIcon from '@mui/icons-material/Archive'
 import AssignmentIcon from '@mui/icons-material/Assignment'
 import DeleteIcon from '@mui/icons-material/Delete'
 import KeyIcon from '@mui/icons-material/Key'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import apiClient from '../../api/apiClient'
+import { getTenantUsage } from '../../api/tenantApi'
+import { TENANT_USAGE_QUERY_KEY } from '../../api/agentIdentityApi'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
 import { AgentIdentityDialog } from '../../components/agents/AgentIdentityDialog'
+import { AgentIdentityDeleteDialog } from '../../components/agents/AgentIdentityDeleteDialog'
+import { AgentIdentityRetireDialog } from '../../components/agents/AgentIdentityRetireDialog'
 import { AssignRolesToIdentityDialog } from './AssignRolesToIdentityDialog'
-import { ConfirmDialog } from '../../components/common/ConfirmDialog'
 import { ErrorSnackbar } from '../../components/common/ErrorSnackbar'
-import type { AgentIdentity } from '../../types'
+import type { AgentIdentity, TenantUsageRead } from '../../types'
+import { identityKindOf, isBuiltInIdentity } from '../../utils/agentIdentityUtils'
 import { usePagination } from '../../hooks/usePagination'
-
-interface ConflictError {
-  agentTypeId: string
-  agentTypeName: string
-  message: string
-}
 
 function statusColor(
   status: string,
@@ -58,8 +58,12 @@ interface IdentityTokenStatus {
 }
 
 /**
- * Agent Identity list page — displays all OAuth-created agent identities.
- * Identities are created automatically via OAuth flow, not manually edited.
+ * Agent Identity list page.
+ *
+ * Shows both identity kinds with a kind column, a built-in quota strip driven
+ * by the tenant-usage read, and kind-aware row actions: built-in rows offer
+ * assign roles / retire / delete; provider-backed rows keep the unchanged
+ * refresh-token / re-authenticate actions and token-status chip.
  */
 export function AgentIdentityListPage() {
   const { t } = useTranslation()
@@ -70,29 +74,11 @@ export function AgentIdentityListPage() {
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
   const [reauthingId, setReauthingId] = useState<string | null>(null)
   const [assignRolesIdentity, setAssignRolesIdentity] = useState<AgentIdentity | null>(null)
-  
-  // Confirmation dialog state
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
-  const [identityToDelete, setIdentityToDelete] = useState<{ id: string; name: string } | null>(null)
-  
+  const [identityToDelete, setIdentityToDelete] = useState<AgentIdentity | null>(null)
+  const [identityToRetire, setIdentityToRetire] = useState<AgentIdentity | null>(null)
+
   // Error snackbar state
   const [errorMessage, setErrorMessage] = useState('')
-  const [conflictError, setConflictError] = useState<ConflictError | null>(null)
-
-  /**
-   * Parse structured error from backend: "agent_type_id:{uuid}|agent_type_name:{name}|{message}"
-   */
-  const parseConflictError = (detail: string): ConflictError | null => {
-    const match = detail.match(/agent_type_id:([^|]+)\|agent_type_name:([^|]+)\|(.+)/)
-    if (match) {
-      return {
-        agentTypeId: match[1],
-        agentTypeName: match[2],
-        message: match[3],
-      }
-    }
-    return null
-  }
 
   const { data: identities, isLoading, error } = useQuery<AgentIdentity[]>({
     queryKey: ['agents', 'identities', { limit: pag.limit, offset: pag.offset }],
@@ -104,61 +90,54 @@ export function AgentIdentityListPage() {
     },
   })
 
+  // Built-in quota strip — the same tenant-usage read the create dialog uses.
+  const { data: usage } = useQuery<TenantUsageRead>({
+    queryKey: TENANT_USAGE_QUERY_KEY,
+    queryFn: getTenantUsage,
+    retry: false,
+  })
+  const builtInUsed =
+    typeof usage?.builtin_agent_identities === 'number'
+      ? usage.builtin_agent_identities
+      : null
+  const builtInLimit =
+    typeof usage?.max_builtin_agent_identities === 'number'
+      ? usage.max_builtin_agent_identities
+      : null
+  const hasQuota = builtInUsed !== null && builtInLimit !== null
+  const quotaPercent =
+    hasQuota && builtInLimit! > 0
+      ? Math.min(100, Math.round((builtInUsed! / builtInLimit!) * 100))
+      : 100
+  const limitReached = hasQuota && builtInUsed! >= builtInLimit!
+  const remaining = hasQuota ? Math.max(0, builtInLimit! - builtInUsed!) : 0
+  const tierLabel = t(`tenant.quota.tier.${usage?.tier ?? 'free'}`)
+
+  const invalidateIdentities = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['agents', 'identities'] })
+    await queryClient.invalidateQueries({ queryKey: TENANT_USAGE_QUERY_KEY })
+  }
+
   const handleOpenCreate = () => {
     setDialogOpen(true)
-  }
-
-  const handleDeleteClick = (id: string, name: string) => {
-    setIdentityToDelete({ id, name })
-    setConfirmDeleteOpen(true)
-  }
-
-  const handleConfirmDelete = async () => {
-    if (!identityToDelete) return
-    
-    try {
-      await apiClient.delete(`/agents/identities/${identityToDelete.id}`)
-      await queryClient.invalidateQueries({ queryKey: ['agents', 'identities'] })
-      setConfirmDeleteOpen(false)
-      setIdentityToDelete(null)
-    } catch (err: any) {
-      setConfirmDeleteOpen(false)
-      // Check for conflict error (409) when identity is referenced by AgentType
-      if (err.response?.status === 409) {
-        const detail = err.response?.data?.detail || `Identity ${identityToDelete.name} is referenced by one or more agent types`
-        const parsed = parseConflictError(detail)
-        if (parsed) {
-          setConflictError(parsed)
-          setErrorMessage(parsed.message)
-        } else {
-          setErrorMessage(detail)
-          setConflictError(null)
-        }
-      } else {
-        const errorDetail = err.response?.data?.detail || err.message || t('app.error')
-        setErrorMessage(t('agents.identities.deleteError', { name: identityToDelete.name, error: errorDetail }))
-        setConflictError(null)
-      }
-      setIdentityToDelete(null)
-    }
-  }
-
-  const handleCancelDelete = () => {
-    setConfirmDeleteOpen(false)
-    setIdentityToDelete(null)
   }
 
   const handleRefreshToken = async (identity: AgentIdentity) => {
     setRefreshingId(identity.id)
     try {
       await apiClient.post(`/agents/identities/${identity.id}/refresh-token`)
-      await queryClient.invalidateQueries({ queryKey: ['agents', 'identities'] })
-    } catch (err: any) {
+      await invalidateIdentities()
+    } catch (err: unknown) {
       // Display token refresh failure to user and refetch identity to update has_refresh_token status
-      const errorDetail = err.response?.data?.detail || err.message || t('app.error')
-      setErrorMessage(t('agents.identities.refreshTokenError', { name: identity.name, error: errorDetail }))
+      const errorDetail =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+        (err as Error)?.message ??
+        t('app.error')
+      setErrorMessage(
+        t('agents.identities.refreshTokenError', { name: identity.name, error: errorDetail }),
+      )
       // Refetch identities to update the has_refresh_token field (backend may have invalidated it)
-      await queryClient.invalidateQueries({ queryKey: ['agents', 'identities'] })
+      await invalidateIdentities()
     } finally {
       setRefreshingId(null)
     }
@@ -181,7 +160,7 @@ export function AgentIdentityListPage() {
         if (event.data?.type === 'AGENT_OAUTH_SUCCESS' || event.data?.type === 'MCP_OAUTH_SUCCESS') {
           window.removeEventListener('message', handleMessage)
           popup?.close()
-          await queryClient.invalidateQueries({ queryKey: ['agents', 'identities'] })
+          await invalidateIdentities()
         }
       }
       window.addEventListener('message', handleMessage)
@@ -208,6 +187,9 @@ export function AgentIdentityListPage() {
    * An expired access token is not an error while the credential can still be
    * refreshed by Control Center. Without a refresh token the access-token
    * expiry is used as the fallback.
+   *
+   * Built-in identities carry no credentials at all — the caller renders a
+   * "not applicable" caption instead of any token surface.
    */
   const getIdentityTokenStatus = (
     identity: AgentIdentity,
@@ -274,6 +256,58 @@ export function AgentIdentityListPage() {
         </Button>
       </Box>
 
+      {/* Built-in quota strip (used / limit / remaining) */}
+      {hasQuota && (
+        <Paper
+          variant="outlined"
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 2,
+            flexWrap: 'wrap',
+            px: 2,
+            py: 1.25,
+            mb: 2,
+          }}
+        >
+          <Box display="flex" alignItems="center" gap={2} flexWrap="wrap">
+            <Typography
+              variant="caption"
+              fontWeight={700}
+              textTransform="uppercase"
+              color="text.secondary"
+            >
+              {t('agents.identities.quotaTitle')}
+            </Typography>
+            <Typography variant="body2" fontWeight={700}>
+              {t('agents.identities.quotaCounter', {
+                used: builtInUsed,
+                limit: builtInLimit,
+              })}
+            </Typography>
+            <Box display="flex" alignItems="center" gap={1} sx={{ minWidth: 200 }}>
+              <Box sx={{ width: 120 }}>
+                <LinearProgress
+                  variant="determinate"
+                  value={quotaPercent}
+                  color={limitReached ? 'error' : 'primary'}
+                  sx={{ height: 6, borderRadius: 999 }}
+                />
+              </Box>
+              <Typography variant="caption" color="text.secondary">
+                {limitReached
+                  ? t('agents.identities.quotaLimitReached', { tier: tierLabel })
+                  : t('agents.identities.quotaRemaining', {
+                      tier: tierLabel,
+                      count: remaining,
+                    })}
+              </Typography>
+            </Box>
+          </Box>
+        </Paper>
+      )}
+
       {isLoading && <CircularProgress />}
       {error && <PermissionDeniedAlert error={error} fallbackMessage={t('app.error')} />}
 
@@ -283,6 +317,7 @@ export function AgentIdentityListPage() {
             <TableHead>
               <TableRow>
                 <TableCell>{t('app.name')}</TableCell>
+                <TableCell>{t('agents.identities.kind')}</TableCell>
                 <TableCell>{t('agents.identities.realmName')}</TableCell>
                 <TableCell>{t('agents.identities.realmUsername')}</TableCell>
                 <TableCell>{t('app.status')}</TableCell>
@@ -296,13 +331,33 @@ export function AgentIdentityListPage() {
             </TableHead>
             <TableBody>
               {(identities ?? []).map((identity) => {
-                const tokenStatus = getIdentityTokenStatus(identity)
+                const builtIn = isBuiltInIdentity(identity)
+                const kind = identityKindOf(identity)
+                const tokenStatus = builtIn ? null : getIdentityTokenStatus(identity)
                 const isRefreshing = refreshingId === identity.id
                 const isReathing = reauthingId === identity.id
                 return (
                   <TableRow key={identity.id} hover>
                     <TableCell>
                       <Typography fontWeight={500}>{identity.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {builtIn
+                          ? t('agents.identities.subtitleBuiltIn')
+                          : identity.realm_name
+                            ? t('agents.identities.subtitleProvider')
+                            : ''}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Chip
+                        size="small"
+                        color={kind === 'built_in' ? 'secondary' : 'info'}
+                        label={t(
+                          kind === 'built_in'
+                            ? 'agents.identities.kindBuiltIn'
+                            : 'agents.identities.kindProvider',
+                        )}
+                      />
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2" color="text.secondary">
@@ -322,7 +377,11 @@ export function AgentIdentityListPage() {
                       />
                     </TableCell>
                     <TableCell>
-                      {tokenStatus ? (
+                      {builtIn ? (
+                        <Typography variant="caption" color="text.secondary">
+                          {t('agents.identities.tokenNotApplicable')}
+                        </Typography>
+                      ) : tokenStatus ? (
                         <Tooltip title={tokenStatus.tooltip}>
                           <Chip
                             size="small"
@@ -346,8 +405,21 @@ export function AgentIdentityListPage() {
                             <AssignmentIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
-                        {/* Show green refresh if refresh token is available, red reauth if not */}
-                        {identity.has_refresh_token ? (
+
+                        {builtIn && identity.status !== 'deprovisioned' && (
+                          <Tooltip title={t('agents.identities.retire')}>
+                            <IconButton
+                              size="small"
+                              color="warning"
+                              onClick={() => setIdentityToRetire(identity)}
+                            >
+                              <ArchiveIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+
+                        {/* Provider-backed: unchanged refresh / re-auth actions */}
+                        {!builtIn && (identity.has_refresh_token ? (
                           <Tooltip title={t('agents.identities.refreshToken')}>
                             <span>
                               <IconButton
@@ -381,12 +453,13 @@ export function AgentIdentityListPage() {
                               </IconButton>
                             </span>
                           </Tooltip>
-                        )}
+                        ))}
+
                         <Tooltip title={t('app.delete')}>
                           <IconButton
                             size="small"
                             color="error"
-                            onClick={() => handleDeleteClick(identity.id, identity.name)}
+                            onClick={() => setIdentityToDelete(identity)}
                           >
                             <DeleteIcon fontSize="small" />
                           </IconButton>
@@ -398,7 +471,7 @@ export function AgentIdentityListPage() {
               })}
               {(identities ?? []).length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} align="center">
+                  <TableCell colSpan={7} align="center">
                     <Typography color="text.secondary" py={3}>
                       {t('agents.identities.empty')}
                     </Typography>
@@ -409,6 +482,10 @@ export function AgentIdentityListPage() {
           </Table>
         </TableContainer>
       )}
+
+      <Typography variant="caption" color="text.secondary" display="block" mt={2}>
+        {t('agents.identities.listFootnote')}
+      </Typography>
 
       <TablePagination
         component="div"
@@ -425,7 +502,7 @@ export function AgentIdentityListPage() {
         open={dialogOpen}
         onClose={handleDialogClose}
         onSaved={async () => {
-          await queryClient.invalidateQueries({ queryKey: ['agents', 'identities'] })
+          await invalidateIdentities()
         }}
       />
 
@@ -436,39 +513,33 @@ export function AgentIdentityListPage() {
           onClose={() => setAssignRolesIdentity(null)}
           onSaved={async () => {
             setAssignRolesIdentity(null)
+            await invalidateIdentities()
           }}
         />
       )}
 
-      <ConfirmDialog
-        open={confirmDeleteOpen}
-        title={t('agents.identities.deleteConfirmTitle')}
-        message={t('agents.identities.deleteConfirm', { name: identityToDelete?.name || '' })}
-        confirmText={t('app.delete')}
-        confirmColor="error"
-        onConfirm={handleConfirmDelete}
-        onCancel={handleCancelDelete}
+      <AgentIdentityRetireDialog
+        open={!!identityToRetire}
+        identity={identityToRetire}
+        onClose={() => setIdentityToRetire(null)}
+        onSaved={invalidateIdentities}
+      />
+
+      <AgentIdentityDeleteDialog
+        open={!!identityToDelete}
+        identity={identityToDelete}
+        onClose={() => setIdentityToDelete(null)}
+        onSaved={invalidateIdentities}
+        onOpenAgentType={(agentTypeId) => {
+          navigate('/agents', { state: { openDialogFor: agentTypeId } })
+        }}
       />
 
       <ErrorSnackbar
         open={!!errorMessage}
         message={errorMessage}
         severity="error"
-        onClose={() => {
-          setErrorMessage('')
-          setConflictError(null)
-        }}
-        actionLabel={conflictError ? t('agents.identities.goToAgentType') : undefined}
-        onAction={
-          conflictError
-            ? () => {
-                // Navigate to agents page and auto-open details dialog for the conflicting agent type
-                navigate('/agents', { state: { openDialogFor: conflictError.agentTypeId } })
-                setErrorMessage('')
-                setConflictError(null)
-              }
-            : undefined
-        }
+        onClose={() => setErrorMessage('')}
       />
     </Box>
   )

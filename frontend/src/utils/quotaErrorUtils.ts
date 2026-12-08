@@ -5,6 +5,10 @@ import type { QuotaBlockedPayload } from '../types'
  * (backend quota contract: HTTP 403 with `detail` = QuotaBlockedPayload,
  * `code: 'quota_exhausted'`).  Returns null when the error is anything
  * else (permission denial, validation, network, …).
+ *
+ * `quota_type` is carried through as-is for every dimension — including the
+ * built-in agent identity dimension (`builtin_agent_identities`) — so the
+ * shared alert can label any refusal without a per-type parser.
  */
 export function extractQuotaBlocked(error: unknown): QuotaBlockedPayload | null {
   if (!error || typeof error !== 'object') return null

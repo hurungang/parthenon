@@ -304,7 +304,7 @@ export function IdentityProviderConfigForm({
                 onChange={(e) => setClientSecret(e.target.value)}
                 disabled={disabled}
                 type={showSecret ? 'text' : 'password'}
-                placeholder={currentConfig?.encrypted_client_secret ? '(configured)' : ''}
+                placeholder={currentConfig?.has_client_secret ? '(configured)' : ''}
                 helperText={t('systemConfig.identityProviders.clientSecretHint')}
                 InputProps={{
                   endAdornment: (
@@ -341,7 +341,7 @@ export function IdentityProviderConfigForm({
               onChange={(e) => setClientSecret(e.target.value)}
               disabled={disabled}
               type={showSecret ? 'text' : 'password'}
-              placeholder={currentConfig?.encrypted_client_secret ? '(configured)' : ''}
+              placeholder={currentConfig?.has_client_secret ? '(configured)' : ''}
               InputProps={{
                 endAdornment: (
                   <InputAdornment position="end">

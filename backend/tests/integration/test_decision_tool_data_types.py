@@ -323,11 +323,16 @@ class TestDataTypeReferences:
         )
         assert resp.status_code == 201
         description = resp.json()["description"]
-        # Derived from the referenced types' names/slugs/fields:
+        # Derived from the referenced input type's name/slug/fields:
         assert f"Input data type: {input_type['name']}" in description
         assert input_type["slug"] in description
         assert "amount, tier" in description
-        assert f"Output data type: {output_type['name']}" in description
+        # The retired output reference is NOT surfaced; the answer contract is
+        # what the tool returns (seeded from the legacy output type here).
+        assert "Output data type:" not in description
+        assert "`approve`" in description
+        contract_keys = [f["key"] for f in resp.json()["contract"]["fields"]]
+        assert contract_keys == ["approve"]
 
         # Regenerated when the definition (referenced type) changes:
         other_input = await make_data_type(
@@ -477,3 +482,252 @@ class TestStatePresetAgainstInputFields:
         assert resp.status_code == 422, resp.text
         assert "agent_data" in resp.text
         assert "input" in resp.text
+
+
+# ── Answer contract: persistence, legacy seeding, drift, plan expiry ───────
+
+
+@pytest.mark.asyncio
+class TestAnswerContract:
+    async def test_contract_persisted_from_questions(
+        self, client, provider_configured, make_data_type
+    ):
+        """The contract is the explicit answer shape derived from the
+        questions — key/type/required/options, in question order."""
+        input_type = await make_data_type(
+            f"ct-in-{uuid.uuid4().hex[:8]}",
+            f"ct-in-{uuid.uuid4().hex[:8]}",
+            None,
+            LOAN_FIELDS,
+        )
+        resp = await client.post(
+            TOOLS_URL,
+            json={
+                "name": f"contract-{uuid.uuid4().hex[:8]}",
+                "purpose": "Contract persistence",
+                "input_data_type_id": input_type["id"],
+                "questions": [
+                    {
+                        "question_key": "decision",
+                        "question_type": "choice",
+                        "criteria_options": {"yes": "approve", "no": "reject"},
+                        "ordering": 0,
+                    },
+                    {
+                        "question_key": "confidence",
+                        "question_type": "score",
+                        "criteria_options": ["low", "high"],
+                        "ordering": 1,
+                    },
+                    {"question_key": "approved", "question_type": "noul", "ordering": 2},
+                ],
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        contract = resp.json()["contract"]
+        assert [f["key"] for f in contract["fields"]] == [
+            "decision",
+            "confidence",
+            "approved",
+        ]
+        assert contract["fields"][0]["options"] == [
+            {"key": "yes", "description": "approve"},
+            {"key": "no", "description": "reject"},
+        ]
+        assert contract["fields"][1]["rubric"] == ["low", "high"]
+        assert contract["fields"][2]["type"] == "noul"
+        # The output data type is not part of the contract anymore.
+        assert resp.json()["output_data_type_id"] is None
+        assert resp.json()["ready"] is True
+
+    async def test_legacy_output_type_seeds_the_contract(
+        self, client, provider_configured, make_data_type
+    ):
+        """A legacy client sending only an output data type keeps the same
+        answer keys: the contract is seeded from that type's fields."""
+        input_type = await make_data_type(
+            f"seed-in-{uuid.uuid4().hex[:8]}",
+            f"seed-in-{uuid.uuid4().hex[:8]}",
+            None,
+            LOAN_FIELDS,
+        )
+        output_type = await make_data_type(
+            f"seed-out-{uuid.uuid4().hex[:8]}",
+            f"seed-out-{uuid.uuid4().hex[:8]}",
+            None,
+            [
+                {"name": "approved", "type": "enum", "enum_values": ["yes", "no"]},
+                {"name": "score", "type": "number"},
+            ],
+        )
+        resp = await client.post(
+            TOOLS_URL,
+            json={
+                "name": f"seeded-{uuid.uuid4().hex[:8]}",
+                "purpose": "Legacy seeding",
+                "input_data_type_id": input_type["id"],
+                "output_data_type_id": output_type["id"],
+                "questions": [],
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert [f["key"] for f in body["contract"]["fields"]] == [
+            "approved",
+            "score",
+        ]
+        assert body["contract"]["fields"][0]["type"] == "choice"
+        # The legacy reference is echoed but does not define readiness.
+        assert body["output_data_type_id"] == output_type["id"]
+        assert body["ready"] is True
+
+    async def test_input_drift_is_reported_then_cleared_on_save(
+        self, client, provider_configured, make_data_type
+    ):
+        input_type = await make_data_type(
+            f"drift-in-{uuid.uuid4().hex[:8]}",
+            f"drift-in-{uuid.uuid4().hex[:8]}",
+            None,
+            [{"name": "amount", "type": "number"}],
+        )
+        created = await client.post(
+            TOOLS_URL,
+            json={
+                "name": f"drift-{uuid.uuid4().hex[:8]}",
+                "purpose": "Drift detection",
+                "input_data_type_id": input_type["id"],
+                "questions": [
+                    {
+                        "question_key": "decision",
+                        "question_type": "choice",
+                        "criteria_options": {"yes": "approve"},
+                        "ordering": 0,
+                    }
+                ],
+            },
+        )
+        assert created.status_code == 201, created.text
+        tool_id = created.json()["id"]
+        assert created.json()["input_drift"] is None
+
+        # Edit the referenced data type: add a field.
+        upd_type = await client.put(
+            f"{DATA_TYPES_URL}/{input_type['id']}",
+            json={
+                "fields": [
+                    {"name": "amount", "type": "number"},
+                    {"name": "tier", "type": "string"},
+                ]
+            },
+        )
+        assert upd_type.status_code == 200, upd_type.text
+
+        got = await client.get(f"{TOOLS_URL}/{tool_id}")
+        assert got.status_code == 200
+        drift = got.json()["input_drift"]
+        assert drift is not None and drift["changed"] is True
+        assert drift["added"] == ["tier"]
+        # The stored description was refreshed by the data-type write.
+        assert "amount, tier" in got.json()["description"]
+
+        # Re-saving recaptures the signature and clears the warning.
+        resaved = await client.put(f"{TOOLS_URL}/{tool_id}", json={})
+        assert resaved.status_code == 200, resaved.text
+        assert resaved.json()["input_drift"] is None
+
+    async def test_update_stamps_agents_that_use_the_tool(
+        self, client, provider_configured, make_data_type, test_engine
+    ):
+        """Editing a decision tool expires the plans of agents that reach it."""
+        from datetime import UTC, datetime
+
+        from sqlalchemy import select
+
+        from app.db.models.agents import AgentType, AgentTypeSkillBinding
+        from app.db.models.decision_tools import DecisionTool
+        from app.db.models.skills import Skill, SkillToolBinding
+        from app.services.agents.config_change_service import (
+            AgentConfigChangeService,
+        )
+        from app.services.system_one.decision_tool_service import (
+            decision_tool_virtual_tool_id,
+        )
+
+        input_type = await make_data_type(
+            f"stamp-in-{uuid.uuid4().hex[:8]}",
+            f"stamp-in-{uuid.uuid4().hex[:8]}",
+            None,
+            [{"name": "amount", "type": "number"}],
+        )
+        created = await client.post(
+            TOOLS_URL,
+            json={
+                "name": f"stamp-{uuid.uuid4().hex[:8]}",
+                "purpose": "Plan expiry",
+                "input_data_type_id": input_type["id"],
+                "questions": [
+                    {
+                        "question_key": "decision",
+                        "question_type": "choice",
+                        "criteria_options": {"yes": "approve"},
+                        "ordering": 0,
+                    }
+                ],
+            },
+        )
+        assert created.status_code == 201, created.text
+        tool_id = uuid.UUID(created.json()["id"])
+        tenant_raw = created.json()["tenant_id"]
+        tenant_id = uuid.UUID(tenant_raw) if tenant_raw else None
+
+        SessionLocal = async_sessionmaker(
+            bind=test_engine, class_=AsyncSession, expire_on_commit=False
+        )
+        async with SessionLocal() as session:
+            tool = await session.get(DecisionTool, tool_id)
+            skill = Skill(
+                name=f"skill-{uuid.uuid4().hex[:8]}", tenant_id=tenant_id
+            )
+            session.add(skill)
+            await session.flush()
+            session.add(
+                SkillToolBinding(
+                    id=uuid.uuid4(),
+                    skill_id=skill.id,
+                    tool_id=decision_tool_virtual_tool_id(tool.id),
+                    order=0,
+                    created_at=datetime.now(UTC),
+                )
+            )
+            agent = AgentType(
+                name=f"agent-{uuid.uuid4().hex[:8]}",
+                tenant_id=tenant_id,
+                config_changed_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+            session.add(agent)
+            await session.flush()
+            session.add(
+                AgentTypeSkillBinding(
+                    id=uuid.uuid4(),
+                    agent_type_id=agent.id,
+                    skill_id=skill.id,
+                    order=0,
+                    created_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
+            agent_id = agent.id
+
+        updated = await client.put(
+            f"{TOOLS_URL}/{tool_id}",
+            json={"purpose": "Plan expiry (edited)"},
+        )
+        assert updated.status_code == 200, updated.text
+
+        async with SessionLocal() as session:
+            changed = await session.scalar(
+                select(AgentType.config_changed_at).where(AgentType.id == agent_id)
+            )
+        assert AgentConfigChangeService.as_utc(changed) > datetime(
+            2026, 1, 1, tzinfo=UTC
+        )

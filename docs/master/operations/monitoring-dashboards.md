@@ -99,6 +99,30 @@ Panel group on the Control Center Assistant dashboard (or its own dashboard), co
 - **Activity Staleness & Reaper Health** — non-terminal working rows past the staleness bound, reaper sweep outcomes (`swept`/`protected`/`resolved`/`purged`/`error`), and seconds since the last sweep.
 - **Per-tenant view** — pause/resume/terminal counts by `tenant_id` for noisy-neighbour and isolation checks (tenancy on only).
 
+### Tenancy
+Tenant-gated view (only while `multi_tenancy_enabled` is on). The rest of the tenancy panels are defined in [monitoring-tenancy.md](monitoring-tenancy.md); this dashboard adds the built-in identity panel group.
+
+**Built-in Identities** panel group:
+
+- **Built-in Identities — Count vs Limit** — per tenant, count (all statuses) against the resolved limit, annotated by comparing the tenant licence value with the tier default so the source is visible.
+- **Refusals Over Time** — `builtin_identity.quota_refusals_total` per tenant; a rising line is an upgrade/onboarding signal, not an incident.
+- **Agent Types Bound to Built-in Identities** — per tenant; expected during evaluation, should trend down after a tenant connects its own provider.
+- **Identity Kind Distribution** — built-in versus provider-backed counts per tenant, where exposed (otherwise derive from identity records). Never infer kind from token columns or from the token-health totals — built-in identities have no token status at all.
+- **Caption the existing token-health and identity panels** — "provider-backed identities only — built-in identities are not counted or itemised". This caption is required: built-in identities have no token status and no "not applicable" row.
+
+### Secret Protection
+Control Center-only dashboard. Panels:
+
+- **Coverage** — envelope-protected ÷ registered rows per location, as a percentage; the headline number for compliance sign-off.
+- **Legacy and Plaintext Remaining** — two time series per location; both must reach zero and stay there, annotated with backfill start and completion.
+- **Failures by Tenant** — decryption, unwrap, and binding failures broken down by tenant/scope, so one tenant's incident is visibly isolated from a platform-wide key problem.
+- **Key State** — active key identifier, external key generation, key age, startup validation outcome per replica, and whether a previous-key slot is configured.
+- **Rotation State** — one row per run: scope, status, processed/total, failed, cursor present, last error, duration, plus a stalled indicator.
+- **Write Protection Rate** — new secrets created versus protected on write; must be flat at 100%.
+- **Verification History** — last verification verdict and time, with the count of non-clean locations.
+
+No credential value, ciphertext, wrapped key bytes, nonce, or secret-derived identifier may appear on this dashboard.
+
 ### Third-Party Integration Gateway
 Public `/integrate/*` surface health and abuse view. Panels:
 

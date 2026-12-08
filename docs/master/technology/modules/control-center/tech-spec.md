@@ -17,6 +17,7 @@ Control Center is also the **sole database gateway** and the owner of the intern
 | Page | Covers |
 |------|--------|
 | [security-layer.md](security-layer.md) | Certificate Authority, token refresh and token health, permission resolution, API key management, security audit models, certificate/API-key endpoints |
+| [security module](../security/tech-spec.md) | Secret protection at rest: tenant-bound envelope encryption, key management, audit/backfill/rotation, per-site adoption |
 | [internal-data-plane.md](internal-data-plane.md) | Internal route families and caller allowlists, intervene endpoints, system-tool endpoints, conversation activity/resume data plane, tenant-aware dispatch, integration tests |
 | [multi-tenancy page](../multi-tenancy/tech-spec.md) | Tenant resolution middleware, row-level scoping, tenant authority (`TenantContext`, signed headers) |
 | [agents](../agents/tech-spec.md) | Agent types/roles/identities; the assistant management toolset; plans and optimization |
@@ -32,6 +33,7 @@ Control Center is also the **sole database gateway** and the owner of the intern
 | Token refresh & health | On-demand OAuth refresh with backoff and audit; refresh-token-authoritative health classification | [security-layer.md](security-layer.md) |
 | Permission resolution | Cert/API-key → agent type → identity → roles → tools; inline token refresh; explicit denial reasons | [security-layer.md](security-layer.md) |
 | API keys | Key generation/hashing/validation, identity-role binding, usage audit, internal validation endpoint | [security-layer.md](security-layer.md) |
+| Secret protection | Tenant-bound AES-256-GCM envelope encryption, key management, audit/backfill/rotation, per-site adoption | [security module](../security/tech-spec.md) |
 | Internal data plane | Certificate-gated internal routers and per-caller allowlists; agent context, session data, outputs, system tools, management tools, MCP proxy | [internal-data-plane.md](internal-data-plane.md) |
 | Intervene requests | Operator approvals/choices/text for job and conversation scopes; the conversation answer path advances the resume record | [internal-data-plane.md](internal-data-plane.md) |
 | Startup validation | Validates PostgreSQL/OIDC/Redis reachability, initialises the CA and OIDC registry, seeds system tools/roles, runs tenant + reaper sweeps | this page |
@@ -43,7 +45,7 @@ Control Center is also the **sole database gateway** and the owner of the intern
 - Agent instances hold certificates (24 h), service identities hold service certificates (30 d); neither carries an identity token.
 - Agent-instance certificates are rejected on every `/internal/*` route; service certificates are allowlisted per caller and per route template.
 - Control Center is the only component that writes PostgreSQL and the only issuer of identity tokens; CH and AR are forward-only.
-- Token material is encrypted at rest (AES-256) and decrypted only at call time; it is never returned to an agent, logged, or echoed in a tool result.
+- Token material is encrypted at rest with tenant-bound AES-256-GCM envelopes and decrypted only at call time; it is never returned to an agent, logged, or echoed in a tool result.
 - Every authorisation decision, certificate validation and token refresh is audited synchronously.
 - Internal data-plane calls without a valid signed tenant context fail closed (401) when multi-tenancy is enabled.
 

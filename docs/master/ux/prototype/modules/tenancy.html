@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Tenancy — Tenant Admin & Platform</title>
 <link rel="stylesheet" href="../shared/styles.css">
+<style>
+/* License tier defaults + tenant licence (license-tier-defaults) */
+#lic-tier-cards .card + .card{margin-top:0}
+#view-platform-tenants table th,#view-platform-tenants table td{padding:9px 10px;font-size:13px}
+#view-platform-tenants .btn-xs{padding:3px 8px;font-size:11px}
+#lic-dialog-effective table th,#lic-dialog-effective table td{padding:8px 10px;font-size:12.5px}
+</style>
 </head>
 <body data-page="tenancy" data-default-view="tenant-settings">
 
@@ -235,21 +242,35 @@
 <!-- VIEW: Platform Tenants (root workspace only) -->
 <div id="view-platform-tenants" class="view">
   <div class="view-header">
-    <div><h2>Tenants</h2><div class="view-desc">Registry of all organizations on this deployment — metadata, license tier, and usage only. Business data is never browsable from here.</div></div>
+    <div><h2>Tenants</h2><div class="view-desc">Registry of all organizations on this deployment — metadata, license limits, and usage only. Business data is never browsable from here.</div></div>
     <button class="btn btn-primary" onclick="toast('Create Tenant dialog (demo)','info')">+ Create Tenant</button>
   </div>
+
+  <!-- License tier defaults (license-tier-defaults) -->
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-header"><h3>License tier defaults</h3><span class="chip chip-gray">One canonical set per tier</span></div>
+    <div class="card-body">
+      <div class="alert alert-info">ℹ️ <div><strong>Defaults, not overrides.</strong> Each tier carries a default for all four limits. New tenants are seeded from their tier's defaults, and a licence that omits a dimension resolves it from here. Editing a default never rewrites an existing tenant's explicit value.</div></div>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px" id="lic-tier-cards"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+        <button class="btn btn-secondary btn-sm" onclick="licRenderTierCards()">Discard changes</button>
+        <button class="btn btn-primary btn-sm" onclick="licSaveDefaults()">Save tier defaults</button>
+      </div>
+    </div>
+  </div>
+
   <div class="card">
-    <div class="card-header"><h3>Tenant registry</h3></div>
+    <div class="card-header"><h3>Tenant registry</h3><span class="chip chip-gray">Effective limits shown · • = tenant override</span></div>
     <div class="card-body" style="padding:0">
-      <div class="table-wrap" style="border:none;border-radius:0;box-shadow:none">
-        <table>
-          <thead><tr><th>Tenant</th><th>Address</th><th>Tier</th><th>Status</th><th>Users</th><th>Execs / Month</th><th style="text-align:right">Actions</th></tr></thead>
+      <div class="table-wrap" style="border:none;border-radius:0;box-shadow:none;overflow-x:auto">
+        <table style="min-width:1020px">
+          <thead><tr><th>Tenant</th><th>Address</th><th>Tier</th><th>Status</th><th>Users</th><th>Agent Types</th><th>Execs / Month</th><th>Built-in IDs</th><th style="text-align:right">Actions</th></tr></thead>
           <tbody id="mt-tenant-rows"></tbody>
         </table>
       </div>
     </div>
   </div>
-  <div class="alert alert-info" style="margin-top:16px"><div><strong style="display:block;margin-bottom:2px">📜 Licenses</strong>Assign a license (free / team / enterprise) per tenant — tenants without one run on Free tier defaults. Usage columns update immediately after every license change.</div></div>
+  <div class="alert alert-info" style="margin-top:16px"><div><strong style="display:block;margin-bottom:2px">📜 Licenses</strong>Every tenant carries an explicit licence derived from its tier. Open <strong>License</strong> to override any of the four limits for one tenant — blank means "use the tier default". Changing a tier default affects tenants created afterwards and any dimension a tenant has not overridden.</div></div>
 </div>
 
 <!-- VIEW: Platform Security Audit (root workspace only) -->
@@ -276,6 +297,38 @@
   </div><!-- /main-content -->
 </div><!-- /main-wrapper -->
 </div><!-- /app-shell -->
+
+<!-- ═══ TENANT LICENSE DIALOG (license-tier-defaults) ═══ -->
+<div class="modal-overlay" id="modal-tenant-license" onclick="closeModalIfOverlay(event,'modal-tenant-license')">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <div>
+        <h3 id="lic-dialog-title">License</h3>
+        <div class="text-secondary" id="lic-dialog-sub" style="font-size:12px;margin-top:2px">Effective limits resolve from the tier default unless the tenant overrides a dimension.</div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-tenant-license')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label>Tier</label>
+        <select class="form-control" id="lic-dialog-tier" style="max-width:240px" onchange="licDialogPreview()">
+          <option value="free">Free</option>
+          <option value="team">Team</option>
+          <option value="enterprise">Enterprise</option>
+        </select>
+        <div class="form-hint">Changing the tier updates every dimension the tenant has not overridden. Existing explicit values are never rewritten.</div>
+      </div>
+      <div style="border-top:1px solid var(--border);margin:14px 0 10px;padding-top:12px;font-weight:600;font-size:13px">Tenant limits</div>
+      <div id="lic-dialog-fields"></div>
+      <div style="border-top:1px solid var(--border);margin:16px 0 10px;padding-top:12px;font-weight:600;font-size:13px">Effective limits</div>
+      <div id="lic-dialog-effective"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-tenant-license')">Cancel</button>
+      <button class="btn btn-primary" onclick="licDialogSave()">Save license</button>
+    </div>
+  </div>
+</div>
 
 <!-- ═══ CONTROL CENTER ASSISTANT (global floating launcher) ═══ -->
 <button class="asst-fab" id="asst-fab" onclick="asstOpen()" title="Control Center Assistant" aria-label="Control Center Assistant">🤖</button>
@@ -379,6 +432,243 @@
 <script src="../shared/app.js"></script>
 <script src="../shared/assistant.js"></script>
 <script src="../shared/max-dialog.js"></script>
+<script>
+/* ══════════════════════════════════════════════════════════════
+   LICENSE TIER DEFAULTS + TENANT LICENSE OVERRIDES
+   (merged from docs/changes/license-tier-defaults)
+   Four limits — users, agent types, executions / month, built-in
+   agent identities — have one editable default per tier. A tenant
+   licence may override any dimension; blank means "inherit".
+   ══════════════════════════════════════════════════════════════ */
+var LICENSE_TIERS = {
+  free:       { label:'Free',       users:10,  agentTypes:5,   executions:1000,   builtinIdentities:5   },
+  team:       { label:'Team',       users:50,  agentTypes:25,  executions:25000,  builtinIdentities:25  },
+  enterprise: { label:'Enterprise', users:500, agentTypes:200, executions:500000, builtinIdentities:100 }
+};
+var LICENSE_DIMS = [
+  { key:'users',             label:'Users' },
+  { key:'agentTypes',        label:'Agent types' },
+  { key:'executions',        label:'Executions / month' },
+  { key:'builtinIdentities', label:'Built-in identities', min:0 }
+];
+/* Explicit per-tenant values. A dimension absent here inherits the tier default.
+   `acme` was seeded from its tier, so it carries an explicit licence from day one. */
+var LICENSE_OVERRIDES = {
+  acme:      { users:10, agentTypes:5, executions:1000, builtinIdentities:5 },
+  globex:    { executions:12000 },
+  northwind: { agentTypes:15 }
+};
+var TENANT_USAGE = {
+  root:      { users:3,  agentTypes:4,  executions:0,    builtinIdentities:1  },
+  demo:      { users:12, agentTypes:18, executions:3200, builtinIdentities:14 },
+  acme:      { users:10, agentTypes:4,  executions:42,   builtinIdentities:3  },
+  globex:    { users:9,  agentTypes:12, executions:1240, builtinIdentities:8  },
+  northwind: { users:15, agentTypes:20, executions:610,  builtinIdentities:11 }
+};
+
+function licTierOf(slug){
+  var t = (typeof MT_TENANTS !== 'undefined') ? MT_TENANTS.filter(function(x){return x.slug===slug;})[0] : null;
+  return (t && t.tier) || 'free';
+}
+function licTierLabel(slug){ return LICENSE_TIERS[licTierOf(slug)].label; }
+function licOverrideOf(slug){ return LICENSE_OVERRIDES[slug] || {}; }
+function licEffective(slug, dim){
+  var ov = licOverrideOf(slug), v = ov[dim];
+  if (v !== undefined && v !== null && v !== '') return { value:Number(v), source:'override' };
+  return { value:LICENSE_TIERS[licTierOf(slug)][dim], source:'default' };
+}
+function licDimMin(d){ return d.min === 0 ? 0 : 1; }
+function licFmt(n){ return Number(n).toLocaleString(); }
+
+/* ── Tier defaults card ── */
+function licRenderTierCards(){
+  var wrap = document.getElementById('lic-tier-cards'); if (!wrap) return;
+  wrap.innerHTML = ['free','team','enterprise'].map(function(tk){
+    var t = LICENSE_TIERS[tk];
+    var cls = tk === 'team' ? 'chip-blue' : tk === 'enterprise' ? 'chip-purple' : 'chip-gray';
+    return '<div class="card" style="box-shadow:none">' +
+      '<div class="card-header" style="padding:10px 14px"><h3 style="font-size:13px"><span class="chip ' + cls + '">' + t.label + '</span></h3></div>' +
+      '<div class="card-body" style="padding:12px 14px">' +
+      LICENSE_DIMS.map(function(d){
+        return '<div class="form-group" style="margin-bottom:10px"><label style="font-size:12px">' + d.label + '</label>' +
+          '<input class="form-control" type="number" min="' + licDimMin(d) + '" step="1" id="lic-def-' + tk + '-' + d.key + '" value="' + t[d.key] + '" style="padding:6px 10px">' +
+          '</div>';
+      }).join('') +
+      '</div></div>';
+  }).join('');
+}
+function licSaveDefaults(){
+  var next = {};
+  for (var i = 0; i < 3; i++) {
+    var tk = ['free','team','enterprise'][i];
+    next[tk] = { label:LICENSE_TIERS[tk].label };
+    for (var j = 0; j < LICENSE_DIMS.length; j++) {
+      var d = LICENSE_DIMS[j];
+      var el = document.getElementById('lic-def-' + tk + '-' + d.key);
+      var v = el ? el.value.trim() : '';
+      var n = parseInt(v, 10);
+      if (v === '' || isNaN(n) || n < licDimMin(d)) {
+        toast(d.label + ' for the ' + LICENSE_TIERS[tk].label + ' tier must be a whole number ≥ ' + licDimMin(d) + '.', 'error');
+        return;
+      }
+      next[tk][d.key] = n;
+    }
+  }
+  LICENSE_TIERS = next;
+  mtRenderTenants();
+  licRenderTierCards();
+  toast('Tier defaults saved — applied to new tenants and to every dimension a licence has not overridden. Existing explicit tenant values were not rewritten.', 'success');
+}
+
+/* ── Tenant licence dialog ── */
+var licDialogSlug = null;
+function licOpen(slug){
+  licDialogSlug = slug;
+  var t = MT_TENANTS.filter(function(x){return x.slug===slug;})[0];
+  document.getElementById('lic-dialog-title').textContent = 'License — ' + (t ? t.name : slug);
+  document.getElementById('lic-dialog-sub').textContent = 'Effective limits resolve from the tier default unless this tenant overrides a dimension.';
+  document.getElementById('lic-dialog-tier').value = licTierOf(slug);
+  licDialogRenderFields();
+  licDialogPreview();
+  openModal('modal-tenant-license');
+}
+function licDialogRenderFields(){
+  var ov = licOverrideOf(licDialogSlug);
+  var tier = document.getElementById('lic-dialog-tier').value;
+  var defs = LICENSE_TIERS[tier];
+  document.getElementById('lic-dialog-fields').innerHTML = LICENSE_DIMS.map(function(d){
+    var has = ov[d.key] !== undefined && ov[d.key] !== null && ov[d.key] !== '';
+    return '<div class="form-group" style="margin-bottom:12px;max-width:360px">' +
+      '<label style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span>' + d.label + '</span>' +
+        '<button class="btn btn-xs btn-ghost" onclick="licClearOverride(\'' + d.key + '\')" style="font-weight:500">Use tier default</button></label>' +
+      '<input class="form-control" type="number" min="' + licDimMin(d) + '" step="1" id="lic-ov-' + d.key + '" value="' + (has ? ov[d.key] : '') + '" placeholder="' + defs[d.key] + ' (tier default)" oninput="licDialogPreview()" style="max-width:240px">' +
+      '<div class="form-hint">Tier default: ' + licFmt(defs[d.key]) + ' · leave blank to inherit' + (d.key === 'builtinIdentities' ? ' · an explicit 0 grants none' : '') + '</div>' +
+      '</div>';
+  }).join('');
+}
+function licClearOverride(dim){
+  var el = document.getElementById('lic-ov-' + dim);
+  if (el) el.value = '';
+  licDialogPreview();
+}
+function licDialogValues(){
+  var out = {};
+  LICENSE_DIMS.forEach(function(d){
+    var el = document.getElementById('lic-ov-' + d.key);
+    var v = el ? el.value.trim() : '';
+    out[d.key] = v === '' ? null : parseInt(v, 10);
+  });
+  return out;
+}
+function licDialogPreview(){
+  var tier = document.getElementById('lic-dialog-tier').value;
+  var defs = LICENSE_TIERS[tier];
+  var vals = licDialogValues();
+  var usage = TENANT_USAGE[licDialogSlug] || {};
+  document.getElementById('lic-dialog-effective').innerHTML =
+    '<div class="table-wrap" style="box-shadow:none"><table><thead><tr><th>Dimension</th><th>Effective limit</th><th>Source</th><th>In use</th></tr></thead><tbody>' +
+    LICENSE_DIMS.map(function(d){
+      var has = vals[d.key] !== null && !isNaN(vals[d.key]);
+      var val = has ? vals[d.key] : defs[d.key];
+      var src = has ? '<span class="chip chip-blue">Tenant override</span>' : '<span class="chip chip-gray">Tier default</span>';
+      return '<tr><td>' + d.label + '</td><td style="font-weight:600">' + licFmt(val) + '</td><td>' + src + '</td><td style="color:var(--text-secondary)">' + licFmt(usage[d.key] || 0) + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
+function licDialogSave(){
+  var tier = document.getElementById('lic-dialog-tier').value;
+  var vals = licDialogValues();
+  for (var i = 0; i < LICENSE_DIMS.length; i++) {
+    var d = LICENSE_DIMS[i], v = vals[d.key];
+    if (v !== null) {
+      if (isNaN(v) || v < licDimMin(d)) {
+        toast(d.label + ' must be a whole number ≥ ' + licDimMin(d) + (d.min === 0 ? ' (an explicit 0 grants none).' : '.'), 'error');
+        return;
+      }
+    }
+  }
+  var t = MT_TENANTS.filter(function(x){return x.slug===licDialogSlug;})[0];
+  if (t) t.tier = tier;
+  var ov = {};
+  LICENSE_DIMS.forEach(function(d){ if (vals[d.key] !== null) ov[d.key] = vals[d.key]; });
+  LICENSE_OVERRIDES[licDialogSlug] = ov;
+  mtRenderTenants();
+  mtRenderMembers(licDialogSlug, t ? t.name : licDialogSlug);
+  closeModal('modal-tenant-license');
+  toast('Licence saved for "' + (t ? t.name : licDialogSlug) + '" — ' + LICENSE_TIERS[tier].label + ' tier with ' + Object.keys(ov).length + ' explicit override(s). The previous active licence was superseded.', 'success');
+}
+function mtAssignLicense(slug){ licOpen(slug); }
+
+/* ── Tenant registry: effective limits with override markers ── */
+function mtRenderTenants(){
+  var rows = document.getElementById('mt-tenant-rows'); if (!rows) return;
+  rows.innerHTML = MT_TENANTS.map(function(t){
+    var tierCls = t.tier === 'team' ? 'chip-blue' : t.tier === 'enterprise' ? 'chip-purple' : 'chip-gray';
+    var nameHtml = '<strong>' + t.name + '</strong>' + (t.slug === 'root' ? ' <span class="chip chip-gray">Root tenant</span>' : '');
+    var status = t.status === 'Active' ? '<span class="chip chip-green">Active</span>' : '<span class="chip chip-red">Suspended</span>';
+    var usage = TENANT_USAGE[t.slug] || {};
+    var cells = LICENSE_DIMS.map(function(d){
+      var e = licEffective(t.slug, d.key);
+      var used = usage[d.key] || 0;
+      var full = e.value > 0 && used >= e.value;
+      var dot = e.source === 'override' ? '<sup style="color:var(--primary);font-weight:700;margin-left:2px" title="Tenant override">•</sup>' : '';
+      var txt = d.key === 'executions'
+        ? licFmt(used) + ' / ' + licFmt(e.value)
+        : used + ' / ' + e.value;
+      return '<td style="white-space:nowrap' + (full ? ';color:#B91C1C;font-weight:600' : '') + '">' + txt + dot + '</td>';
+    }).join('');
+    return '<tr><td>' + nameHtml + '</td>' +
+      '<td class="font-mono" style="font-size:12px">' + t.slug + '.parthenon.app</td>' +
+      '<td><span class="chip ' + tierCls + '">' + LICENSE_TIERS[t.tier].label + '</span></td>' +
+      '<td>' + status + '</td>' + cells +
+      '<td><div style="display:flex;gap:4px;justify-content:flex-end">' +
+      '<button class="btn btn-xs btn-secondary" onclick="toast(\'Suspend / resume (demo)\',\'info\')">Suspend</button>' +
+      '<button class="btn btn-xs btn-secondary" onclick="licOpen(\'' + t.slug + '\')">License</button>' +
+      '</div></td></tr>';
+  }).join('');
+}
+
+/* ── Members quota now reads the effective user limit ── */
+function mtRenderMembers(slug, name){
+  var rows = document.getElementById('mt-member-rows'); if (!rows) return;
+  slug = slug || mtCurrentSlug;
+  if (!MT_MEMBERS[slug]) MT_MEMBERS[slug] = [{name:'Workload Owner', email:'owner@' + slug + '.com', role:'Tenant Admin', status:'Active', root:true}];
+  var t = mtTenant(slug);
+  var limit = licEffective(slug, 'users');
+  var full = t && t.users >= limit.value;
+  var chip = document.getElementById('mt-quota-chip');
+  if (chip) {
+    chip.textContent = (t ? t.users : 0) + '/' + limit.value + ' users · ' + licTierLabel(slug) + ' tier';
+    chip.className = 'chip ' + (full ? 'chip-red' : 'chip-gray');
+  }
+  var blocked = document.getElementById('mt-quota-blocked');
+  if (blocked) blocked.style.display = 'none';
+  rows.innerHTML = MT_MEMBERS[slug].map(function(m){
+    var role = '<span class="chip chip-blue">' + m.role + '</span>' + (m.root ? ' <span class="chip chip-gray">🌱 Root</span>' : '');
+    var actions = m.root
+      ? '<span class="text-secondary" style="font-size:11px">🔒 Locked</span>'
+      : '<button class="btn btn-sm btn-secondary" onclick="toast(\'Member actions (demo)\',\'info\')">Manage</button>';
+    var status = m.status === 'Active' ? '<span class="chip chip-green">Active</span>' : '<span class="chip chip-yellow">Invited</span>';
+    return '<tr><td style="font-weight:500">' + m.name + '</td><td class="font-mono" style="font-size:12px">' + m.email + '</td><td>' + role + '</td><td>' + status + '</td><td style="text-align:right">' + actions + '</td></tr>';
+  }).join('');
+}
+function mtInvite(){
+  var t = mtTenant(); if (!t) return;
+  var limit = licEffective(t.slug || mtCurrentSlug, 'users');
+  if (t.users >= limit.value) {
+    document.getElementById('mt-quota-blocked').style.display = 'flex';
+    toast('Invitation blocked — user limit reached (' + licTierLabel(t.slug) + ' tier, ' + limit.value + ' users)', 'error');
+    return;
+  }
+  t.users++;
+  TENANT_USAGE[t.slug] = TENANT_USAGE[t.slug] || {};
+  TENANT_USAGE[t.slug].users = t.users;
+  mtRenderMembers(); mtRenderTenants();
+  toast('Invitation sent (demo) — now ' + t.users + ' / ' + limit.value + ' users on the ' + licTierLabel(t.slug) + ' tier', 'success');
+}
+
+licRenderTierCards();
+mtRenderTenants();
+</script>
 <script src="../shared/page-init.js"></script>
 </body>
 </html>

@@ -281,3 +281,25 @@ The data type is now the **single input and output contract unit**: it owns a ca
 - `e2e/tests/agent-outputs-query.spec.ts`, `e2e/tests/typed-execution-flow.spec.ts`, `e2e/tests/results.spec.ts` — consumer-surface regression
 
 > Consolidated-suite note: canonicalizer, child-reference and contract-property coverage is implemented inside `test_data_types_canonical.py` and `test_agent_io_contract.py`; result-persistence and cross-surface coverage inside `test_cross_surface_consistency.py`, `test_session_envelope_persistence.py` and `test_result_envelope_read_paths.py`. The change plan's per-topic filenames (`test_schema_canonicalizer.py`, `test_child_references.py`, `test_io_contract.py`, `test_results_envelope_api.py`, `test_result_surface_consistency.py`) were not created as separate modules.
+
+---
+
+## decision-tool-contract Update (2026-12)
+
+Decision tools are consumers of a data type through their **input** only; the historic output-data-type
+reference is retired (kept for compatibility/audit, `ON DELETE SET NULL`) and no longer protects the data type
+from deletion.
+
+**Behaviour deltas:**
+- Delete protection and the usage listing count a decision tool as a consumer of its **input** data type. The
+  legacy output reference does not block deletion.
+- Editing an input data type that a decision tool consumes makes that tool report input drift; it does not
+  silently rewrite the tool's persisted contract.
+- The data-type list's consumer view no longer marks an output-consumer relationship for decision tools.
+
+**Test files (verified present):**
+- `backend/tests/integration/test_decision_tool_data_types.py` — input-only consumption, delete protection and
+  description derivation.
+- `frontend/src/__tests__/DataTypesPage.test.tsx` — decision-tool dependents render in the consumer list and the
+  blocked-delete dialog (surface shape unchanged by this change).
+- `frontend/src/__tests__/DecisionToolForm.test.tsx` — input selection, no output selector, drift warning.

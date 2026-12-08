@@ -79,7 +79,7 @@ const OIDC_PROVIDER_ITEM = {
   display_name: 'OIDC',
   issuer_url: '',
   client_id: '',
-  encrypted_client_secret: null,
+  has_client_secret: false,
   scopes: '',
   claim_mappings: null,
   created_at: '',

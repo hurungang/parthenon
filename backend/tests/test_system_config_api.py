@@ -82,6 +82,11 @@ class TestListProviders:
             assert response.status_code == 200
             data = response.json()
             assert data["total"] >= 1
+            # S31 — the stored secret is never returned; an indicator is.
+            body = data["items"][0]
+            assert "encrypted_client_secret" not in body
+            assert "enc-test" not in response.text
+            assert body["has_client_secret"] is True
 
 
 class TestCreateProvider:

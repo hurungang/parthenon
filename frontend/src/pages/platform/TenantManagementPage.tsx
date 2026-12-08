@@ -2,14 +2,16 @@
  * TenantManagementPage — platform admin tenant console.
  *
  * Lists tenants with status/lifecycle/admin contact + license tier and
- * usage columns, create + edit dialogs, license assignment dialog
- * (tier select pre-filling editable limit fields; assign / change /
- * remove with explicit free-fallback confirmation), and
- * suspend/resume/delete actions with confirmation.  Delete requires
+ * usage columns (users, agents, built-in identities, monthly runs), create
+ * + edit dialogs (a create-time tier seeds the license from plan defaults),
+ * license assignment dialog (tier select pre-filling editable limit fields
+ * from the live plan defaults; assign / change / remove with explicit
+ * free-fallback confirmation), a plan-defaults editor for the three tiers,
+ * and suspend/resume/delete actions with confirmation.  Delete requires
  * typing the tenant address (slug).  All errors surface per the Dialog
  * Error Handling Standard (dialogError + PermissionDeniedAlert).
  */
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -25,6 +27,7 @@ import {
   IconButton,
   MenuItem,
   Paper,
+  Stack,
   Table,
   TableBody,
   TableCell,
@@ -41,6 +44,7 @@ import DeleteIcon from '@mui/icons-material/Delete'
 import PauseCircleIcon from '@mui/icons-material/PauseCircle'
 import PlayCircleIcon from '@mui/icons-material/PlayCircle'
 import RefreshIcon from '@mui/icons-material/Refresh'
+import SettingsIcon from '@mui/icons-material/Settings'
 import WorkspacePremiumIcon from '@mui/icons-material/WorkspacePremium'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
 import { useDialogErrorHandler } from '../../hooks/useDialogErrorHandler'
@@ -48,11 +52,14 @@ import {
   assignTenantLicense,
   createTenant,
   deleteTenant,
+  getLicenseTierDefaults,
   listTenants,
   removeTenantLicense,
   resumeTenant,
   suspendTenant,
+  updateLicenseTierDefault,
   updateTenant,
+  type LicenseTierDefaultWrite,
   type Tenant,
   type TenantStatus,
 } from '../../api/platformAdminApi'
@@ -64,11 +71,40 @@ const STATUS_COLOR: Record<TenantStatus, 'success' | 'warning' | 'default'> = {
   deleted: 'default',
 }
 
-/** Per-tier limit presets used to pre-fill (editable) limit fields. */
-const TIER_PRESETS: Record<LicenseTier, { users: number; agentTypes: number; executions: number }> = {
-  free: { users: 10, agentTypes: 5, executions: 100 },
-  team: { users: 25, agentTypes: 15, executions: 1000 },
-  enterprise: { users: 100, agentTypes: 50, executions: 10000 },
+/** Stable tier ordering for selects and the plan-defaults editor. */
+const TIER_ORDER: LicenseTier[] = ['free', 'team', 'enterprise']
+
+/** One tier's editable limit set. */
+interface TierLimits {
+  max_users: number
+  max_agent_types: number
+  monthly_agent_executions: number
+  max_builtin_agent_identities: number
+}
+
+/**
+ * Safe fallback used while the plan-defaults query loads (or if it is
+ * unavailable) so the dialogs stay usable.
+ */
+const FALLBACK_TIER_DEFAULTS: Record<LicenseTier, TierLimits> = {
+  free: {
+    max_users: 10,
+    max_agent_types: 5,
+    monthly_agent_executions: 100,
+    max_builtin_agent_identities: 5,
+  },
+  team: {
+    max_users: 50,
+    max_agent_types: 50,
+    monthly_agent_executions: 5000,
+    max_builtin_agent_identities: 25,
+  },
+  enterprise: {
+    max_users: 500,
+    max_agent_types: 500,
+    monthly_agent_executions: 50000,
+    max_builtin_agent_identities: 100,
+  },
 }
 
 const TIER_COLOR: Record<LicenseTier, 'default' | 'primary' | 'secondary'> = {
@@ -76,6 +112,14 @@ const TIER_COLOR: Record<LicenseTier, 'default' | 'primary' | 'secondary'> = {
   team: 'primary',
   enterprise: 'secondary',
 }
+
+const cloneTierDefaults = (
+  source: Record<LicenseTier, TierLimits>,
+): Record<LicenseTier, TierLimits> => ({
+  free: { ...source.free },
+  team: { ...source.team },
+  enterprise: { ...source.enterprise },
+})
 
 interface TenantDialogState {
   open: boolean
@@ -97,6 +141,25 @@ export function TenantManagementPage() {
     queryFn: () => listTenants(),
   })
 
+  // Live plan defaults per tier — the single source for every preset.
+  const tierDefaultsQuery = useQuery({
+    queryKey: ['platform', 'license-tier-defaults'],
+    queryFn: getLicenseTierDefaults,
+  })
+
+  const tierDefaults = useMemo<Record<LicenseTier, TierLimits>>(() => {
+    const map = cloneTierDefaults(FALLBACK_TIER_DEFAULTS)
+    for (const item of tierDefaultsQuery.data?.items ?? []) {
+      map[item.tier] = {
+        max_users: item.max_users,
+        max_agent_types: item.max_agent_types,
+        monthly_agent_executions: item.monthly_agent_executions,
+        max_builtin_agent_identities: item.max_builtin_agent_identities,
+      }
+    }
+    return map
+  }, [tierDefaultsQuery.data])
+
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['platform', 'tenants'] })
   }
@@ -104,6 +167,7 @@ export function TenantManagementPage() {
   const refresh = () => {
     clearDialogError()
     void tenantsQuery.refetch()
+    void tierDefaultsQuery.refetch()
   }
 
   // ── Mutations ────────────────────────────────────────────────────────────
@@ -151,9 +215,18 @@ export function TenantManagementPage() {
   // ── License dialog state (Phase 10) ──────────────────────────────────────
   const [licenseTarget, setLicenseTarget] = useState<Tenant | null>(null)
   const [licenseTier, setLicenseTier] = useState<LicenseTier>('free')
-  const [licenseUsers, setLicenseUsers] = useState<number>(TIER_PRESETS.free.users)
-  const [licenseAgentTypes, setLicenseAgentTypes] = useState<number>(TIER_PRESETS.free.agentTypes)
-  const [licenseExecutions, setLicenseExecutions] = useState<number>(TIER_PRESETS.free.executions)
+  const [licenseUsers, setLicenseUsers] = useState<number>(
+    FALLBACK_TIER_DEFAULTS.free.max_users,
+  )
+  const [licenseAgentTypes, setLicenseAgentTypes] = useState<number>(
+    FALLBACK_TIER_DEFAULTS.free.max_agent_types,
+  )
+  const [licenseExecutions, setLicenseExecutions] = useState<number>(
+    FALLBACK_TIER_DEFAULTS.free.monthly_agent_executions,
+  )
+  const [licenseBuiltin, setLicenseBuiltin] = useState<number>(
+    FALLBACK_TIER_DEFAULTS.free.max_builtin_agent_identities,
+  )
   const [removingLicense, setRemovingLicense] = useState(false)
 
   const licenseMutation = useMutation({
@@ -163,6 +236,7 @@ export function TenantManagementPage() {
         max_users: licenseUsers,
         max_agent_types: licenseAgentTypes,
         monthly_agent_executions: licenseExecutions,
+        max_builtin_agent_identities: licenseBuiltin,
       }),
     onSuccess: () => {
       setLicenseTarget(null)
@@ -186,30 +260,82 @@ export function TenantManagementPage() {
     setRemovingLicense(false)
     setLicenseTarget(tenant)
     const tier: LicenseTier = tenant.license?.tier ?? 'free'
+    const defaults = tierDefaults[tier]
     setLicenseTier(tier)
-    setLicenseUsers(tenant.license?.max_users ?? TIER_PRESETS[tier].users)
-    setLicenseAgentTypes(tenant.license?.max_agent_types ?? TIER_PRESETS[tier].agentTypes)
-    setLicenseExecutions(tenant.license?.monthly_agent_executions ?? TIER_PRESETS[tier].executions)
+    setLicenseUsers(tenant.license?.max_users ?? defaults.max_users)
+    setLicenseAgentTypes(tenant.license?.max_agent_types ?? defaults.max_agent_types)
+    setLicenseExecutions(
+      tenant.license?.monthly_agent_executions ?? defaults.monthly_agent_executions,
+    )
+    setLicenseBuiltin(
+      tenant.license?.max_builtin_agent_identities ?? defaults.max_builtin_agent_identities,
+    )
   }
 
   const handleTierChange = (tier: LicenseTier) => {
     setLicenseTier(tier)
-    // Pre-fill limit fields with the tier's presets (still editable)
-    setLicenseUsers(TIER_PRESETS[tier].users)
-    setLicenseAgentTypes(TIER_PRESETS[tier].agentTypes)
-    setLicenseExecutions(TIER_PRESETS[tier].executions)
+    // Pre-fill limit fields from the tier's plan defaults (still editable)
+    const defaults = tierDefaults[tier]
+    setLicenseUsers(defaults.max_users)
+    setLicenseAgentTypes(defaults.max_agent_types)
+    setLicenseExecutions(defaults.monthly_agent_executions)
+    setLicenseBuiltin(defaults.max_builtin_agent_identities)
   }
 
   const licenseInputsValid =
-    licenseUsers > 0 && licenseAgentTypes > 0 && licenseExecutions > 0
+    licenseUsers >= 1 && licenseAgentTypes >= 1 && licenseExecutions >= 1 && licenseBuiltin >= 0
+
+  // ── Plan defaults dialog (Phase 10.19) ───────────────────────────────────
+  const [defaultsOpen, setDefaultsOpen] = useState(false)
+
+  const updateDefaultsMutation = useMutation({
+    mutationFn: async (changes: { tier: LicenseTier; body: LicenseTierDefaultWrite }[]) => {
+      for (const change of changes) {
+        await updateLicenseTierDefault(change.tier, change.body)
+      }
+    },
+    onSuccess: () => {
+      setDefaultsOpen(false)
+      void queryClient.invalidateQueries({ queryKey: ['platform', 'license-tier-defaults'] })
+      invalidate()
+    },
+    onError: (err) => setDialogError(err),
+  })
 
   const tenants: Tenant[] = tenantsQuery.data?.items ?? []
 
   return (
     <Box p={3}>
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-        <Typography variant="h5">{t('platform.tenants.title')}</Typography>
-        <Box>
+      <Box
+        display="flex"
+        justifyContent="space-between"
+        alignItems="center"
+        mb={2}
+        gap={2}
+        flexWrap="wrap"
+      >
+        <Typography variant="h5" sx={{ whiteSpace: 'nowrap' }}>
+          {t('platform.tenants.title')}
+        </Typography>
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          justifyContent="flex-end"
+          flexWrap="wrap"
+          useFlexGap
+        >
+          <Button
+            startIcon={<SettingsIcon />}
+            onClick={() => {
+              clearDialogError()
+              setDefaultsOpen(true)
+            }}
+            data-testid="plan-defaults-button"
+            sx={{ whiteSpace: 'nowrap' }}
+          >
+            {t('platform.tenants.planDefaultsAction')}
+          </Button>
           <Tooltip title={t('app.refresh')}>
             <IconButton onClick={refresh} aria-label="refresh">
               <RefreshIcon />
@@ -222,33 +348,42 @@ export function TenantManagementPage() {
               clearDialogError()
               setDialog({ open: true, mode: 'create', tenant: null })
             }}
-            sx={{ ml: 1 }}
+            sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
           >
             {t('platform.tenants.create')}
           </Button>
-        </Box>
+        </Stack>
       </Box>
 
       {pageError != null && <PermissionDeniedAlert error={pageError} fallbackMessage={t('app.error')} />}
 
-      <TableContainer component={Paper}>
-        <Table size="small">
+      <TableContainer component={Paper} sx={{ overflowX: 'auto' }}>
+        <Table
+          size="small"
+          sx={{
+            width: '100%',
+            tableLayout: 'fixed',
+            '& td, & th': { verticalAlign: 'middle', px: 1.5 },
+          }}
+        >
           <TableHead>
             <TableRow>
-              <TableCell>{t('platform.tenants.name')}</TableCell>
-              <TableCell>{t('platform.tenants.slug')}</TableCell>
-              <TableCell>{t('platform.tenants.status')}</TableCell>
-              <TableCell>{t('platform.tenants.tier')}</TableCell>
-              <TableCell>{t('platform.tenants.usage')}</TableCell>
-              <TableCell>{t('platform.tenants.adminContact')}</TableCell>
-              <TableCell>{t('platform.tenants.created')}</TableCell>
-              <TableCell align="right">{t('platform.tenants.actions')}</TableCell>
+              <TableCell sx={{ width: '24%' }}>{t('platform.tenants.name')}</TableCell>
+              <TableCell sx={{ width: '9%' }}>{t('platform.tenants.statusLabel')}</TableCell>
+              <TableCell sx={{ width: '9%' }}>{t('platform.tenants.tier')}</TableCell>
+              <TableCell sx={{ width: '32%' }}>{t('platform.tenants.usage')}</TableCell>
+              <TableCell sx={{ width: '14%' }}>
+                {t('platform.tenants.adminContact')}
+              </TableCell>
+              <TableCell sx={{ width: 120 }} align="right">
+                {t('platform.tenants.actions')}
+              </TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {tenantsQuery.isLoading ? (
               <TableRow>
-                <TableCell colSpan={8} align="center">
+                <TableCell colSpan={6} align="center">
                   <CircularProgress size={24} />
                 </TableCell>
               </TableRow>
@@ -256,12 +391,37 @@ export function TenantManagementPage() {
               tenants.map((tenant) => (
                 <TableRow key={tenant.id} data-testid={`tenant-row-${tenant.slug}`}>
                   <TableCell>
-                    {tenant.name}
-                    {tenant.is_system_tenant && (
-                      <Chip size="small" label={t('platform.tenants.system')} sx={{ ml: 1 }} />
-                    )}
+                    <Box display="flex" alignItems="center" gap={1} minWidth={0}>
+                      <Tooltip title={tenant.name}>
+                        <Typography variant="body2" noWrap sx={{ minWidth: 0 }}>
+                          {tenant.name}
+                        </Typography>
+                      </Tooltip>
+                      {tenant.is_system_tenant && (
+                        <Chip
+                          size="small"
+                          label={t('platform.tenants.system')}
+                          sx={{ flexShrink: 0 }}
+                        />
+                      )}
+                    </Box>
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      noWrap
+                      display="block"
+                      title={`${tenant.slug}${
+                        tenant.created_at
+                          ? ` · ${new Date(tenant.created_at).toLocaleDateString()}`
+                          : ''
+                      }`}
+                    >
+                      {tenant.slug}
+                      {tenant.created_at
+                        ? ` · ${new Date(tenant.created_at).toLocaleDateString()}`
+                        : ''}
+                    </Typography>
                   </TableCell>
-                  <TableCell>{tenant.slug}</TableCell>
                   <TableCell>
                     <Chip
                       size="small"
@@ -277,26 +437,91 @@ export function TenantManagementPage() {
                     />
                   </TableCell>
                   <TableCell data-testid={`tenant-usage-${tenant.slug}`}>
-                    {tenant.usage
-                      ? t('platform.tenants.usageSummary', {
-                          users: tenant.usage.users,
-                          maxUsers: tenant.usage.max_users,
-                          agentTypes: tenant.usage.agent_types,
-                          maxAgentTypes: tenant.usage.max_agent_types,
-                          executions: tenant.usage.executions_this_month,
-                          maxExecutions: tenant.usage.monthly_agent_executions,
-                        })
-                      : '—'}
+                    {tenant.usage ? (
+                      <Box
+                        sx={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          columnGap: 1.5,
+                          rowGap: 0.25,
+                        }}
+                      >
+                        {[
+                          {
+                            key: 'usageUsersShort',
+                            used: tenant.usage.users,
+                            max: tenant.usage.max_users,
+                          },
+                          {
+                            key: 'usageAgentsShort',
+                            used: tenant.usage.agent_types,
+                            max: tenant.usage.max_agent_types,
+                          },
+                          {
+                            key: 'usageBuiltinShort',
+                            used: tenant.usage.builtin_agent_identities,
+                            max: tenant.usage.max_builtin_agent_identities,
+                          },
+                          {
+                            key: 'usageRunsShort',
+                            used: tenant.usage.executions_this_month,
+                            max: tenant.usage.monthly_agent_executions,
+                          },
+                        ].map((stat) => (
+                          <Typography
+                            key={stat.key}
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ whiteSpace: 'nowrap' }}
+                          >
+                            {t(`platform.tenants.${stat.key}`, {
+                              used: stat.used,
+                              max: stat.max,
+                            })}
+                          </Typography>
+                        ))}
+                      </Box>
+                    ) : (
+                      '—'
+                    )}
                   </TableCell>
                   <TableCell>
-                    {tenant.admin_contact_name || '—'}
-                    {tenant.admin_contact_email ? ` (${tenant.admin_contact_email})` : ''}
+                    <Box minWidth={0}>
+                      <Tooltip title={tenant.admin_contact_name ?? ''}>
+                        <Typography variant="body2" noWrap>
+                          {tenant.admin_contact_name || '—'}
+                        </Typography>
+                      </Tooltip>
+                      {tenant.admin_contact_email && (
+                        <Tooltip title={tenant.admin_contact_email}>
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            noWrap
+                            display="block"
+                          >
+                            {tenant.admin_contact_email}
+                          </Typography>
+                        </Tooltip>
+                      )}
+                    </Box>
                   </TableCell>
-                  <TableCell>
-                    {tenant.created_at ? new Date(tenant.created_at).toLocaleDateString() : '—'}
-                  </TableCell>
-                  <TableCell align="right">
-                    <Tooltip title={t('platform.tenants.license')}>
+                  <TableCell
+                    align="right"
+                    sx={{
+                      whiteSpace: 'nowrap',
+                      px: 1,
+                      '& .MuiIconButton-root': { p: 0.25 },
+                    }}
+                  >
+                    <Box
+                      display="flex"
+                      justifyContent="flex-end"
+                      alignItems="center"
+                      gap={0}
+                      flexWrap="nowrap"
+                    >
+                      <Tooltip title={t('platform.tenants.license')}>
                       <IconButton
                         size="small"
                         aria-label={`license-${tenant.slug}`}
@@ -342,21 +567,22 @@ export function TenantManagementPage() {
                         <EditIcon />
                       </IconButton>
                     </Tooltip>
-                    {!tenant.is_system_tenant && (
-                      <Tooltip title={t('platform.tenants.delete')}>
-                        <IconButton
-                          size="small"
-                          aria-label={`delete-${tenant.slug}`}
-                          onClick={() => {
-                            clearDialogError()
-                            setConfirmSlug('')
-                            setDeleteTarget(tenant)
-                          }}
-                        >
-                          <DeleteIcon />
-                        </IconButton>
-                      </Tooltip>
-                    )}
+                      {!tenant.is_system_tenant && (
+                        <Tooltip title={t('platform.tenants.delete')}>
+                          <IconButton
+                            size="small"
+                            aria-label={`delete-${tenant.slug}`}
+                            onClick={() => {
+                              clearDialogError()
+                              setConfirmSlug('')
+                              setDeleteTarget(tenant)
+                            }}
+                          >
+                            <DeleteIcon />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+                    </Box>
                   </TableCell>
                 </TableRow>
               ))
@@ -435,6 +661,23 @@ export function TenantManagementPage() {
         </DialogActions>
       </Dialog>
 
+      {/* Plan defaults dialog — the three tiers' editable limits */}
+      <PlanDefaultsDialog
+        open={defaultsOpen}
+        defaults={tierDefaults}
+        saving={updateDefaultsMutation.isPending}
+        dialogError={dialogError}
+        clearDialogError={clearDialogError}
+        onClose={() => {
+          setDefaultsOpen(false)
+          clearDialogError()
+        }}
+        onSave={(changes) => {
+          clearDialogError()
+          updateDefaultsMutation.mutate(changes)
+        }}
+      />
+
       {/* License assignment dialog (Phase 10) — tier select pre-fills
           editable limit fields; assign / change / remove with explicit
           free-fallback confirmation */}
@@ -481,7 +724,7 @@ export function TenantManagementPage() {
                 margin="normal"
                 data-testid="license-tier-select"
               >
-                {(Object.keys(TIER_PRESETS) as LicenseTier[]).map((tier) => (
+                {TIER_ORDER.map((tier) => (
                   <MenuItem key={tier} value={tier}>
                     {t(`platform.tenants.tierValue.${tier}`)}
                   </MenuItem>
@@ -495,7 +738,7 @@ export function TenantManagementPage() {
                 fullWidth
                 margin="normal"
                 inputProps={{ min: 1 }}
-                error={licenseUsers <= 0}
+                error={licenseUsers < 1}
                 data-testid="license-max-users"
               />
               <TextField
@@ -506,7 +749,7 @@ export function TenantManagementPage() {
                 fullWidth
                 margin="normal"
                 inputProps={{ min: 1 }}
-                error={licenseAgentTypes <= 0}
+                error={licenseAgentTypes < 1}
                 data-testid="license-max-agent-types"
               />
               <TextField
@@ -517,8 +760,19 @@ export function TenantManagementPage() {
                 fullWidth
                 margin="normal"
                 inputProps={{ min: 1 }}
-                error={licenseExecutions <= 0}
+                error={licenseExecutions < 1}
                 data-testid="license-monthly-executions"
+              />
+              <TextField
+                label={t('platform.tenants.maxBuiltinIdentities')}
+                type="number"
+                value={licenseBuiltin}
+                onChange={(e) => setLicenseBuiltin(Number(e.target.value))}
+                fullWidth
+                margin="normal"
+                inputProps={{ min: 0 }}
+                error={licenseBuiltin < 0}
+                data-testid="license-max-builtin"
               />
             </>
           )}
@@ -584,6 +838,163 @@ export function TenantManagementPage() {
   )
 }
 
+// ── Plan defaults dialog ────────────────────────────────────────────────────
+
+interface PlanDefaultsDialogProps {
+  open: boolean
+  defaults: Record<LicenseTier, TierLimits>
+  saving: boolean
+  dialogError: unknown
+  clearDialogError: () => void
+  onClose: () => void
+  onSave: (changes: { tier: LicenseTier; body: LicenseTierDefaultWrite }[]) => void
+}
+
+function PlanDefaultsDialog({
+  open,
+  defaults,
+  saving,
+  dialogError,
+  clearDialogError,
+  onClose,
+  onSave,
+}: PlanDefaultsDialogProps) {
+  const { t } = useTranslation()
+  const [draft, setDraft] = useState<Record<LicenseTier, TierLimits>>(() =>
+    cloneTierDefaults(defaults),
+  )
+  const [seeded, setSeeded] = useState(false)
+
+  // Re-seed the draft each time the dialog opens (defaults may have changed).
+  if (open && !seeded) {
+    setDraft(cloneTierDefaults(defaults))
+    setSeeded(true)
+  }
+  if (!open && seeded) {
+    setSeeded(false)
+  }
+
+  const setLimit = (tier: LicenseTier, key: keyof TierLimits, value: number) => {
+    setDraft((prev) => ({ ...prev, [tier]: { ...prev[tier], [key]: value } }))
+  }
+
+  const valid = TIER_ORDER.every((tier) => {
+    const limits = draft[tier]
+    return (
+      limits.max_users >= 1 &&
+      limits.max_agent_types >= 1 &&
+      limits.monthly_agent_executions >= 1 &&
+      limits.max_builtin_agent_identities >= 0
+    )
+  })
+
+  const changes = TIER_ORDER.filter(
+    (tier) => JSON.stringify(draft[tier]) !== JSON.stringify(defaults[tier]),
+  ).map((tier) => ({ tier, body: draft[tier] as LicenseTierDefaultWrite }))
+
+  return (
+    <Dialog
+      open={open}
+      onClose={() => {
+        onClose()
+        clearDialogError()
+      }}
+      maxWidth="md"
+      fullWidth
+      data-testid="plan-defaults-dialog"
+    >
+      <DialogTitle>{t('platform.tenants.defaults.title')}</DialogTitle>
+      <DialogContent>
+        {dialogError != null && (
+          <PermissionDeniedAlert error={dialogError} fallbackMessage={t('app.error')} />
+        )}
+        <DialogContentText mb={2}>{t('platform.tenants.defaults.help')}</DialogContentText>
+        {TIER_ORDER.map((tier) => (
+          <Box key={tier} mb={2} data-testid={`plan-defaults-${tier}`}>
+            <Typography variant="subtitle1" mb={1}>
+              {t(`platform.tenants.tierValue.${tier}`)}
+            </Typography>
+            <Box
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' },
+                gap: 2,
+              }}
+            >
+              <TextField
+                size="small"
+                label={t('platform.tenants.maxUsers')}
+                type="number"
+                value={draft[tier].max_users}
+                onChange={(e) => setLimit(tier, 'max_users', Number(e.target.value))}
+                inputProps={{ min: 1 }}
+                error={draft[tier].max_users < 1}
+                data-testid={`plan-default-${tier}-max-users`}
+              />
+              <TextField
+                size="small"
+                label={t('platform.tenants.maxAgentTypes')}
+                type="number"
+                value={draft[tier].max_agent_types}
+                onChange={(e) => setLimit(tier, 'max_agent_types', Number(e.target.value))}
+                inputProps={{ min: 1 }}
+                error={draft[tier].max_agent_types < 1}
+                data-testid={`plan-default-${tier}-max-agent-types`}
+              />
+              <TextField
+                size="small"
+                label={t('platform.tenants.monthlyExecutions')}
+                type="number"
+                value={draft[tier].monthly_agent_executions}
+                onChange={(e) =>
+                  setLimit(tier, 'monthly_agent_executions', Number(e.target.value))
+                }
+                inputProps={{ min: 1 }}
+                error={draft[tier].monthly_agent_executions < 1}
+                data-testid={`plan-default-${tier}-monthly-executions`}
+              />
+              <TextField
+                size="small"
+                label={t('platform.tenants.maxBuiltinIdentities')}
+                type="number"
+                value={draft[tier].max_builtin_agent_identities}
+                onChange={(e) =>
+                  setLimit(tier, 'max_builtin_agent_identities', Number(e.target.value))
+                }
+                inputProps={{ min: 0 }}
+                error={draft[tier].max_builtin_agent_identities < 0}
+                data-testid={`plan-default-${tier}-max-builtin`}
+              />
+            </Box>
+          </Box>
+        ))}
+        <Typography variant="caption" color={valid ? 'text.secondary' : 'error'}>
+          {t('platform.tenants.defaults.validation')}
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button
+          onClick={() => {
+            onClose()
+            clearDialogError()
+          }}
+        >
+          {t('app.cancel')}
+        </Button>
+        <Button
+          variant="contained"
+          disabled={!valid || changes.length === 0 || saving}
+          data-testid="plan-defaults-save"
+          onClick={() => onSave(changes)}
+        >
+          {saving && <CircularProgress size={16} sx={{ mr: 1 }} />}
+          {t('platform.tenants.defaults.save')}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
 // ── Create/Edit form dialog ─────────────────────────────────────────────────
 
 interface TenantFormDialogProps {
@@ -614,6 +1025,7 @@ function TenantFormDialog({
   const [slug, setSlug] = useState('')
   const [contactName, setContactName] = useState('')
   const [contactEmail, setContactEmail] = useState('')
+  const [createTier, setCreateTier] = useState<LicenseTier>('free')
   const [initializedFor, setInitializedFor] = useState<string | null>(null)
 
   // Re-seed fields when the dialog target changes
@@ -622,6 +1034,7 @@ function TenantFormDialog({
     setSlug(editing?.slug ?? '')
     setContactName(editing?.admin_contact_name ?? '')
     setContactEmail(editing?.admin_contact_email ?? '')
+    setCreateTier('free')
     setInitializedFor(editing?.id ?? '__create__')
   }
 
@@ -659,6 +1072,28 @@ function TenantFormDialog({
           helperText={t('platform.tenants.slugHelp')}
           data-testid="tenant-slug-input"
         />
+        {!editing && (
+          <>
+            <TextField
+              select
+              label={t('platform.tenants.createTier')}
+              value={createTier}
+              onChange={(e) => setCreateTier(e.target.value as LicenseTier)}
+              fullWidth
+              margin="normal"
+              data-testid="tenant-create-tier"
+            >
+              {TIER_ORDER.map((tier) => (
+                <MenuItem key={tier} value={tier}>
+                  {t(`platform.tenants.tierValue.${tier}`)}
+                </MenuItem>
+              ))}
+            </TextField>
+            <Typography variant="caption" color="text.secondary">
+              {t('platform.tenants.createTierNote')}
+            </Typography>
+          </>
+        )}
         <TextField
           label={t('platform.tenants.adminContactName')}
           value={contactName}
@@ -703,6 +1138,7 @@ function TenantFormDialog({
                     slug: slug.trim().toLowerCase(),
                     admin_contact_name: contactName.trim() || null,
                     admin_contact_email: contactEmail.trim() || null,
+                    license_tier: createTier,
                   },
                 })
           }

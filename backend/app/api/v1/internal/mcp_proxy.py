@@ -235,8 +235,19 @@ async def proxy_mcp_tool(
 
                     # Decrypt token
                     logger.info("Decrypting agent JWT...")
+                    from app.core.secret_registry import build_secret_context
+
                     vault = get_vault()
-                    agent_jwt = vault.decrypt(identity.access_token)
+                    agent_jwt = await vault.decrypt_scoped(
+                        identity.access_token,
+                        build_secret_context(
+                            "agent_identities",
+                            "access_token",
+                            identity.id,
+                            identity.tenant_id,
+                        ),
+                        db,
+                    )
                     logger.info("Resolved agent JWT for passthrough session")
                 except Exception as exc:
                     logger.error(

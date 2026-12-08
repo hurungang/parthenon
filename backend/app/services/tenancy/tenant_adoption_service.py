@@ -118,6 +118,11 @@ class TenantAdoptionService:
                     "WHERE t.server_id = s.id AND t.tenant_id IS DISTINCT FROM s.tenant_id"
                 )
             )
+        # Phase 4.7: the re-homed rows' secrets were sealed under the
+        # platform scope (they had no tenant before adoption). Re-protect
+        # them under the adopting tenant's key and AAD binding so the
+        # integration keeps working and the value is tenant-bound.
+        secrets_reprotected = await self._reprotect_adopted_secrets(db, system.id)
         memberships = await self._grant_memberships(db, system)
         # Consistency: the root tenant gets the four default tenant roles
         # too.  NOBODY is force-assigned here — existing users keep their
@@ -134,6 +139,7 @@ class TenantAdoptionService:
             "created": created,
             "backfilled_tables": backfilled,
             "memberships_granted": memberships,
+            "secrets_reprotected": secrets_reprotected,
         }
         await self._audit.record_safe(
             db,
@@ -186,7 +192,16 @@ class TenantAdoptionService:
 
         touched = 0
         for table in Base.metadata.sorted_tables:
-            if table.name in ("tenants", "tenant_audit_events", "platform_settings"):
+            if table.name in (
+                "tenants",
+                "tenant_audit_events",
+                "platform_settings",
+                # Key material is scope-addressed, not tenant-owned by
+                # adoption: the platform-scope key row has NULL tenant_id by
+                # design and must never be re-homed to a tenant.
+                "tenant_data_keys",
+                "key_rotation_runs",
+            ):
                 continue  # not business rows / platform-scoped
             tenant_col = table.columns.get("tenant_id")
             if tenant_col is None or tenant_col.nullable is False:
@@ -202,6 +217,29 @@ class TenantAdoptionService:
             root_tenant_id, touched,
         )
         return touched
+
+    async def _reprotect_adopted_secrets(
+        self, db: AsyncSession, tenant_id: uuid.UUID
+    ) -> dict[str, Any]:
+        """Re-protect adopted secret rows for the adopting tenant (4.7).
+
+        Delegates to the shared secret reprotection walker. Idempotent: a
+        value already bound to ``tenant_id`` is skipped, and a protection
+        failure never aborts adoption (it is counted and logged redacted).
+        """
+        from app.services.security.backfill_service import (
+            reprotect_tenant_secrets,
+        )
+
+        summary = await reprotect_tenant_secrets(db, tenant_id, commit=False)
+        logger.info(
+            "Adoption secret re-protection: tenant=%s converted=%s skipped=%s failed=%s",
+            tenant_id,
+            summary.get("converted"),
+            summary.get("skipped"),
+            summary.get("failed"),
+        )
+        return summary
 
     async def _grant_memberships(self, db: AsyncSession, system: Tenant) -> int:
         """Ensure every existing PlatformUser holds a membership.

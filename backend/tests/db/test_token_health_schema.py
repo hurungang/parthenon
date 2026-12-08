@@ -172,6 +172,33 @@ class TestOrmRoundTrips:
         assert loaded.last_token_refresh_outcome == "success"
         assert loaded.token_health_state == TokenHealthState.healthy
 
+    async def test_builtin_identity_has_no_persisted_health_state(
+        self, db_session: AsyncSession
+    ):
+        """A built_in identity never persists a health state — not even unknown."""
+        from sqlalchemy import select
+
+        from app.db.models.agents import AgentIdentityKind
+
+        identity = AgentIdentity(
+            id=uuid.uuid4(),
+            name="rt-builtin-identity",
+            identity_kind=AgentIdentityKind.built_in,
+            identity_type=AgentIdentityType.realm_user,
+            status=AgentIdentityStatus.active,
+        )
+        db_session.add(identity)
+        await db_session.flush()
+
+        loaded = (
+            await db_session.execute(
+                select(AgentIdentity).where(AgentIdentity.id == identity.id)
+            )
+        ).scalar_one()
+        assert loaded.token_health_state is None
+        assert loaded.token_expires_at is None
+        assert loaded.refresh_token_expires_at is None
+
     async def test_session_health_fields_round_trip(self, db_session: AsyncSession):
         from sqlalchemy import select
 

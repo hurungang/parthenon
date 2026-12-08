@@ -9,7 +9,7 @@ Decision Model Providers generalise the former single "System One Provider" into
 ```mermaid
 flowchart LR
     subgraph CC["Control Center (sole DB owner)"]
-        PCFG["Decision Provider Config Service<br/>(multi-provider CRUD, encrypted credentials)"]
+        PCFG["Decision Provider Config Service<br/>(multi-provider CRUD, protected credentials)"]
         MMGMT["Decision Model Catalogue Service<br/>(per-model enable/disable)"]
         DE["Decision Engine<br/>(resolves per-tool selected model)"]
         GUARD["Guardrail & Budget Enforcement"]
@@ -35,7 +35,7 @@ flowchart LR
 
 ## Key Properties
 
-- **Multi-provider, multi-model** — one provider entity per vendor; each provider holds an encrypted credential (write-only, never returned on read) and a vendor catalogue with per-model enable/disable.
+- **Multi-provider, multi-model** — one provider entity per vendor; each provider holds a reversibly protected credential (tenant-bound envelope, decrypted only in Control Center at call time, returned on read as a configured indicator only) and a vendor catalogue with per-model enable/disable. A base address carrying embedded credentials is rejected or stripped.
 - **Per-tool model selection** — each Decision Tool stores a reference to one enabled Decision Model; deletion of a provider/model is blocked while referenced by any tool.
 - **Full guardrail/budget coverage** — decision evaluations pass the same pre-call checks as regular agent model calls. Decision-provider guardrails reuse `model_guardrail_configurations` with a `config_source` discriminator (`decision_provider`) plus a `decision_provider_id` FK, enforced by the decision pre-call path in Control Center before any vendor call.
 - **Usage & spend reporting** — decision model usage is metered into the same pipeline as regular LLM usage.
@@ -78,7 +78,7 @@ erDiagram
     DECISION_PROVIDER ||--o{ MODEL_GUARDRAIL_CONFIGURATION : "guardrails (config_source = decision_provider)"
 ```
 
-- **Decision Provider** — vendor configuration (provider type, endpoint, encrypted credential). Migrated from the former single-provider configuration via an idempotent one-time Alembic migration.
+- **Decision Provider** — vendor configuration (provider type, endpoint, reversibly protected credential). Migrated from the former single-provider configuration via an idempotent one-time Alembic migration.
 - **Decision Model** — a model within a provider's catalogue; can be individually enabled or disabled.
 - **Decision Tool** — references exactly one enabled decision model; referential integrity prevents deleting models still in use.
 - **Guardrail configuration** — shared `model_guardrail_configurations` store, discriminated by `config_source = decision_provider` and bound to the owning provider.

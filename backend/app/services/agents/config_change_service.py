@@ -127,17 +127,78 @@ class AgentConfigChangeService:
     async def agent_ids_for_skill(
         db: AsyncSession, skill_id: uuid.UUID
     ) -> set[uuid.UUID]:
-        """Agents binding the skill directly OR through their role."""
+        """Agents that can reach the skill directly, through their role, or
+        through a SOP step (direct SOP binding or a role-bound SOP)."""
+        return await AgentConfigChangeService.agent_ids_for_skills(db, [skill_id])
+
+    @staticmethod
+    async def agent_ids_for_skills(
+        db: AsyncSession, skill_ids: Iterable[Any]
+    ) -> set[uuid.UUID]:
+        """Agents that can reach ANY of the given skills.
+
+        Reachability mirrors execution: a direct skill binding, a role grant,
+        or a SOP step (with the SOP bound directly or granted through the
+        role). Over-stamping is deliberate — a missing stamp leaves a stale
+        plan in service, which is the failure this exists to prevent.
+        """
+        from app.db.models.skills import SopStep
+
+        ids = sorted({uuid.UUID(str(skill_id)) for skill_id in skill_ids if skill_id}, key=str)
+        if not ids:
+            return set()
+
+        sop_ids = select(SopStep.sop_id).where(SopStep.skill_id.in_(ids))
         direct = select(AgentTypeSkillBinding.agent_type_id).where(
-            AgentTypeSkillBinding.skill_id == skill_id
+            AgentTypeSkillBinding.skill_id.in_(ids)
         )
         via_role = (
             select(AgentType.id)
             .join(AgentRoleSkill, AgentRoleSkill.role_id == AgentType.role_id)
-            .where(AgentRoleSkill.skill_id == skill_id)
+            .where(AgentRoleSkill.skill_id.in_(ids))
         )
-        rows = (await db.execute(direct.union(via_role))).all()
+        via_bound_sop = select(AgentTypeSopBinding.agent_type_id).where(
+            AgentTypeSopBinding.sop_id.in_(sop_ids)
+        )
+        via_role_sop = (
+            select(AgentType.id)
+            .join(AgentRoleSOP, AgentRoleSOP.role_id == AgentType.role_id)
+            .where(AgentRoleSOP.sop_id.in_(sop_ids))
+        )
+        rows = (
+            await db.execute(
+                direct.union(via_role, via_bound_sop, via_role_sop)
+            )
+        ).all()
         return {row[0] for row in rows}
+
+    @staticmethod
+    async def agent_ids_for_decision_tool(
+        db: AsyncSession, tool_id: uuid.UUID
+    ) -> set[uuid.UUID]:
+        """Agents that can reach a decision tool.
+
+        Decision tools have no ``mcp_tools`` row; a skill binds them through
+        the deterministic virtual uuid5 tool id. Any agent that can reach such
+        a skill is affected by a change to the tool's definition, questions or
+        contract.
+        """
+        from app.db.models.skills import SkillToolBinding
+        from app.services.system_one.decision_tool_service import (
+            decision_tool_virtual_tool_id,
+        )
+
+        virtual_id = decision_tool_virtual_tool_id(tool_id)
+        rows = (
+            await db.execute(
+                select(SkillToolBinding.skill_id).where(
+                    SkillToolBinding.tool_id == virtual_id
+                )
+            )
+        ).all()
+        return await AgentConfigChangeService.agent_ids_for_skills(
+            db, [row[0] for row in rows]
+        )
 
     @staticmethod
     async def agent_ids_for_role(
@@ -153,7 +214,12 @@ class AgentConfigChangeService:
         db: AsyncSession, data_type_id: uuid.UUID
     ) -> set[uuid.UUID]:
         """Agents using the data type as input/output, or using a PARENT that
-        references it as a child (one level — the product's nesting limit)."""
+        references it as a child (one level — the product's nesting limit).
+
+        Also fans out through DECISION TOOLS that reference the type: an agent
+        bound to a skill whose decision tool consumes this type is affected
+        even though the agent itself never references the type.
+        """
         affected: set[uuid.UUID] = {data_type_id}
         parent_rows = (
             await db.execute(select(AgentDataType.id, AgentDataType.fields))
@@ -182,7 +248,26 @@ class AgentConfigChangeService:
                 )
             )
         ).all()
-        return {row[0] for row in rows}
+        affected_agents: set[uuid.UUID] = {row[0] for row in rows}
+
+        from app.db.models.decision_tools import DecisionTool
+
+        tool_rows = (
+            await db.execute(
+                select(DecisionTool.id).where(
+                    or_(
+                        DecisionTool.input_data_type_id.in_(affected),
+                        # Legacy reference: kept protected until removed.
+                        DecisionTool.output_data_type_id.in_(affected),
+                    )
+                )
+            )
+        ).all()
+        for (tool_id,) in tool_rows:
+            affected_agents |= await AgentConfigChangeService.agent_ids_for_decision_tool(
+                db, tool_id
+            )
+        return affected_agents
 
     # ── Convenience markers ────────────────────────────────────────────────
 
@@ -204,4 +289,13 @@ class AgentConfigChangeService:
     ) -> int:
         return await cls.mark_agents(
             db, await cls.agent_ids_for_data_type(db, data_type_id)
+        )
+
+    @classmethod
+    async def mark_decision_tool_changed(
+        cls, db: AsyncSession, tool_id: uuid.UUID
+    ) -> int:
+        """Stamp every agent that reaches the decision tool (skill/role/SOP)."""
+        return await cls.mark_agents(
+            db, await cls.agent_ids_for_decision_tool(db, tool_id)
         )

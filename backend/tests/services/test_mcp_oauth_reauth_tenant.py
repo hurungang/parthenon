@@ -113,6 +113,8 @@ def _oauth2_session(
     s.is_default = is_default
     s.oauth_expires_at = expires_at
     s.encrypted_credentials = "old-encrypted-blob"
+    s.encrypted_oauth_client_secret = None
+    s.oauth_metadata = None
     return s
 
 
@@ -128,6 +130,7 @@ async def test_reauth_updates_existing_session_in_place():
     server.id = uuid.uuid4()
     server.base_url = "http://mcp.example.com"
     server.oauth_config = None
+    server.tenant_id = None
 
     existing = _oauth2_session(is_default=True)
     db = _make_db(server, execute_results=[_result(scalar=existing)])
@@ -158,6 +161,13 @@ async def test_reauth_updates_existing_session_in_place():
     assert existing.oauth_refresh_expires_at is not None
     assert existing.identity_binding == {"mcp_session_id": "fresh-upstream-id"}
     assert existing.is_active is True
+    # The client secret moved to the protected column; the blob is non-secret.
+    assert existing.encrypted_oauth_client_secret == "encrypted-blob"
+    assert existing.oauth_metadata == {
+        "token_url": "https://auth.example.com/token",
+        "client_id": "cb-client",
+    }
+    assert "client_secret" not in existing.oauth_metadata
     # No duplicate row created
     db.add.assert_not_called()
     # State consumed
@@ -174,6 +184,8 @@ async def test_reauth_flow_stores_reauth_session_id_in_state():
         "token_url": "https://auth.example.com/token",
         "client_id": "static-client",
     }
+    server.encrypted_oauth_client_secret = None
+    server.tenant_id = None
     db = AsyncMock()
     db.get = AsyncMock(return_value=server)
 
@@ -196,6 +208,7 @@ async def test_reauth_cross_tenant_session_id_creates_new_session():
     server.id = uuid.uuid4()
     server.base_url = "http://mcp.example.com"
     server.oauth_config = None
+    server.tenant_id = None
 
     foreign_session = _oauth2_session()
     # execute #1: reauth lookup → None (cross-tenant miss)
@@ -233,6 +246,7 @@ async def test_new_session_supersedes_old_oauth_sessions_and_migrates_bindings()
     server.id = uuid.uuid4()
     server.base_url = "http://mcp.example.com"
     server.oauth_config = None
+    server.tenant_id = None
 
     old_default = _oauth2_session(is_default=True)
     old_other = _oauth2_session(is_default=False)
@@ -284,6 +298,7 @@ async def test_expired_token_refresh_updates_credentials_used_by_tool_call():
 
     mock_server = MagicMock()
     mock_server.base_url = "http://mcp-server"
+    mock_server.tenant_id = None
 
     session = MagicMock()
     session.id = uuid.uuid4()
@@ -313,11 +328,12 @@ async def test_expired_token_refresh_updates_credentials_used_by_tool_call():
         return True
 
     vault = MagicMock()
-    vault.decrypt = MagicMock(
-        side_effect=lambda blob: '{"access_token": "%s"}' % (
-            "stale-token" if blob == "stale-blob" else "fresh-token"
+    vault.decrypt_scoped = AsyncMock(
+        side_effect=lambda value, context, db: '{"access_token": "%s"}' % (
+            "stale-token" if value == "stale-blob" else "fresh-token"
         )
     )
+    vault.encrypt_scoped = AsyncMock(return_value="fresh-blob")
 
     captured_headers = {}
 
@@ -331,7 +347,7 @@ async def test_expired_token_refresh_updates_credentials_used_by_tool_call():
 
     with patch("app.services.mcp.oauth_refresh.OAuthRefreshService.check_and_refresh_if_needed",
                _fake_refresh), \
-         patch("app.services.mcp.proxy.get_vault", return_value=vault), \
+         patch("app.core.credential_vault.get_vault", return_value=vault), \
          patch("httpx.AsyncClient") as client_cls:
         mock_http = AsyncMock()
         mock_http.post = AsyncMock(side_effect=_post)

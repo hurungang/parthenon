@@ -560,6 +560,143 @@ Run `alembic downgrade` back through `c9d0e1f2a3b4` and `b8c9d0e1f2a3` **only if
 
 ---
 
+## Change-Specific Rollback: Tenant Secret Encryption
+
+Use this section when rolling back the **encrypt-tenant-secrets** deployment. Rollback is **phase-dependent**: rolling back code is not the same as rolling back data. Execute Steps 1–2 of the general procedure above first, then the phase that matches how far the rollout progressed.
+
+### Trigger Conditions
+
+Initiate this rollback if any of the following occur after deploying this change:
+
+- Control Center refuses to start on key validation (absent, placeholder, weak, or production-mode key) — fix the key first; this is usually configuration, not a code defect
+- Sustained decryption, unwrap, or binding (AAD) failures after a deploy, clustered per tenant (key scope / restore mismatch) or platform-wide (key configuration)
+- The backfill run reports repeated decryption errors that do not clear on resume
+- The audit never reaches a clean state: legacy or plaintext-suspect counts stop falling or rise during backfill
+
+### Step K1 — Decide whether rollback is even appropriate
+
+- **Before the first envelope write:** code rollback is clean and safe; proceed to Step K2.
+- **After the first envelope write:** fix forward is the correct response to a code defect. Rolling back the build makes every already-converted value unreadable. Proceed to Step K3 only if fix-forward is impossible.
+
+### Step K2 — Code-only / additive-schema rollback (before any envelope write)
+
+1. Redeploy the previous Control Center image. Agent Runtime and Communication Hub were never changed.
+2. The additive migration may be downgraded **only** while no envelope has been written and no rotation run exists; the downgrade removes only what was added. Otherwise leave the schema in place — old code ignores the new tables and columns.
+3. Confirm with the audit that the estate is still legacy/plaintext only.
+
+**Completion condition:** Previous image healthy; `alembic current` at the recorded pre-change head (if downgraded); audit shows no envelopes; protected reads succeed.
+
+### Step K3 — After the first envelope write (practical point of no return)
+
+The previous build **cannot read** any value already written or upgraded as an envelope; reads fail closed with no plaintext fallback.
+
+Options, in order of preference:
+
+1. **Fix forward** — redeploy the current build.
+2. **Restore the pre-change database backup together with the exact key generation** that was active at that backup. This loses all data written since the backup and must be agreed before use. A backup is only readable with the master key that was active when it was taken.
+3. **Re-enter affected credentials** by their owners where the set is small and identifiable (MCP servers/sessions, model and decision providers, identity providers, notification channels) and re-authorize agents.
+
+Do **not** "downgrade" the data by re-writing envelopes as plaintext or legacy ciphertext, and do **not** drop the data-key tables while envelopes exist — that removes the only wrapped keys and makes the values unrecoverable even with the external key.
+
+### Step K4 — After legacy support is retired (later release)
+
+Rolling back to a pre-change build is **not possible** without restoring both the pre-change database and the matching key history. Converted plaintext no longer exists anywhere, so it cannot be regenerated.
+
+### If the external key is lost
+
+- Loss of the master key makes every envelope-protected secret **unrecoverable by design** — this is the documented security property, not a defect.
+- Restore the key from custody first. If custody genuinely has no copy, each tenant must re-enter its credentials and agents must re-authorize.
+- Never substitute a placeholder key, attempt brute force, or disable validation to "get running".
+
+### Rollback Guardrails
+
+- Do NOT rotate or replace `CREDENTIAL_VAULT_KEY` outside the recorded rotation procedure — an un-rotated replacement makes every protected value unreadable.
+- Do NOT place key material on Agent Runtime or Communication Hub during an incident — the boundary does not relax.
+- Do NOT co-locate the key with a database backup, a container image, or a committed values file.
+- Do NOT declare rollback complete until the audit is clean and the first MCP tool call, model call, and OIDC sign-in after restart succeed.
+
+---
+
+## Change-Specific Rollback: Built-in Agent Identities
+
+Use this section when rolling back the **builtin-agent-identities** deployment. The common rollback is **code-only** — the schema is designed to tolerate the previous build. Execute Steps 1–2 of the general procedure above first.
+
+### Trigger Conditions
+
+Initiate this rollback if any of the following occur after deploying this change:
+
+- Identity list or tenant usage reads return 500 with a missing-column error (usually an unapplied migration — verify first)
+- Built-in identity creation is offered where the credential declaration should have refused it
+- Quota enforcement on the built-in dimension misbehaves at scale
+
+### Step B1 — Code-only rollback (preferred, always safe)
+
+1. Redeploy the previous Control Center and Web UI images.
+2. Leave the migration applied. The discriminator and credential-declaration columns are non-null with server defaults so old inserts still succeed; the licence column is nullable and unread; the extra quota enum value is an unknown value the old code never selects or writes.
+3. Old code cannot create built-in identities, so the population cannot grow during the rollback window.
+
+**Completion condition:** Previous images healthy; identity list and tenant usage load; no identity reports a phantom token failure.
+
+### Step B2 — Full schema downgrade (only with a full code rollback, after handling new data)
+
+Before downgrading, resolve the data written under the new semantics — the downgrade does not do it for you:
+
+1. **Built-in identities must be resolved first.** Dropping the discriminator erases the only marker: every built-in row becomes indistinguishable from a provider-backed principal and the old UI will present phantom token failures and re-authentication prompts that can never succeed. Delete unreferenced built-in identities; delete is **blocked while any agent type references one**, so re-point those agent types to a provider-backed identity first, or retire the row and delete it after unlinking.
+2. **Export credential declarations** (session id, auth type, declared requirement, tool overrides). Dropping the column loses any session declared `none` and any tool-level override; on a later re-upgrade those declarations must be re-entered by hand.
+3. **Quota usage rows:** none are written by this change (the dimension is derived live) — confirm rather than assume.
+4. Run `alembic downgrade` to the recorded pre-change revision (this also steps back through the later secret-encryption and licensing revisions) and redeploy the previous images (CC → AR → CH).
+
+**Completion condition:** `alembic current` at the recorded pre-change head; no built-in identity rows remain; identity list and tenant usage load.
+
+### What is genuinely one-way
+
+- **The `builtin_agent_identities` enum value cannot be removed** — PostgreSQL has no `DROP VALUE`; the downgrade for that statement is a **no-op** by design. After a rollback the value remains unused and ignored by the old code. Do **not** attempt a type swap to strip it — that rewrites a column referenced by live data.
+- **The discriminator's information is not recoverable** once the column is dropped. Rolling the schema back is only safe when no built-in identity needs to survive.
+- The built-in identity **licence value** is data, not schema: a downgrade does not reverse the tier defaults nor restore earlier per-tenant values (see License Tier Defaults below).
+
+### Rollback Guardrails
+
+- Do NOT downgrade while built-in identities are still referenced by agent types.
+- Do NOT attempt a `CREATE TYPE … / ALTER TABLE … USING …` swap for the enum value.
+- Do NOT grant Agent Runtime or Communication Hub database access during rollback.
+
+---
+
+## Change-Specific Rollback: License Tier Defaults
+
+Use this section when rolling back the **license-tier-defaults** deployment. Execute Steps 1–2 of the general procedure above first.
+
+### Trigger Conditions
+
+Initiate this rollback if any of the following occur after deploying this change:
+
+- Platform console fails to load licence dialogs or tier defaults (usually an unapplied migration or a frontend/backend version mismatch)
+- Tenant creation or licence assignment fails because tier defaults cannot be read
+- Limits resolved from defaults are materially wrong for the business and must be corrected immediately
+
+### Step L1 — Code-only rollback (schema kept)
+
+1. Redeploy the previous Control Center and Web UI images together. The tier-defaults table may remain — the previous code does not read it and continues to use its built-in constants.
+2. Correct any wrong limits through the platform tenants console instead of reverting data where possible; adjusting a licence is a normal, auditable operation.
+
+**Completion condition:** Previous images healthy; tenant list, licence dialog and tenant creation work.
+
+### Step L2 — Schema rollback (rarely appropriate)
+
+> **Warning — not a data reversal.** Dropping the tier-defaults table permanently loses the editable per-tier defaults; the platform falls back to built-in application constants. The alignment revision's downgrade is a deliberate **no-op** — the previous, lower limits are not recorded anywhere, so limits raised by the rollout stay raised.
+
+If a full schema rollback is genuinely required, run `alembic downgrade` to the recorded pre-change revision (stepping back through the later revisions in reverse order), then redeploy the previous images. Re-apply any deliberate `0` built-in identity limits that the alignment raised, using the pre-flight export.
+
+**Completion condition:** `alembic current` at the recorded pre-change head; platform console works at previous versions; effective limits match the agreed values.
+
+### Rollback Guardrails
+
+- Do NOT assume the downgrade lowers tenant limits — it cannot.
+- Do NOT drop the tier-defaults table to "reset" pricing or quotas; edit the defaults or the licences instead.
+- Do NOT roll the Web UI back without Control Center (the console derives presets from the API).
+
+---
+
 ## Persistent Activity State and Resumable Turns
 
 This change has its own focused file: [rollback-conversational-durability.md](rollback-conversational-durability.md) (code-only rollback first, in-flight paused-turn handling, destructive schema rollback in AR → CH → CC stop order, and the guardrail that the resume index is never hand-deleted).

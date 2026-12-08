@@ -40,6 +40,7 @@ class NotificationService:
     """
 
     def __init__(self, session: AsyncSession) -> None:
+        self._db = session
         self._repo = NotificationRepository(session)
         self._tracker = DeliveryTracker(self._repo)
         self._vault = get_vault()
@@ -117,7 +118,7 @@ class NotificationService:
                     continue
 
                 # Load and decrypt channel auth/config properties
-                properties = await self._load_decrypted_properties(channel.id)
+                properties = await self._load_decrypted_properties(channel)
 
                 # Get recipient data from the mapping (group-specific)
                 recipient_props = mapping.recipient_properties or {}
@@ -199,7 +200,7 @@ class NotificationService:
         if channel is None:
             return ChannelDeliveryResult(success=False, error="Channel not found")
 
-        properties = await self._load_decrypted_properties(channel_id)
+        properties = await self._load_decrypted_properties(channel)
         # Override recipient for test
         if channel.channel_type in (ChannelType.SMTP, ChannelType.SENDGRID, ChannelType.RESEND):
             properties = {**properties, "test_recipient": test_recipient}
@@ -212,18 +213,30 @@ class NotificationService:
             recipients=[test_recipient],
         )
 
-    async def _load_decrypted_properties(self, channel_id: uuid.UUID) -> dict[str, str]:
-        """Load and decrypt all properties for a channel."""
-        props = await self._repo.get_channel_properties(channel_id)
+    async def _load_decrypted_properties(self, channel) -> dict[str, str]:
+        """Load and decrypt all properties for a channel at delivery time."""
+        from app.core.secret_registry import build_secret_context
+
+        props = await self._repo.get_channel_properties(channel.id)
         decrypted: dict[str, str] = {}
+        tenant_id = getattr(channel, "tenant_id", None)
         for prop in props:
             try:
-                decrypted[prop.key] = self._vault.decrypt(prop.encrypted_value)
+                decrypted[prop.key] = await self._vault.decrypt_scoped(
+                    prop.encrypted_value,
+                    build_secret_context(
+                        "channel_properties",
+                        "encrypted_value",
+                        prop.id,
+                        tenant_id,
+                    ),
+                    self._db,
+                )
             except Exception as exc:
                 logger.error(
                     "Failed to decrypt property '%s' for channel %s: %s",
                     prop.key,
-                    channel_id,
+                    channel.id,
                     exc,
                 )
                 decrypted[prop.key] = ""

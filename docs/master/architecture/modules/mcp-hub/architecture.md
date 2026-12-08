@@ -14,7 +14,7 @@ flowchart TB
     SK[Skill Bindings + Permission Grants<br/>same-tenant containment]
     SCH[Scheduler<br/>tenant bound at creation + dispatch]
     EXT[External MCP Servers]
-    CS[Credential Store<br/>AES-256, decrypt at call time]
+    CS[Credential Store<br/>tenant-bound envelopes · decrypt in CC at call time]
 
     TEN --> REG
     REG --> TS --> TN
@@ -64,6 +64,25 @@ flowchart LR
     FE -->|health per category| CC
 ```
 
+## OAuth Credentials & Protected Secrets
+
+MCP server OAuth settings and MCP session authorisation metadata are **secret-bearing**. A confidential client secret is stored only as a tenant-bound protected envelope — never beside the endpoint URL and client identifier in clear text — and session credential blobs use the same envelope format. Decryption happens in Control Center only, at call time, for one outbound request; the vault interface is unchanged, but its tenant scope is mandatory and resolves from the signed internal tenant context.
+
+- **Configured indicator only** — a server's or session's OAuth configuration is returned as non-secret parameters plus a configured / not-configured indicator. A newly supplied or rotated secret is never echoed back, and a save that leaves the secret field blank does not blank the stored value.
+- **No plaintext during authorisation** — the session authorisation flow never persists a client secret in plaintext, and a provider base address that carries embedded credentials is rejected or stripped rather than stored as an unprotected duplicate.
+- **Transport stays blind** — Communication Hub relays the proxied call and transports the result; it receives, holds and forwards no client secret and no stored envelope. Agents receive neither.
+
+```mermaid
+flowchart LR
+    ADM["MCP server or session config<br/>secret supplied once"] --> CC["Control Center<br/>credential vault"]
+    CC --> ENV[("OAuth config row<br/>envelope · configured indicator")]
+    CC --> PROXY["MCP proxy<br/>decrypt at call time"]
+    CH["Communication Hub<br/>transport only"] -->|"signed internal call"| PROXY
+    PROXY -->|"resolved credential, one call"| EXT["External MCP server"]
+```
+
+See [Secret Protection & Key Custody](../../security/secret-protection.md).
+
 ## Tool Execution Chain
 
-Tool invocation follows the existing Skill Engine → MCP Hub → External MCP Server chain, with the calling tenant's context carried end to end on signed internal headers. Session types (named encrypted-credential sessions vs. passthrough agent-JWT) are unchanged; identity tokens are resolved by Control Center within the tenant's scope only. See [Tool Execution](../tool-execution.md) for the call sequences.
+Tool invocation follows the existing Skill Engine → MCP Hub → External MCP Server chain, with the calling tenant's context carried end to end on signed internal headers. Session types (named protected-credential sessions vs. passthrough agent-JWT) are unchanged; identity tokens are resolved by Control Center within the tenant's scope only. See [Tool Execution](../tool-execution.md) for the call sequences.

@@ -33,6 +33,7 @@ Every tenant uses **only its own identity provider**. There is no shared provide
 ### Sealed Data Plane
 
 - **Everything is tenant-owned**: roles, agents, agent identities, MCP servers and sessions, skills, SOPs, schedules, data types, saved data, outputs, conversations, execution logs, notifications, and API keys each belong to exactly one tenant and are filtered strictly by the session's tenant in every list, search, query, and action. Lookups match the exact tenant only — never "shared" or tenant-less rows.
+- **Tenant-bound secrets**: every stored tenant credential is readable only for the tenant and record that own it; a value copied to another tenant, record, or field does not decrypt, so cross-tenant use is impossible by construction (see [Secret Protection](secret-protection.md)).
 - **Per-tenant naming everywhere**: entity names and slugs — including MCP server slugs and agent-type slugs — are unique per tenant, not platform-wide. Two tenants can both register a server named "supabase"; each tenant's references resolve to its own server.
 - **Per-tenant tool namespaces**: tool names are resolved within the calling tenant's context. Identical tool names can coexist across tenants; an agent from tenant A can never list or invoke a tool registered by tenant B. Permission grants on tools and skills are enforced within the granting tenant only.
 - **Tenant-bound agents and chat**: agent sessions (including WebSocket chat) are bound to their tenant at creation. Users of one workspace can never reach another workspace's data, MCP servers (identical slugs are fine — each resolves per tenant), or decision tools.
@@ -63,9 +64,9 @@ Persisting and resuming in-flight conversational work does not widen any boundar
 
 Decision tools are per-tenant by definition — a tenant's decision tools are visible and usable only within that tenant:
 
-- **Readiness validation**: a decision tool can only be enabled once both its input and output data types are defined (both are required).
-- **Questions are auto-derived** from the tool's output data type — no manual question authoring.
-- **State is auto-mapped** from the input data type by default; advanced mapping remains optional for special cases.
+- **Readiness validation**: a decision tool can only be enabled once its input data type is defined and its answer contract — derived from its questions — is non-empty.
+- **Contract, not output binding**: the returned shape is derived from the tool's questions; an older output data type only seeds the contract for tools created without questions (see [Decision Tools](decision-tools.md)).
+- **Tenant-scoped inputs**: a decision tool consumes an input data type from its own tenant, and namesakes in two tenants never resolve across the boundary.
 
 ### Third-Party Clients
 
@@ -82,6 +83,7 @@ Existing tenant-less (NULL-tenant) shared rows — data types, seeded skills, sc
 - Permission grants on tools and skills authorize only within the granting tenant.
 - Internal endpoints reject (fail closed) requests without a valid signed tenant binding; no data-plane path resolves records across tenants.
 - `query_result`, `save_data`, and `get_data` operate strictly within the calling tenant; identical names across tenants never leak records.
+- A stored tenant secret is readable only for its owning tenant and record; a cross-tenant or cross-record read fails and is recorded as a security event, and a value moved between tenants does not decrypt.
 - Each tenant's notifications go to that tenant's own recipient group; no global/shared slot exists.
 - A tenant user cannot see or reference another tenant's (or the root tenant's) data types, skills, or jobs; scheduled jobs always execute in their owning tenant's context.
 - Agent and chat sessions are tenant-bound; one workspace's users can never reach another workspace's data, MCP servers, or decision tools.

@@ -24,7 +24,7 @@ async def generate_workflow_text(*, model_id: str, system_prompt: str, user_prom
     model_layer = ModelBindingLayer()
     try:
         model_config = await model_layer.resolve_model_config(model_id, db)
-        config_dict = model_layer.build_completion_context(model_config)
+        config_dict = await model_layer.build_completion_context(model_config, db)
         response = await model_layer.complete_from_context(
             model_id=model_id,
             model_config_dict=config_dict,

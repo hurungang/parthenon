@@ -80,6 +80,34 @@ erDiagram
         datetime created_at
         datetime updated_at
     }
+    TenantDataKey {
+        uuid id
+        uuid tenant_id "null = platform scope (pre-adoption / tenancy-off rows)"
+        enum scope "tenant | platform"
+        int key_version
+        string external_key_generation
+        string wrapped_key_material "wrapped only; the external key never enters the database"
+        enum status "active | rotating | retired"
+        datetime created_at
+        datetime activated_at
+        datetime last_rotated_at
+        datetime retired_at
+    }
+    KeyRotationRun {
+        uuid id
+        uuid tenant_id "null = platform-wide run"
+        uuid data_key_id "null for a platform key re-wrap"
+        enum scope "platform_key | tenant_data_key"
+        enum status "queued | running | completed | failed | cancelled"
+        int total_records
+        int processed_records
+        int failed_records
+        boolean is_dry_run
+        string resume_cursor
+        string last_error
+        datetime started_at
+        datetime completed_at
+    }
 
     Tenant ||--o{ TenantUserMembership : "grants membership in"
     PlatformUser ||--o{ TenantUserMembership : "joins tenants via"
@@ -87,10 +115,15 @@ erDiagram
     TenantUserMembership ||--o{ TenantInvitation : "sends invitations"
     Tenant ||--o{ TenantAuditEvent : "records audit events for"
     Tenant ||--o{ TenantSetting : "owns configuration for"
+    Tenant ||--o{ TenantDataKey : "wraps its secrets under (platform scope has no tenant)"
+    Tenant ||--o{ KeyRotationRun : "requests (platform-wide runs have none)"
+    TenantDataKey ||--o{ KeyRotationRun : "is renewed by"
     PlatformSetting ||..o{ Tenant : "governs tenancy mode for"
 ```
 
-**Sources**: `backend/app/db/models/tenant.py`, `backend/app/db/models/tenant_membership.py`, `backend/app/db/models/tenant_invitation.py`, `backend/app/db/models/tenant_audit_event.py`, `backend/app/db/models/platform_setting.py`, `backend/app/db/models/tenant_setting.py`, `backend/app/db/models/platform_user.py`
+**Sources**: `backend/app/db/models/tenant.py`, `backend/app/db/models/tenant_membership.py`, `backend/app/db/models/tenant_invitation.py`, `backend/app/db/models/tenant_audit_event.py`, `backend/app/db/models/platform_setting.py`, `backend/app/db/models/tenant_setting.py`, `backend/app/db/models/platform_user.py`, `backend/app/db/models/tenant_data_key.py`, `backend/app/db/models/key_rotation_run.py`
+
+**Tenant-owned secret keys:** every tenant owns **exactly one active wrapped data key**; a single extra `platform`-scope key (no tenant) protects rows that carry no tenant assignment (pre-adoption and tenancy-disabled data). Only the wrapped key is stored — the operator-held external key stays outside the database — and superseded keys become `retired`, never deleted, so ciphertext from an older generation keeps decrypting. `KeyRotationRun` is the operator-visible progress record for a renewal: a `platform_key` run re-wraps the stored data-key rows (no data movement) and a `tenant_data_key` run re-encrypts that tenant's secrets in resumable batches; at most one run is `running` per scope. **Tenant creation/adoption re-protects adopted secrets** under the adopting tenant's key generation and binding, so adopted integrations keep working and become tenant-bound. Canonical entity descriptions: [Security module](../security/entities.md).
 
 **Two configuration stores:** `PlatformSetting` is **tenant-agnostic** (globally unique by key, e.g. `multi_tenancy_enabled`); `TenantSetting` is **tenant-scoped** (one row per tenant + key, so different tenants may hold different values for the same key). Tenant settings are always read and written within the session tenant only, and are removed with their tenant.
 
@@ -123,7 +156,7 @@ erDiagram
 
 | Entity | Description | Source |
 |---|---|---|
-| `Tenant` | Organization workspace; `name` is the editable unique alias, `slug` the immutable address; exactly one tenant has `is_root_tenant = true` (the root tenant, workspace `root`); `admin_contact_role` is the JIT default role granted to the first admin | `backend/app/db/models/tenant.py` |
+| `Tenant` | Organization workspace; `name` is the editable unique alias, `slug` the immutable address; exactly one tenant has `is_root_tenant = true` (the root tenant, workspace `root`); `admin_contact_role` is the JIT default role granted to the first admin. Owns the memberships, invitations, audit trail, per-tenant settings, **its wrapped data key and rotation runs**, and **exactly one active license seeded from its plan tier at creation** | `backend/app/db/models/tenant.py` |
 | `TenantUserMembership` | A user's presence in a tenant with a tenant-scoped role; `is_root` marks the immutable owner (one per tenant, at most one owned tenant per user, root implies all tenant permissions, alterations rejected and audited) | `backend/app/db/models/tenant_membership.py` |
 | `TenantInvitation` | Pending user onboarding into a tenant; carries target tenant role, single-use flag, and expiry | `backend/app/db/models/tenant_invitation.py` |
 | `TenantAuditEvent` | Tenant-attributed audit trail for lifecycle, registration, root-protection, licensing, and quota events; platform-level events attribute to the root tenant | `backend/app/db/models/tenant_audit_event.py` |
@@ -132,5 +165,7 @@ erDiagram
 | `PlatformUser` | Tenant-agnostic real-world person; tenant presence via memberships; platform-issued email + password credential for self-serve accounts | `backend/app/db/models/platform_user.py` |
 
 **Self-serve registration:** one all-or-nothing action creates `PlatformUser` + `Tenant` + the creator's root `TenantUserMembership` (`is_root = true`), then lands the root user in guided onboarding; a user who already owns a tenant is blocked (one owned tenant per user).
+
+**Licensing at provisioning:** creating a tenant also seeds **one active `TenantLicense`** from the chosen tier's plan defaults (`LicenseTierDefault`, default tier `free`), so limits are explicit and editable from day one. The license entity and its resolution order (**license override → tier default**) are documented in the [Licensing & Quota module](../licensing/entities.md); plan-default edits are audited as platform events attributed to the root tenant.
 
 **Software 3.0 script-framework tables:** `script_definitions`, `script_versions`, `verification_runs`, `fallback_events`, `repair_attempts`, `script_execution_records`, `llm_mock_recordings`, `optimized_implementation_plans`, `optimization_live_tests`, and `conversation_turn_resumes` all follow the platform `tenant_id` FK pattern (`SET NULL` on tenant delete), keeping registry, execution, live-test, and resume data tenant-scoped while never blocking tenant deletion.

@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Token Refresh Service is a background service that keeps agent access tokens valid without requiring administrator intervention. It monitors refresh-token expiry in the Token Store and proactively refreshes access tokens against the `ai_agents` realm using stored refresh tokens, before the access token expires. If a refresh token has itself expired, the credential is classified as expired and that status is surfaced in the management UI.
+The Token Refresh Service is a background service that keeps agent access tokens valid without requiring administrator intervention. It monitors refresh-token expiry in the Token Store and proactively refreshes access tokens against the `ai_agents` realm using stored refresh tokens, before the access token expires. If a refresh token has itself expired, the credential is classified as expired and that status is surfaced in the management UI. Access, refresh, and secondary refresh-token copies are stored as tenant-bound protected envelopes, refreshed in place, and decrypted only inside Control Center — no token value is ever returned to a client, an agent prompt, or a log.
 
 ## Component Architecture
 
@@ -90,6 +90,8 @@ The **refresh token** is the credential whose expiry determines health, because 
 | `expired` | Refresh token no longer usable, or last refresh failed unrecoverably | Execution **blocked** at the Communication Hub preflight gate. An expired access token alone is not `expired` while refresh remains possible |
 
 For MCP sessions, `requires_reauth = true` always maps to `expired`. When a session has no recorded refresh-token expiry, `oauth_expires_at` is the fallback. For identities with no refresh token, `token_expires_at` is the fallback. When a provider reports **no refresh-token expiry**, the credential is treated as having no known expiry (`healthy`, not falsely expired). An `expiring-within-7-days` credential warrants an admin refresh or re-authentication before the refresh token lapses.
+
+**Identities with no token are not applicable.** Built-in agent identities carry no access or refresh token, so they are never classified, never enter the `healthy` / `expiring-within-7-days` / `expired` table, never appear as preflight credential targets, and produce no token-health counts, warnings, remediation actions or audit rows. There is no refresh, re-authentication or status-surfacing duty for them, and the "no refresh token → fall back to access-token expiry" rule applies only to provider-backed identities (see [Identity](identity.md#agent-identity-kinds)).
 
 ```mermaid
 flowchart LR

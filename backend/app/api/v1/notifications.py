@@ -47,7 +47,26 @@ def _slugify(name: str) -> str:
     return slug[:100]
 
 
-def _enrich_channel_with_values(channel: NotificationChannel) -> dict:
+def _channel_tenant_id(channel: NotificationChannel) -> uuid.UUID | None:
+    """Protection scope for channel properties (the owning channel's tenant)."""
+    return getattr(channel, "tenant_id", None)
+
+
+def _property_context(channel: NotificationChannel, property_id: uuid.UUID):
+    """AAD context for ``channel_properties.encrypted_value`` bound to the row."""
+    from app.core.secret_registry import build_secret_context
+
+    return build_secret_context(
+        "channel_properties",
+        "encrypted_value",
+        property_id,
+        _channel_tenant_id(channel),
+    )
+
+
+async def _enrich_channel_with_values(
+    channel: NotificationChannel, db
+) -> dict:
     """Convert channel to dict and populate non-secret property values for editing.
     
     Secret properties (is_secret=True) will have value=None.
@@ -68,15 +87,24 @@ def _enrich_channel_with_values(channel: NotificationChannel) -> dict:
     }
     
     # Process properties - decrypt non-secret ones
+    from app.core.api_masking import configured_indicator
+
     for prop in channel.properties:
+        value = None
+        if not prop.is_secret:
+            value = await vault.decrypt_scoped(
+                prop.encrypted_value, _property_context(channel, prop.id), db
+            )
         prop_dict = {
             "id": str(prop.id),
             "key": prop.key,
             "is_secret": prop.is_secret,
-            "value": None if prop.is_secret else vault.decrypt(prop.encrypted_value)
+            "value": value,
+            # Secret properties surface *configured*, never a value.
+            "has_value": configured_indicator(prop.encrypted_value),
         }
         result["properties"].append(prop_dict)
-    
+
     return result
 
 
@@ -93,7 +121,7 @@ async def list_channels(
     """List all notification channels with non-secret property values populated."""
     repo = NotificationRepository(db)
     channels = await repo.list_channels(limit=limit, offset=offset)
-    return [_enrich_channel_with_values(ch) for ch in channels]
+    return [await _enrich_channel_with_values(ch, db) for ch in channels]
 
 
 @NotificationRouter.post(
@@ -118,11 +146,19 @@ async def create_channel(
     )
 
     for prop in body.properties:
-        encrypted = vault.encrypt(prop.value)
-        await repo.set_channel_property(channel.id, prop.key, encrypted, prop.is_secret)
+        if prop.value is None:
+            # Nothing to store on create — a secret must be supplied once.
+            continue
+        prop_id = uuid.uuid4()
+        encrypted = await vault.encrypt_scoped(
+            prop.value, _property_context(channel, prop_id), db
+        )
+        await repo.set_channel_property(
+            channel.id, prop.key, encrypted, prop.is_secret, property_id=prop_id
+        )
 
     channel = await repo.get_channel(channel.id)
-    return _enrich_channel_with_values(channel)
+    return await _enrich_channel_with_values(channel, db)
 
 
 @NotificationRouter.get("/channels/{channel_id}", response_model=NotificationChannelRead)
@@ -136,7 +172,7 @@ async def get_channel(
     channel = await repo.get_channel(channel_id)
     if not channel:
         raise HTTPException(status_code=404, detail="Notification channel not found")
-    return _enrich_channel_with_values(channel)
+    return await _enrich_channel_with_values(channel, db)
 
 
 @NotificationRouter.put("/channels/{channel_id}", response_model=NotificationChannelRead)
@@ -156,13 +192,35 @@ async def update_channel(
         raise HTTPException(status_code=404, detail="Notification channel not found")
 
     if body.properties is not None:
-        await repo.delete_channel_properties(channel_id)
+        existing = {
+            prop.key: prop
+            for prop in await repo.get_channel_properties(channel_id)
+        }
+        submitted_keys: set[str] = set()
         for prop in body.properties:
-            encrypted = vault.encrypt(prop.value)
-            await repo.set_channel_property(channel.id, prop.key, encrypted, prop.is_secret)
+            submitted_keys.add(prop.key)
+            existing_prop = existing.get(prop.key)
+            if prop.value is None:
+                # "omit means unchanged": a missing value preserves the stored
+                # secret instead of blanking it.
+                continue
+            # Re-encrypt bound to the EXISTING row id when updating, so the
+            # AAD binding matches the persisted row.
+            prop_id = existing_prop.id if existing_prop is not None else uuid.uuid4()
+            encrypted = await vault.encrypt_scoped(
+                prop.value, _property_context(channel, prop_id), db
+            )
+            await repo.set_channel_property(
+                channel.id, prop.key, encrypted, prop.is_secret, property_id=prop_id
+            )
+        # Remove properties no longer present in the submitted set.
+        for key, existing_prop in existing.items():
+            if key not in submitted_keys:
+                await db.delete(existing_prop)
+        await db.flush()
 
     channel = await repo.get_channel(channel.id)
-    return _enrich_channel_with_values(channel)
+    return await _enrich_channel_with_values(channel, db)
 
 
 @NotificationRouter.delete("/channels/{channel_id}", status_code=status.HTTP_204_NO_CONTENT)

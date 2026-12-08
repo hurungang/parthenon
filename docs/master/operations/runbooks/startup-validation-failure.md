@@ -14,8 +14,9 @@ Every service validates its external dependencies at startup. The failing depend
 | `startup.validation.keycloak_not_found` | Keycloak realm | Control Center |
 | `startup.validation.redis_failed` | Redis | Control Center, Communication Hub |
 | `startup.validation.control_center_unreachable` | Control Center | Agent Runtime, Communication Hub |
+| `secret.key.validation_refused` / `secret.key.validation_warning` | External master key (KEK) | Control Center |
 
-The service exits with a non-zero code and will not proceed to operational state until the validation passes.
+The service exits with a non-zero code and will not proceed to operational state until the validation passes (the external-key check only warns in non-production; in production it refuses startup).
 
 ---
 
@@ -83,6 +84,21 @@ The service exits with a non-zero code and will not proceed to operational state
 3. Verify network connectivity between the AR/CH container and the Control Center
 4. If the Control Center started but then failed, check CC logs for its own validation failures — the CC must be fully healthy before AR and CH can validate against it
 5. After fixing the CC issue and confirming its health, restart AR/CH — the startup log should show `startup.validation.control_center_ok`
+
+---
+
+### 5. External Master Key Invalid (`secret.key.validation_refused` / `secret.key.validation_warning`)
+
+**Affected service**: Control Center. This is a key-custody check, not a reachability check. The message carries the variable **name** only (never the value), a strength classification, and the environment.
+
+| Symptom | Meaning | Action |
+|---|---|---|
+| `secret.key.validation_refused` and the service exits | Production startup refused: the key is missing, still the published placeholder, too weak, or unloadable | Provision the real key and identifier in the operator-held secret store on **every** replica, then restart. **Never disable validation to start.** Block the rollout until valid |
+| `secret.key.validation_warning` and the service continues | Non-production startup continued with an unsafe key; the risk is explicit | Acceptable in local development only. Replace with a real key when the environment is shared or holds real credentials |
+| Key is present but validation still fails | Wrong variable, an old environment file, or a value that is not loadable | Verify the variable is the master key (the same key protects CA material and tenant secrets), confirm the environment label is correct, and check for stray whitespace or encoding damage |
+| Service starts but secrets then fail to decrypt | Key valid but the wrong generation, or a replica with a different key | Follow [secret-protection-failure.md](secret-protection-failure.md) — the key set must be identical on all replicas |
+
+A changed master key without a rotation breaks CA decryption as well as tenant secrets. See [certificate-security.md](certificate-security.md) and [secret-protection-failure.md](secret-protection-failure.md).
 
 ---
 

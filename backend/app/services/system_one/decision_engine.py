@@ -202,15 +202,22 @@ class DecisionExecutionEngine:
         """Run one decision execution and persist a result (completed or failed)."""
         try:
             state = self.build_state(tool.state_preset, input_state or {})
-            # Manual questions win; with none authored, derive them 1:1
-            # from the tool's output data type at execution time.
+            # Manual questions win; with none authored, use the tool's saved
+            # answer contract. Legacy rows without a contract still derive
+            # from their retired output data type.
             questions = sorted(tool.questions, key=lambda q: q.ordering)
+            if not questions:
+                from app.services.system_one.decision_contract import (
+                    questions_from_contract,
+                )
+
+                questions = questions_from_contract(tool.contract)
             if not questions:
                 questions = derive_questions_from_output_type(db, tool)
             if not questions:
                 raise DecisionExecutionError(
                     f"Decision tool '{tool.name}' has no questions and no "
-                    "output data type to derive them from"
+                    "saved answer contract to derive them from"
                 )
             questions_payload = {
                 q.question_key: build_questions_payload(
@@ -240,7 +247,7 @@ class DecisionExecutionEngine:
 
             # Decrypt the provider key INSIDE the execution path only.
             # Tenant containment: resolution is scoped to the tool's tenant.
-            _, api_key = await self._providers.get_active_provider_by_config(provider)
+            _, api_key = await self._providers.get_active_provider_by_config(provider, db)
 
             with tracer.start_as_current_span("system_one.evaluate") as span:
                 span.set_attribute("system_one.provider", provider.provider_type.value)

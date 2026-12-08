@@ -272,3 +272,64 @@ but has no dedicated assertion; the status-tooltip string and the re-auth button
 state are exercised at component/E2E level only for the flagged-vs-expired rendering, not for the
 reason text itself.
 
+
+---
+
+## builtin-agent-identities Update (2026-12)
+
+Sessions declare how their credentials are supplied, and tools may override that declaration. Existing server,
+session, sync and tool-repository scenarios remain valid.
+
+**Behaviour deltas:**
+- `McpSession.credential_requirement` is a non-nullable declaration: `platform_held` (stored credential),
+  `per_identity` (only valid for passthrough), or `none`. An omitted value resolves from `auth_type` —
+  passthrough → `per_identity`, no-auth → `none`, every stored-credential type (including OAuth2) →
+  `platform_held`. Incompatible explicit combinations are rejected at create and update.
+- `McpTool.requires_per_identity_credentials` is a nullable tri-state override; null inherits the owning
+  server's sessions.
+- Saves that would bind a **built-in** agent identity to a role/skill reaching a per-identity-credential server
+  are refused at agent-type save time — the refusal shape and coverage live in
+  [`agent-identity-test-plan.md`](agent-identity-test-plan.md). The MCP Hub contributes the declarations the
+  guard reads.
+
+**Test files (verified present):**
+- `backend/tests/unit/test_mcp_session_credential_requirement.py` — declaration derivation, update coherence,
+  read-model exposure, tool override exposure.
+- `backend/tests/db/test_builtin_identity_schema.py` — `credential_requirement` column nullability/default/backfill
+  and tool-override nullability against real PostgreSQL.
+- `backend/tests/integration/test_mcp_hub_tenant_slug_isolation.py` — tenant scoping regression for sessions and
+  servers carrying the new declaration.
+
+---
+
+## encrypt-tenant-secrets Update (2026-12)
+
+Every stored MCP credential (server and session API keys, bearer/basic credentials and OAuth client secrets) is
+now an envelope bound to its tenant, table, column and record. The full guarantee, audit, backfill and rotation
+coverage lives in [`secret-protection-test-plan.md`](secret-protection-test-plan.md); the MCP Hub deltas are:
+
+**Behaviour deltas:**
+- The session credential column holds a tenant-bound envelope; the server's OAuth client secret moved out of the
+  OAuth blob into a protected column bound to `(tenant, server, field)`. The blob keeps only non-secret discovery
+  parameters, and the session callback persists its client secret only in the protected session column.
+- Re-saving a server or session without re-entering the secret retains the stored value (omit means unchanged).
+- Responses report a configured / not-configured indicator; neither a secret nor a stored payload (masked or raw)
+  is returned by list or detail. Non-secret OAuth fields (authorization/token endpoints, client id, scopes, grant
+  type) remain queryable and unchanged in shape.
+- Base addresses carrying embedded userinfo credentials are rejected or stripped before storage.
+- A legacy plaintext secret still present in an OAuth blob is read, refreshed and cleared on the safe-write path
+  during the rollout window, with no disclosure.
+- OAuth refresh, connection tests, tool sync and tool calls keep working without re-entering credentials.
+
+**Test files (verified present):**
+- `backend/tests/services/test_mcp_oauth_secret.py` — server/session OAuth secret move-and-clear, protected-column
+  precedence, legacy blob tolerance, platform-scope server.
+- `backend/tests/api/v1/test_mcp_hub_api.py` — response indicators, write-only secret, omission semantics, legacy
+  blob strip, callback keeps the secret out of metadata.
+- `backend/tests/db/test_secret_no_plaintext_db.py` — direct-column sentinel proof for MCP session credentials and
+  server/session OAuth secrets.
+- `backend/tests/integration/test_mcp_oauth_bearer_auth.py` — OAuth bearer flow regression under protected secrets.
+- Regressions: `backend/tests/unit/test_mcp_proxy.py`, `backend/tests/unit/test_mcp_session.py`,
+  `backend/tests/unit/test_mcp_hub.py`, `backend/tests/services/test_mcp_oauth_service.py`,
+  `backend/tests/services/test_oauth_refresh_classification.py`,
+  `backend/tests/services/test_mcp_oauth_reauth_tenant.py`.

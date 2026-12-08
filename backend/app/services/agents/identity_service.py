@@ -26,10 +26,13 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
 from app.core.credential_vault import get_vault
+from app.core.secret_registry import build_secret_context
 from app.core.ssl_context import get_ssl_context
 from app.db.models.agent_security import TokenRefreshOutcome
+from app.db.tenant_scoping import scope_for_session
 from app.db.models.agents import (
     AgentIdentity,
+    AgentIdentityKind,
     AgentIdentityStatus,
     AgentIdentityType,
     AgentRole,
@@ -39,6 +42,11 @@ from app.db.models.agents import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _token_context(identity_id: uuid.UUID, tenant_id: uuid.UUID | None, column: str):
+    """AAD context for an agent_identities token column bound to the row."""
+    return build_secret_context("agent_identities", column, identity_id, tenant_id)
 
 
 def _now_utc() -> datetime:
@@ -224,6 +232,16 @@ class AgentOAuthError(Exception):
     """Raised when the OAuth authorization code exchange fails."""
 
 
+class AgentIdentityKindError(Exception):
+    """Raised when an operation is invalid for the identity's kind.
+
+    Examples: writing provider realm fields to a ``built_in`` identity, or
+    attempting a token refresh/re-auth for a ``built_in`` identity (which
+    never carries credentials).  Mapped to HTTP 400 — a clear, kind-specific
+    refusal rather than a provider error.
+    """
+
+
 class AgentIdentityService:
     """
     Provides async CRUD operations for AgentIdentity.
@@ -244,14 +262,17 @@ class AgentIdentityService:
         status: AgentIdentityStatus,
         db: AsyncSession,
         identity_type: AgentIdentityType = AgentIdentityType.realm_user,
+        tenant_id: uuid.UUID | None = None,
     ) -> AgentIdentity:
         """Create a new AgentIdentity placeholder record.
 
         Tokens are not set at creation time — they are obtained via the
-        OAuth authorize → callback flow.
+        OAuth authorize → callback flow. Tenant-owned when a tenant context is
+        resolved.
         """
         identity = AgentIdentity(
             name=name,
+            tenant_id=tenant_id,
             identity_type=identity_type,
             realm_name=realm_name,
             realm_username=realm_username,
@@ -263,23 +284,85 @@ class AgentIdentityService:
         logger.info("Created AgentIdentity %s (%s)", identity.id, name)
         return identity
 
-    async def list_identities(
-        self, db: AsyncSession, limit: int = 1000, offset: int = 0
-    ) -> list[AgentIdentity]:
-        """Return all AgentIdentity records ordered by name."""
-        result = await db.execute(
-            select(AgentIdentity)
-            .order_by(AgentIdentity.name)
-            .offset(offset)
-            .limit(limit)
+    async def create_builtin_identity(
+        self,
+        db: AsyncSession,
+        tenant_id: uuid.UUID | None,
+        name: str,
+    ) -> AgentIdentity:
+        """Create a token-free, provider-free ``built_in`` agent identity.
+
+        Scoped to the resolved tenant and enforcing per-tenant name
+        uniqueness. No token, realm or credential attribute is written — the
+        discriminator (``identity_kind``) is the only new signal. ``identity_type``
+        is NOT NULL and unchanged by this change, so the record stores the
+        existing default (``realm_user``) purely to satisfy the column; it is
+        not meaningful for a built-in identity and no product surface reads it.
+        """
+        await self._ensure_tenant_name_available(db, tenant_id, name)
+
+        identity = AgentIdentity(
+            name=name,
+            tenant_id=tenant_id,
+            identity_kind=AgentIdentityKind.built_in,
+            # NOT NULL column satisficer only — not meaningful for built_in.
+            identity_type=AgentIdentityType.realm_user,
+            status=AgentIdentityStatus.active,
         )
+        db.add(identity)
+        await db.flush()
+        await db.refresh(identity)
+        logger.info("Created built-in AgentIdentity %s (%s)", identity.id, name)
+        return identity
+
+    async def _ensure_tenant_name_available(
+        self,
+        db: AsyncSession,
+        tenant_id: uuid.UUID | None,
+        name: str,
+        *,
+        exclude_id: uuid.UUID | None = None,
+    ) -> None:
+        """Refuse a name already used by another identity in the same tenant."""
+        stmt = select(AgentIdentity.id).where(AgentIdentity.name == name)
+        if tenant_id is None:
+            stmt = stmt.where(AgentIdentity.tenant_id.is_(None))
+        else:
+            stmt = stmt.where(AgentIdentity.tenant_id == tenant_id)
+        if exclude_id is not None:
+            stmt = stmt.where(AgentIdentity.id != exclude_id)
+        existing = (await db.execute(stmt.limit(1))).scalars().first()
+        if existing is not None:
+            raise AgentIdentityConflictError(
+                f"An agent identity named '{name}' already exists in this tenant. "
+                "Choose a different name."
+            )
+
+    async def list_identities(
+        self,
+        db: AsyncSession,
+        limit: int = 1000,
+        offset: int = 0,
+        tenant_id: uuid.UUID | None = None,
+    ) -> list[AgentIdentity]:
+        """Return AgentIdentity records ordered by name, scoped to a tenant."""
+        stmt = select(AgentIdentity).order_by(AgentIdentity.name)
+        if tenant_id is not None:
+            stmt = stmt.where(AgentIdentity.tenant_id == tenant_id)
+        result = await db.execute(stmt.offset(offset).limit(limit))
         return list(result.scalars().all())
 
     async def get_identity(
-        self, identity_id: uuid.UUID, db: AsyncSession
+        self,
+        identity_id: uuid.UUID,
+        db: AsyncSession,
+        tenant_id: uuid.UUID | None = None,
     ) -> AgentIdentity:
-        """Fetch a single AgentIdentity by ID."""
-        identity = await db.get(AgentIdentity, identity_id)
+        """Fetch a single AgentIdentity by ID, scoped to a tenant."""
+        stmt = select(AgentIdentity).where(AgentIdentity.id == identity_id)
+        if tenant_id is not None:
+            stmt = stmt.where(AgentIdentity.tenant_id == tenant_id)
+        identity = (await db.execute(stmt)).scalar_one_or_none()
         if not identity:
             raise AgentIdentityNotFoundError(f"AgentIdentity {identity_id} not found")
         return identity
@@ -292,11 +375,34 @@ class AgentIdentityService:
         realm_username: str | None,
         status: AgentIdentityStatus | None,
         db: AsyncSession,
+        identity_kind: AgentIdentityKind | None = None,
+        tenant_id: uuid.UUID | None = None,
     ) -> AgentIdentity:
-        """Update fields on an AgentIdentity. None values are left unchanged."""
-        identity = await self.get_identity(identity_id, db)
+        """Update fields on an AgentIdentity. None values are left unchanged.
+
+        Kind-aware: ``identity_kind`` is immutable, and realm fields are
+        refused (never silently dropped) for a ``built_in`` identity because
+        it carries no provider realm.
+        """
+        identity = await self.get_identity(identity_id, db, tenant_id=tenant_id)
+        is_builtin = identity.identity_kind == AgentIdentityKind.built_in
+
+        if identity_kind is not None and identity_kind != identity.identity_kind:
+            raise AgentIdentityKindError(
+                "identity_kind cannot be changed after creation."
+            )
+
+        if is_builtin and (realm_name is not None or realm_username is not None):
+            raise AgentIdentityKindError(
+                "realm_name and realm_username cannot be set on a built-in agent "
+                "identity; built-in identities hold no provider realm."
+            )
 
         if name is not None:
+            if is_builtin and name != identity.name:
+                await self._ensure_tenant_name_available(
+                    db, identity.tenant_id, name, exclude_id=identity.id
+                )
             identity.name = name
         if realm_name is not None:
             identity.realm_name = realm_name
@@ -310,31 +416,82 @@ class AgentIdentityService:
         logger.info("Updated AgentIdentity %s", identity_id)
         return identity
 
-    async def delete_identity(
-        self, identity_id: uuid.UUID, db: AsyncSession
-    ) -> None:
-        """Delete an AgentIdentity. Fails if any AgentType references it."""
-        identity = await self.get_identity(identity_id, db)
+    async def retire_identity(
+        self,
+        identity_id: uuid.UUID,
+        db: AsyncSession,
+        tenant_id: uuid.UUID | None = None,
+    ) -> AgentIdentity:
+        """Move an identity to ``deprovisioned`` (idempotent).
 
-        # Referential integrity guard — fetch the referencing AgentType with its name
-        ref_check = await db.execute(
-            select(AgentType).where(AgentType.identity_id == identity_id).limit(1)
-        )
-        referencing_type = ref_check.scalar_one_or_none()
-        if referencing_type is not None:
-            error_msg = (
-                f"AgentIdentity {identity_id} (name: {identity.name}) is referenced by "
-                f"AgentType '{referencing_type.name}' (ID: {referencing_type.id}). "
-                f"Please unassign this identity from the agent type before deleting."
+        Keeper semantics: the row, its role assignments and every
+        ``AgentType.identity_id`` reference stay intact — only ``status``
+        changes, so execution and audit history keep a resolvable reference.
+        Retiring never releases the built-in quota slot (the live count spans
+        all statuses); only deletion does.
+        """
+        identity = await self.get_identity(identity_id, db, tenant_id=tenant_id)
+        if identity.status != AgentIdentityStatus.deprovisioned:
+            identity.status = AgentIdentityStatus.deprovisioned
+            await db.flush()
+            await db.refresh(identity)
+            logger.info("Retired AgentIdentity %s (status=deprovisioned)", identity_id)
+        return identity
+
+    async def delete_identity(
+        self,
+        identity_id: uuid.UUID,
+        db: AsyncSession,
+        tenant_id: uuid.UUID | None = None,
+    ) -> None:
+        """Delete an AgentIdentity. Fails if any AgentType references it.
+
+        This is the single deletion path for both kinds. Deleting a built-in
+        identity releases its quota slot (the count is derived live, so no
+        counter maintenance) and frees its name for reuse; retiring it first
+        is not required.
+        """
+        identity = await self.get_identity(identity_id, db, tenant_id=tenant_id)
+
+        if identity.identity_kind == AgentIdentityKind.built_in:
+            # Name every referencing agent type so the operator knows exactly
+            # what must be re-pointed before the delete can succeed.
+            ref_result = await db.execute(
+                select(AgentType).where(AgentType.identity_id == identity_id)
             )
-            logger.error(
-                "Delete blocked: %s",
-                error_msg,
+            referencing_types = list(ref_result.scalars().all())
+            if referencing_types:
+                names = ", ".join(f"'{t.name}'" for t in referencing_types)
+                primary = referencing_types[0]
+                error_msg = (
+                    f"Built-in agent identity '{identity.name}' is still referenced "
+                    f"by agent type(s): {names}. Re-point those agent types to a "
+                    f"different identity before deleting."
+                )
+                logger.error("Delete blocked: %s", error_msg)
+                raise AgentIdentityConflictError(
+                    f"agent_type_id:{primary.id}|agent_type_name:{primary.name}|{error_msg}"
+                )
+        else:
+            # Provider-backed path — unchanged single-reference guard/message.
+            ref_check = await db.execute(
+                select(AgentType).where(AgentType.identity_id == identity_id).limit(1)
             )
-            # Return structured error with agent_type_id and agent_type_name for frontend linking
-            raise AgentIdentityConflictError(
-                f"agent_type_id:{referencing_type.id}|agent_type_name:{referencing_type.name}|{error_msg}"
-            )
+            referencing_type = ref_check.scalar_one_or_none()
+            if referencing_type is not None:
+                error_msg = (
+                    f"AgentIdentity {identity_id} (name: {identity.name}) is referenced by "
+                    f"AgentType '{referencing_type.name}' (ID: {referencing_type.id}). "
+                    f"Please unassign this identity from the agent type before deleting."
+                )
+                logger.error(
+                    "Delete blocked: %s",
+                    error_msg,
+                )
+                # Return structured error with agent_type_id and agent_type_name for frontend linking
+                raise AgentIdentityConflictError(
+                    f"agent_type_id:{referencing_type.id}|agent_type_name:{referencing_type.name}|{error_msg}"
+                )
 
         await db.delete(identity)
         await db.flush()
@@ -442,9 +599,17 @@ class AgentIdentityService:
         expires_in: int = int(token_data.get("expires_in", 300))
         refresh_token_expires_at = _parse_refresh_token_expires_at(token_data)
 
-        identity.access_token = vault.encrypt(access_token_plain)
+        identity.access_token = await vault.encrypt_scoped(
+            access_token_plain,
+            _token_context(identity.id, identity.tenant_id, "access_token"),
+            db,
+        )
         if refresh_token_plain:
-            identity.refresh_token = vault.encrypt(refresh_token_plain)
+            identity.refresh_token = await vault.encrypt_scoped(
+                refresh_token_plain,
+                _token_context(identity.id, identity.tenant_id, "refresh_token"),
+                db,
+            )
         identity.token_expires_at = datetime.fromtimestamp(
             datetime.now(timezone.utc).timestamp() + expires_in, tz=timezone.utc
         )
@@ -552,12 +717,25 @@ class AgentIdentityService:
         token_expires_at = datetime.fromtimestamp(
             datetime.now(timezone.utc).timestamp() + expires_in, tz=timezone.utc
         )
+        # New rows inherit the session's tenant (mirrors the before-flush
+        # tenant stamping) so their tokens are bound to the owning scope.
+        session_tenant_id = scope_for_session(db)
 
         if identity:
             # Update existing identity's tokens
-            identity.access_token = vault.encrypt(access_token_plain)
+            identity.access_token = await vault.encrypt_scoped(
+                access_token_plain,
+                _token_context(identity.id, identity.tenant_id, "access_token"),
+                db,
+            )
             if refresh_token_plain:
-                identity.refresh_token = vault.encrypt(refresh_token_plain)
+                identity.refresh_token = await vault.encrypt_scoped(
+                    refresh_token_plain,
+                    _token_context(
+                        identity.id, identity.tenant_id, "refresh_token"
+                    ),
+                    db,
+                )
             identity.token_expires_at = token_expires_at
             identity.status = AgentIdentityStatus.active
             if refresh_token_expires_at is not None:
@@ -573,14 +751,31 @@ class AgentIdentityService:
             )
         else:
             # Create new identity
+            identity_id = uuid.uuid4()
             identity = AgentIdentity(
+                id=identity_id,
+                tenant_id=session_tenant_id,
                 name=f"{realm_username}@{realm}",
                 identity_type=AgentIdentityType.realm_user,
                 realm_name=realm,
                 realm_username=realm_username,
                 status=AgentIdentityStatus.active,
-                access_token=vault.encrypt(access_token_plain),
-                refresh_token=vault.encrypt(refresh_token_plain) if refresh_token_plain else None,
+                access_token=await vault.encrypt_scoped(
+                    access_token_plain,
+                    _token_context(identity_id, session_tenant_id, "access_token"),
+                    db,
+                ),
+                refresh_token=(
+                    await vault.encrypt_scoped(
+                        refresh_token_plain,
+                        _token_context(
+                            identity_id, session_tenant_id, "refresh_token"
+                        ),
+                        db,
+                    )
+                    if refresh_token_plain
+                    else None
+                ),
                 token_expires_at=token_expires_at,
                 refresh_token_expires_at=refresh_token_expires_at,
             )
@@ -604,9 +799,10 @@ class AgentIdentityService:
         identity_id: uuid.UUID,
         role_ids: list[uuid.UUID],
         db: AsyncSession,
+        tenant_id: uuid.UUID | None = None,
     ) -> None:
         """Bulk-assign roles to an identity. Skips duplicates."""
-        identity = await self.get_identity(identity_id, db)
+        identity = await self.get_identity(identity_id, db, tenant_id=tenant_id)
 
         for role_id in role_ids:
             existing = await db.execute(
@@ -626,9 +822,10 @@ class AgentIdentityService:
         identity_id: uuid.UUID,
         role_id: uuid.UUID,
         db: AsyncSession,
+        tenant_id: uuid.UUID | None = None,
     ) -> None:
         """Remove a specific role assignment from an identity."""
-        await self.get_identity(identity_id, db)  # Validates identity exists
+        await self.get_identity(identity_id, db, tenant_id=tenant_id)
 
         result = await db.execute(
             select(AgentRoleIdentity).where(
@@ -646,9 +843,10 @@ class AgentIdentityService:
         self,
         identity_id: uuid.UUID,
         db: AsyncSession,
+        tenant_id: uuid.UUID | None = None,
     ) -> list[AgentRole]:
         """List all AgentRole records assigned to an identity."""
-        await self.get_identity(identity_id, db)  # Validates identity exists
+        await self.get_identity(identity_id, db, tenant_id=tenant_id)
 
         result = await db.execute(
             select(AgentRole)
@@ -668,6 +866,7 @@ class AgentIdentityService:
         self,
         identity_id: uuid.UUID,
         db: AsyncSession,
+        tenant_id: uuid.UUID | None = None,
     ) -> AgentIdentity:
         """Refresh the access token using the stored refresh token.
 
@@ -678,7 +877,13 @@ class AgentIdentityService:
             AgentIdentityNotFoundError: If identity not found.
             AgentOAuthError: If refresh token is missing or the request fails.
         """
-        identity = await self.get_identity(identity_id, db)
+        identity = await self.get_identity(identity_id, db, tenant_id=tenant_id)
+
+        if identity.identity_kind == AgentIdentityKind.built_in:
+            raise AgentIdentityKindError(
+                f"Identity {identity_id} is a built-in agent identity and holds no "
+                "tokens; token refresh does not apply."
+            )
 
         vault = get_vault()
         if not identity.refresh_token:
@@ -686,7 +891,11 @@ class AgentIdentityService:
                 f"Identity {identity_id} has no refresh token stored — re-authentication required"
             )
 
-        refresh_token_plain = vault.decrypt(identity.refresh_token)
+        refresh_token_plain = await vault.decrypt_scoped(
+            identity.refresh_token,
+            _token_context(identity.id, identity.tenant_id, "refresh_token"),
+            db,
+        )
         oauth_config = await _resolve_agent_oauth_config(db, identity.tenant_id)
         if oauth_config is None:
             raise AgentOAuthError("No agent identity provider configured")
@@ -737,13 +946,28 @@ class AgentIdentityService:
             new_refresh_token_plain is not None,
         )
 
-        identity.access_token = vault.encrypt(access_token_plain)
+        identity.access_token = await vault.encrypt_scoped(
+            access_token_plain,
+            _token_context(identity.id, identity.tenant_id, "access_token"),
+            db,
+        )
         if new_refresh_token_plain:
-            encrypted_new_refresh = vault.encrypt(new_refresh_token_plain)
+            encrypted_new_refresh = await vault.encrypt_scoped(
+                new_refresh_token_plain,
+                _token_context(identity.id, identity.tenant_id, "refresh_token"),
+                db,
+            )
             identity.refresh_token = encrypted_new_refresh
             # Also update encrypted_refresh_token to keep both fields in sync
-            # (auto-refresh in runtime_executor checks this field first)
-            identity.encrypted_refresh_token = encrypted_new_refresh
+            # (auto-refresh in runtime_executor checks this field first). The
+            # secondary column is bound to its own AAD column.
+            identity.encrypted_refresh_token = await vault.encrypt_scoped(
+                new_refresh_token_plain,
+                _token_context(
+                    identity.id, identity.tenant_id, "encrypted_refresh_token"
+                ),
+                db,
+            )
             logger.debug(
                 "Updated both refresh_token and encrypted_refresh_token for identity %s",
                 identity_id,
@@ -777,6 +1001,7 @@ class AgentIdentityService:
         identity_id: uuid.UUID,
         request: Request,
         db: AsyncSession,
+        tenant_id: uuid.UUID | None = None,
     ) -> str:
         """Generate an OAuth re-authentication URL for an identity.
 
@@ -786,7 +1011,13 @@ class AgentIdentityService:
         Returns:
             Full authorization URL for the admin's browser redirect.
         """
-        identity = await self.get_identity(identity_id, db)
+        identity = await self.get_identity(identity_id, db, tenant_id=tenant_id)
+
+        if identity.identity_kind == AgentIdentityKind.built_in:
+            raise AgentIdentityKindError(
+                f"Identity {identity_id} is a built-in agent identity and holds no "
+                "credentials; re-authentication does not apply."
+            )
 
         # Build redirect_uri pointing at the frontend callback page
         # Extract origin from request headers (for dev/prod flexibility)

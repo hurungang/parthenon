@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import require_internal_tenant_context, require_service_certificate
 from app.db.models.agents import AgentType
 from app.db.models.mcp_hub import McpSessionAuthType
+from app.core.log_redaction import redact_text
 from app.db.session import DbSession
 from app.services.agents.io_contract import (
     build_contract_snapshot,
@@ -1410,6 +1411,7 @@ async def get_model_config(
     immediately and must not cache or log it.
     """
     from app.core.credential_vault import get_vault
+    from app.core.secret_registry import build_secret_context
     from app.db.models.agents import ModelConfig
 
     config = await db.get(ModelConfig, model_config_id)
@@ -1422,7 +1424,16 @@ async def get_model_config(
     if config.encrypted_api_key:
         try:
             vault = get_vault()
-            decrypted = vault.decrypt(config.encrypted_api_key)
+            decrypted = await vault.decrypt_scoped(
+                config.encrypted_api_key,
+                build_secret_context(
+                    "model_configs",
+                    "encrypted_api_key",
+                    config.id,
+                    config.tenant_id,
+                ),
+                db,
+            )
             parsed = json.loads(decrypted)
             api_key = parsed.get("api_key")
         except Exception as exc:
@@ -1557,10 +1568,21 @@ async def _get_agent_identity_jwt(
 
     try:
         vault = get_vault()
-        decrypted = vault.decrypt(identity.access_token)
+        from app.core.secret_registry import build_secret_context
+
+        decrypted = await vault.decrypt_scoped(
+            identity.access_token,
+            build_secret_context(
+                "agent_identities",
+                "access_token",
+                identity.id,
+                identity.tenant_id,
+            ),
+            db,
+        )
         return decrypted
     except Exception as exc:
-        logger.warning("Failed to decrypt agent identity token: %s", exc)
+        logger.warning("Failed to decrypt agent identity token: %s", redact_text(str(exc)))
         return None
 
 
@@ -1598,7 +1620,7 @@ async def get_mcp_session_for_tool_routing(
     
     from app.db.models.agents import AgentJob, AgentType, AgentRoleMcpSession
     from app.db.models.mcp_hub import McpServer, McpSession
-    from app.core.credential_vault import get_vault
+    from app.services.mcp.oauth_secret import decrypt_session_credentials
     
     # 1. Validate that the session exists (for logging/debugging)
     agent_job = await db.get(AgentJob, session_id)
@@ -1691,8 +1713,12 @@ async def get_mcp_session_for_tool_routing(
     # Decrypt credentials if present (for non-passthrough sessions)
     elif mcp_session.encrypted_credentials:
         try:
-            vault = get_vault()
-            decrypted_creds = vault.decrypt(mcp_session.encrypted_credentials)
+            decrypted_creds = await decrypt_session_credentials(
+                mcp_session.id,
+                mcp_session.encrypted_credentials,
+                server.tenant_id,
+                db,
+            )
             creds_dict = json.loads(decrypted_creds)
             
             # Build auth headers based on auth_type

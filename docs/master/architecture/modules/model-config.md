@@ -27,13 +27,13 @@ flowchart LR
     MCS --- MUP
     AT -->|carries model_id| AR
     AR -->|check availability and guardrails| MCS
-    MCS -->|provider endpoint and credentials| AR
+    MCS -->|provider endpoint and resolved call credential| AR
     AR --> LLM
 ```
 
 ## ModelConfig Entity
 
-Stores provider type (one of twelve supported provider keys across two dispatch families: OpenAI-compatible and native-API), API endpoint, encrypted credentials, and enabled model IDs.
+Stores provider type (one of twelve supported provider keys across two dispatch families: OpenAI-compatible and native-API), API endpoint, reversibly protected credentials, and enabled model IDs. An API key is stored as a tenant-bound envelope and decrypted only in Control Center at call time; a base address carrying embedded credentials is rejected or stripped. Configuration responses expose a configured / not-configured indicator and never echo a newly supplied or rotated key.
 
 ## Model Guardrail Hierarchy (Vendor → Model → Guardrail)
 
@@ -61,7 +61,7 @@ Agent types do not hold a foreign key to a `ModelConfig`. Instead, the binding i
 
 1. The Agent Runtime receives the agent type's `model_id` (e.g. `"gpt-4o"`).
 2. The Model Config Service scans `ModelConfig` records to find the one whose `enabled_models` array contains that `model_id`.
-3. The matched provider endpoint and decrypted credentials are returned to the Agent Runtime.
+3. The matched provider endpoint and the credential material resolved for that single call are used for the outbound request — decryption happens inside Control Center, and Agent Runtime stores nothing.
 4. The Agent Runtime calls the provider directly using the resolved values.
 
 This late binding means swapping a provider or rotating credentials requires updating only the `ModelConfig` record. As long as the same `model_id` remains in `enabled_models`, no agent type changes are needed.

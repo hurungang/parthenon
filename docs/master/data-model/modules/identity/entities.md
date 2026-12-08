@@ -41,7 +41,7 @@ erDiagram
         string display_name
         string issuer_url
         string client_id
-        string encrypted_client_secret
+        string encrypted_client_secret "protected; never echoed on read"
         string scopes
         json claim_mappings
         boolean is_enabled
@@ -67,15 +67,16 @@ erDiagram
         uuid id
         uuid tenant_id "mandatory; name unique per tenant"
         string name
-        enum identity_type
-        string realm_name
-        datetime token_expires_at
-        datetime refresh_token_expires_at "nullable; AUTHORITATIVE for health when a refresh token exists (expiring ≤7d vs expired). Access-token expiry is fallback only when no refresh token exists; unknown refresh expiry = healthy"
-        datetime last_token_refresh_at
-        enum last_token_refresh_outcome "success | failure (nullable)"
-        enum token_health_state "healthy | expiring | expired | unknown (computed, nullable)"
-        enum status
-        enum token_status
+        enum identity_kind "provider_backed | built_in (kind discriminator)"
+        enum identity_type "provider-backed only; principal flavour"
+        string realm_name "provider-backed only"
+        datetime token_expires_at "provider-backed only"
+        datetime refresh_token_expires_at "provider-backed only; AUTHORITATIVE for health when a refresh token exists (expiring ≤7d vs expired). Access-token expiry is fallback only when no refresh token exists; unknown refresh expiry = healthy"
+        datetime last_token_refresh_at "provider-backed only"
+        enum last_token_refresh_outcome "success | failure (provider-backed only, nullable)"
+        enum token_health_state "healthy | expiring | expired | unknown (provider-backed only, computed, nullable)"
+        enum status "active | suspended | deprovisioned (both kinds)"
+        enum token_status "provider-backed only"
     }
     TokenHealthCheck {
         uuid id
@@ -108,9 +109,10 @@ erDiagram
 | **Role** | A named set of permissions representing a class of principal; type is one of: user, agent, or both. |
 | **Permission** | A grantable right to perform a specific action on a named resource within the platform. |
 | **RolePermission** | The join record that links a Role to a Permission, establishing what that role is allowed to do. |
-| **IdentityProviderConfig** | An OIDC identity provider configuration for user or agent authentication. One provider per **(tenant, scope)** slot — strictly per-tenant, no shared NULL-tenant slot. Supports any OIDC-compliant provider via `oidc_generic`, plus first-class support for Keycloak and Azure EntraID. Sensitive fields are encrypted at rest. |
+| **IdentityProviderConfig** | An OIDC identity provider configuration for user or agent authentication. One provider per **(tenant, scope)** slot — strictly per-tenant, no shared NULL-tenant slot. Supports any OIDC-compliant provider via `oidc_generic`, plus first-class support for Keycloak and Azure EntraID. The client secret is a **protected value bound to the tenant and this record** and is never returned to an API client — configuration reads expose only a *client secret configured* indicator (a stored protected payload is secret material, so the disclosure rule covers ciphertext as well as plaintext). |
 | **IdentityProviderConfigAudit** | Immutable audit entry recording every administrative change to an identity provider configuration (create, update, test, delete). Stores a snapshot of previous values for rollback and security review. |
 | **IdentityProviderSetupState** | Single-row sentinel tracking whether the initial platform bootstrap is complete, plus per-provider-configured flags for user and agent identity domains. |
+| **AgentIdentity** (agent principal) | An agent principal with one of two **kinds** — `provider_backed` (holds OIDC tokens/realm) or `built_in` (token-free, provider-free). Kind is the discriminator; every token/realm attribute is populated for provider-backed identities only. Canonical home: the Agents module. |
 
 ---
 

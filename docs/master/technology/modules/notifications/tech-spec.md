@@ -4,7 +4,7 @@
 
 The Notification module provides a multi-channel outbound notification system. Administrators configure notification channels (SMTP email, Email API providers, Webhooks, Instant Messengers) and recipient groups; agents and SOPs trigger notifications by calling `system____send_notification` with a group slug and message body. The platform resolves all channels assigned to the group, dispatches in parallel, and records a `NotificationLog` entry per channel attempt. Partial failures do not block remaining channels.
 
-All sensitive channel properties (API keys, SMTP passwords, webhook signing secrets) are encrypted at rest using the existing credential vault (AES-256) and decrypted only at dispatch time.
+All sensitive channel properties (API keys, SMTP passwords, webhook signing secrets) are protected at rest with tenant-bound AES-256-GCM envelopes (see the [security module](../security/tech-spec.md)) and decrypted only at dispatch time. Secret properties are exposed only as a configured/not-configured indicator — never as a value or an ambiguous `null`.
 
 ---
 
@@ -15,7 +15,7 @@ All sensitive channel properties (API keys, SMTP passwords, webhook signing secr
 | Component | Description |
 |-----------|-------------|
 | `NotificationChannel` | ORM model for a configured outbound destination. `channel_type` enum: `SMTP`, `EMAIL_API`, `WEBHOOK`, `MESSENGER`. |
-| `ChannelProperty` | Key-value configuration per channel. `is_secret=True` properties are AES-256 encrypted; never returned in API responses. |
+| `ChannelProperty` | Key-value configuration per channel. `is_secret=True` properties are envelope-protected; responses return a configured indicator, never the value. |
 | `RecipientGroup` | Named addressable audience with a unique `slug`. Agents reference groups by slug. |
 | `GroupChannelMapping` | Many-to-many association between recipient groups and channels. |
 | `NotificationLog` | Immutable delivery record per channel attempt. Tracks `source_type` (`SOP`, `AGENT`, `MANUAL`), status (`PENDING`, `DELIVERED`, `FAILED`), and error detail. |
@@ -101,7 +101,7 @@ All sensitive channel properties (API keys, SMTP passwords, webhook signing secr
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `NotificationChannel` | model | ORM model: channel type, active state, created/updated timestamps | `backend/app/db/models/notifications.py` |
-| `ChannelProperty` | model | Key-value config per channel; secret properties AES-256 encrypted | `backend/app/db/models/notifications.py` |
+| `ChannelProperty` | model | Key-value config per channel; secret properties stored as scoped envelopes (see [security](../security/tech-spec.md)) | `backend/app/db/models/notifications.py` |
 | `RecipientGroup` | model | Named audience with unique slug | `backend/app/db/models/notifications.py` |
 | `GroupChannelMapping` | model | Many-to-many: group ↔ channel | `backend/app/db/models/notifications.py` |
 | `NotificationLog` | model | Immutable delivery record per channel attempt | `backend/app/db/models/notifications.py` |

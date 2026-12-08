@@ -36,6 +36,7 @@ import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward'
 import CloseIcon from '@mui/icons-material/Close'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import apiClient from '../../api/apiClient'
 import type {
@@ -44,6 +45,8 @@ import type {
   AgentInputType,
   AgentOutputType,
   AgentRole,
+  AgentType,
+  CredentialRequirementServer,
   DeclaredResultType,
   ModelConfig,
   Skill,
@@ -52,6 +55,8 @@ import type {
   SkillBindingInput,
 } from '../../types'
 import { ContractSchemaPreview } from '../../components/agents/ContractSchemaPreview'
+import { identityKindOf, isBuiltInIdentity } from '../../utils/agentIdentityUtils'
+import { resolvePerIdentityCredentialServers } from '../../utils/credentialRequirementUtils'
 
 const SLUG_PATTERN = /^[a-z0-9-]+$/
 
@@ -197,6 +202,14 @@ export function agentTypeToFormValues(
 interface AgentTypeFormProps {
   values: AgentTypeFormValues
   onChange: (values: AgentTypeFormValues) => void
+  /**
+   * Persisted agent type (edit mode) — supplies the read-time
+   * `per_identity_credential_servers` view so credential conflicts are shown
+   * without extra calls when the binding has not been edited.
+   */
+  agentType?: AgentType | null
+  /** Clears the host dialog's save error when the identity selection changes. */
+  onClearSaveError?: () => void
 }
 
 /**
@@ -205,8 +218,14 @@ interface AgentTypeFormProps {
  * Identity is selected first; the role dropdown is then filtered by the
  * identity's type via GET /agents/roles?allowed_for_identity_type=<type>.
  */
-export function AgentTypeForm({ values, onChange }: AgentTypeFormProps) {
+export function AgentTypeForm({
+  values,
+  onChange,
+  agentType,
+  onClearSaveError,
+}: AgentTypeFormProps) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   // In-dialog data-type contract preview, opened from the icon next to the
   // type select (input / output).
   const [previewKind, setPreviewKind] = useState<'input' | 'output' | null>(null)
@@ -277,6 +296,45 @@ export function AgentTypeForm({ values, onChange }: AgentTypeFormProps) {
       const { data } = await apiClient.get<{ items: AgentDataType[] }>('/data-types?page_size=100')
       return data?.items ?? []
     },
+  })
+
+  // ── Identity kind + credential-compatibility preview ─────────────────────
+  // A built-in identity holds no credentials, so any bound server whose
+  // effective requirement is `per_identity` will refuse the save. Resolve
+  // those servers from the persisted agent-type view when the binding is
+  // unchanged, otherwise from the role's sessions and the bound skills' tools.
+  const selectedIdentity = (identities ?? []).find((i) => i.id === values.identity_id)
+  const builtInSelected = selectedIdentity ? isBuiltInIdentity(selectedIdentity) : false
+  const credentialSkillIds = values.skill_bindings.map((binding) => binding.skill_id)
+  const persistedMatchesSelection =
+    !!agentType &&
+    agentType.identity_id === values.identity_id &&
+    agentType.role_id === values.role_id &&
+    (agentType.skill_bindings ?? []).length === values.skill_bindings.length &&
+    (agentType.skill_bindings ?? []).every((binding) =>
+      credentialSkillIds.includes(binding.skill_id),
+    )
+  const credentialPreviewEnabled =
+    builtInSelected && (!!values.role_id || credentialSkillIds.length > 0)
+  const { data: perIdentityServers } = useQuery<CredentialRequirementServer[]>({
+    queryKey: [
+      'agents',
+      'per-identity-servers',
+      values.role_id || '',
+      [...credentialSkillIds].sort().join(','),
+      persistedMatchesSelection ? agentType?.id ?? 'persisted' : 'draft',
+    ],
+    queryFn: () =>
+      resolvePerIdentityCredentialServers({
+        roleId: values.role_id || null,
+        skillIds: credentialSkillIds,
+        skills: skills ?? [],
+        knownServers: persistedMatchesSelection
+          ? agentType?.per_identity_credential_servers ?? null
+          : null,
+      }),
+    enabled: credentialPreviewEnabled,
+    retry: false,
   })
 
   // Build a flat list of { modelId, label } from all configs' enabled_models
@@ -408,8 +466,10 @@ export function AgentTypeForm({ values, onChange }: AgentTypeFormProps) {
         defaultValue: 'Budget for non-conversational enforcement. Default: {{value}}k tokens.',
       })
 
-  // When identity changes: keep role if still valid, just update identity_id
+  // When identity changes: keep role if still valid, just update identity_id.
+  // Any previous save-time credential/deprovisioned refusal no longer applies.
   const handleIdentityChange = (newIdentityId: string) => {
+    onClearSaveError?.()
     onChange({ ...values, identity_id: newIdentityId })
   }
 
@@ -456,11 +516,74 @@ export function AgentTypeForm({ values, onChange }: AgentTypeFormProps) {
           onChange={(e) => handleIdentityChange(e.target.value)}
         >
           <MenuItem value=""><em>{t('agents.types.noIdentity')}</em></MenuItem>
-          {(identities ?? []).map((i) => (
-            <MenuItem key={i.id} value={i.id}>{i.name}</MenuItem>
-          ))}
+          {(identities ?? [])
+            .filter(
+              (identity) =>
+                identity.status !== 'deprovisioned' || identity.id === values.identity_id,
+            )
+            .map((identity) => {
+              const retired = identity.status === 'deprovisioned'
+              const label = retired
+                ? t('agents.types.identityOptionRetired', { name: identity.name })
+                : t(
+                    identityKindOf(identity) === 'built_in'
+                      ? 'agents.types.identityOptionBuiltIn'
+                      : 'agents.types.identityOptionProvider',
+                    { name: identity.name },
+                  )
+              return (
+                <MenuItem key={identity.id} value={identity.id} disabled={retired}>
+                  {label}
+                </MenuItem>
+              )
+            })}
         </Select>
+        {builtInSelected && (
+          <FormHelperText>
+            {t('agents.types.identityKindBuiltIn')} · {t('agents.identities.builtInIntroChip')}
+          </FormHelperText>
+        )}
       </FormControl>
+
+      {/* Credential-compatibility preview: which bound servers refuse a
+          built-in identity. Server-side guard remains authoritative. */}
+      {builtInSelected && (perIdentityServers ?? []).length > 0 && (
+        <Alert
+          severity="warning"
+          data-testid="identity-credential-requirement"
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => navigate('/system/identity-providers')}
+            >
+              {t('agents.types.credentialRequirementConnectProvider')}
+            </Button>
+          }
+        >
+          <Typography variant="body2" fontWeight={700}>
+            {t('agents.types.credentialRequirementTitle')}
+          </Typography>
+          <Typography variant="body2" mt={0.5}>
+            {t('agents.types.credentialRequirementHint')}
+          </Typography>
+          <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
+            {(perIdentityServers ?? []).map((server) => (
+              <li key={server.server_id}>
+                <Typography variant="body2">
+                  {t('agents.types.credentialRequirementServer', {
+                    server: server.server_name,
+                  })}
+                  {server.tools.length > 0 &&
+                    ` · ${t('agents.types.credentialRequirementTools', {
+                      tools: server.tools.join(', '),
+                    })}`}
+                </Typography>
+              </li>
+            ))}
+          </Box>
+        </Alert>
+      )}
 
       <FormControl fullWidth error={!selectedRoleIsAssigned}>
         <InputLabel>{t('agents.types.role')}</InputLabel>

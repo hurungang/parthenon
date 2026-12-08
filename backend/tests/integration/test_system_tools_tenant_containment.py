@@ -286,7 +286,7 @@ class TestOutputsContainment:
 class TestDecisionToolStrictTenantMatch:
     async def test_decision_tool_resolves_only_within_calling_tenant(self, db):
         """Strict (tenant, name) matching — no ``IS NULL OR own`` fallback."""
-        from app.db.models.decision_tools import DecisionTool, DecisionToolStatus
+        from app.db.models.decision_tools import DecisionTool
         from app.services.system_one.decision_engine import (
             DecisionExecutionEngine,
             DecisionExecutionError,
@@ -304,7 +304,6 @@ class TestDecisionToolStrictTenantMatch:
                 act_threshold=0.8,
                 confirm_threshold=0.6,
                 provider_model="gpt-4o-mini",
-                status=DecisionToolStatus.active,
                 enabled=True,
             )
 

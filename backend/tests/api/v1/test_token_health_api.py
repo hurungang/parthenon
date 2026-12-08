@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.api.deps import require_internal_tenant_context
 from app.db.models.agents import (
     AgentIdentity,
+    AgentIdentityKind,
     AgentIdentityStatus,
     AgentIdentityType,
     AgentTokenStatus,
@@ -78,6 +79,20 @@ async def _seed_expired_identity(db: AsyncSession, name="expired-identity"):
         identity_type=AgentIdentityType.realm_user,
         token_expires_at=NOW - timedelta(hours=1),
         token_status=AgentTokenStatus.active,
+        status=AgentIdentityStatus.active,
+    )
+    db.add(identity)
+    await db.flush()
+    return identity
+
+
+async def _seed_builtin_identity(db: AsyncSession, name="builtin-identity"):
+    """Seed a token-free ``built_in`` identity."""
+    identity = AgentIdentity(
+        id=uuid.uuid4(),
+        name=name,
+        identity_kind=AgentIdentityKind.built_in,
+        identity_type=AgentIdentityType.realm_user,
         status=AgentIdentityStatus.active,
     )
     db.add(identity)
@@ -279,6 +294,63 @@ async def test_token_health_counts_refresh_valid_targets_as_not_expired(
     )
     assert "refresh-ok-session" not in session_expiring
     assert body["mcp_sessions"]["healthy_count"] >= 1
+
+
+# ── Built-in identity exclusion (builtin-agent-identities, Phase 4) ───────────
+
+
+@pytest.mark.asyncio
+async def test_dashboard_excludes_builtin_identities(api_client, db_session):
+    """Built-in identities change no identity count and never itemise."""
+    await _seed_user(db_session)
+    await _seed_expired_identity(db_session, name="provider-control")
+
+    mock_auth = AsyncMock(return_value=type("Result", (), {"allowed": True}))
+    with patch(
+        "app.services.permissions.permission_engine.PermissionEngine.authorize", mock_auth
+    ):
+        with _bypass_auth():
+            before = (await api_client.get("/api/v1/dashboard/token-health")).json()
+
+        await _seed_builtin_identity(db_session, name="built-in-eval")
+        await db_session.flush()
+
+        after = (await api_client.get("/api/v1/dashboard/token-health")).json()
+
+    names = {item["name"] for item in after["identities"]["items"]}
+    assert "built-in-eval" not in names
+    for key in ("expired_count", "expiring_count", "healthy_count", "unknown_count"):
+        assert after["identities"][key] == before["identities"][key]
+
+
+@pytest.mark.asyncio
+async def test_preflight_builtin_identity_proceeds_with_no_targets_or_audit_rows(
+    api_client, db_session
+):
+    from sqlalchemy import select
+
+    from app.db.models.token_health import TokenHealthCheck
+
+    identity = await _seed_builtin_identity(db_session)
+    agent_type = AgentType(
+        id=uuid.uuid4(),
+        name=f"agent-{uuid.uuid4().hex[:6]}",
+        identity_id=identity.id,
+    )
+    db_session.add(agent_type)
+    await db_session.flush()
+
+    resp = await api_client.post(
+        "/api/v1/internal/token-health/preflight",
+        json={"agent_type_id": str(agent_type.id)},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["verdict"] == "proceed"
+    assert body["targets"] == []
+    assert body["blocked"] == []
+    rows = (await db_session.execute(select(TokenHealthCheck))).scalars().all()
+    assert rows == []
 
 
 # ── Internal preflight ────────────────────────────────────────────────────────

@@ -21,6 +21,7 @@ import {
   suspendTenant,
   resumeTenant,
   deleteTenant,
+  getLicenseTierDefaults,
   type Tenant,
 } from '../api/platformAdminApi'
 
@@ -31,6 +32,8 @@ vi.mock('../api/platformAdminApi', () => ({
   suspendTenant: vi.fn(),
   resumeTenant: vi.fn(),
   deleteTenant: vi.fn(),
+  getLicenseTierDefaults: vi.fn(),
+  updateLicenseTierDefault: vi.fn(),
 }))
 
 import { TenantManagementPage } from '../pages/platform/TenantManagementPage'
@@ -69,6 +72,31 @@ describe('TenantManagementPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocked(listTenants).mockResolvedValue({ items: [tA], total: 1 })
+    mocked(getLicenseTierDefaults).mockResolvedValue({
+      items: [
+        {
+          tier: 'free',
+          max_users: 10,
+          max_agent_types: 5,
+          monthly_agent_executions: 100,
+          max_builtin_agent_identities: 5,
+        },
+        {
+          tier: 'team',
+          max_users: 50,
+          max_agent_types: 50,
+          monthly_agent_executions: 5000,
+          max_builtin_agent_identities: 25,
+        },
+        {
+          tier: 'enterprise',
+          max_users: 500,
+          max_agent_types: 500,
+          monthly_agent_executions: 50000,
+          max_builtin_agent_identities: 100,
+        },
+      ],
+    })
   })
 
   afterEach(() => {
@@ -81,9 +109,10 @@ describe('TenantManagementPage', () => {
       expect(screen.getByTestId('tenant-row-acme')).toBeDefined()
     })
     expect(screen.getByText('Acme Corp')).toBeDefined()
-    expect(screen.getByText('acme')).toBeDefined()
+    expect(screen.getByText(/^acme/)).toBeDefined()
     expect(screen.getByText('platform.tenants.status.active')).toBeDefined()
-    expect(screen.getByText('Ada (ada@acme.test)')).toBeDefined()
+    expect(screen.getByText('Ada')).toBeDefined()
+    expect(screen.getByText('ada@acme.test')).toBeDefined()
   })
 
   it('creates a tenant and refreshes the table without page reload', async () => {
@@ -103,6 +132,7 @@ describe('TenantManagementPage', () => {
         slug: 'globex',
         admin_contact_name: null,
         admin_contact_email: null,
+        license_tier: 'free',
       })
     })
     // Parent table refreshed automatically: invalidateQueries refetches.

@@ -41,6 +41,9 @@ class TenantAuditEventType(str, enum.Enum):
     license_changed = "license_changed"
     license_removed = "license_removed"
     quota_exhausted = "quota_exhausted"
+    # Phase 6 — secret-key rotation (tenant data-key re-encryption and
+    # platform-wide master-key re-wrap). Scope and counts only, no values.
+    secret_rotation = "secret_rotation"
 
 
 class TenantAuditActorType(str, enum.Enum):

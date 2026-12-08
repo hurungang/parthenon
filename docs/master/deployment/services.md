@@ -13,7 +13,7 @@ This inventory applies to both deployment targets:
 | Service | Container / Pod Name | Role |
 |---------|----------------------|------|
 | API Gateway | `nginx` | Reverse proxy routing all inbound HTTP and WebSocket traffic to Control Center and Communication Hub; TLS termination in production |
-| Control Center | `control-center` | Sole owner of the PostgreSQL database. Hosts the Platform REST API (identity, MCP Hub, skills, agents, scheduling, notifications, conversations, results), acts as Certificate Authority (issues X.509 certs to Agent Runtime and Communication Hub), manages identity tokens, runs the OIDC Provider Registry (dynamic discovery of identity providers configured in the database), authenticates super admin logins (local credential path for bootstrap/recovery), and triggers execution and message dispatch on peer services. Owns the persisted conversational state: the authoritative per-session activity record (`conversation_activities`), the durable paused-turn store (`conversation_turn_resumes` plus the opaque `conversation_turn_checkpoints` payload), the activity reaper that doubles as the Terminal Resolver, and the tenant-scoped turn-resume answerable window. At startup, validates the identity provider configuration (does NOT provision — provisioning is handled by the consolidated setup tool) and logs the configuration source for every infrastructure connection (env var, YAML, or default). |
+| Control Center | `control-center` | Sole owner of the PostgreSQL database. Hosts the Platform REST API (identity, MCP Hub, skills, agents, scheduling, notifications, conversations, results), acts as Certificate Authority (issues X.509 certs to Agent Runtime and Communication Hub), manages identity tokens, runs the OIDC Provider Registry (dynamic discovery of identity providers configured in the database), authenticates super admin logins (local credential path for bootstrap/recovery), and triggers execution and message dispatch on peer services. Owns the persisted conversational state: the authoritative per-session activity record (`conversation_activities`), the durable paused-turn store (`conversation_turn_resumes` plus the opaque `conversation_turn_checkpoints` payload), the activity reaper that doubles as the Terminal Resolver, and the tenant-scoped turn-resume answerable window. Owns the agent identity **kind** discriminator (`provider_backed` vs `built_in`), the built-in identity quota dimension (derived live from records — no counter rows) and the save-time credential-requirement guard that refuses a built-in identity on a server declared per-identity credentials. Resolves effective licence limits as tenant override → tier plan default (the `license_tier_defaults` rows are the canonical per-tier defaults) and is the sole holder of the external master key: it wraps/unwraps tenant data keys and is the only service that decrypts protected secrets. At startup, validates the identity provider configuration (does NOT provision — provisioning is handled by the consolidated setup tool) and logs the configuration source for every infrastructure connection (env var, YAML, or default). |
 | Setup Tool | `setup` (profiles: `[setup]`) | Consolidated setup CLI run as a one-shot service. Provisions the Keycloak realm, clients, roles, and admin user; verifies database readiness and seeds roles/permissions/skills; bootstraps the certificate authority for mTLS. Requires Keycloak admin credentials but runs independently of runtime services — never triggered by application startup. Exits after completing. |
 | Agent Runtime | `agent-runtime` | LangChain executor with no durable local state. Receives execution triggers from Control Center over mTLS. Fetches all agent context (plan, skills, model config) from Control Center data APIs. Executes the observe-reason-act loop; conversational turns build the agent with a durable checkpointer whose paused state is persisted through Communication Hub to Control Center, so a paused turn is loadable and resumable by **any** instance. Posts results back to Control Center. No direct database access. |
 | Communication Hub | `communication-hub` | Message broker and agent gateway. Accepts Web UI WebSocket connections authenticated by JWT. Accepts MCP connections from external third-party agents authenticated via API key (Bearer token or query parameter) in addition to internal Agent Runtime agents authenticated via mTLS certificates. Projects and hydrates the authoritative conversation activity state read from Control Center, relays AR checkpoint payloads (transport only — size guard, no inspection, no persistence), and performs a single de-duplicated conversation-scoped resume dispatch. Hosts the **third-party integration gateway** (`/integrate/*` public routes — conversation chat, typed submit, widget/theme config, SDK distribution; enabled via `INTEGRATION_GATEWAY_ENABLED`): validates client credentials via Control Center over mTLS, enforces per-client allowed origins and rate limits (in-memory counters), and routes client invocations to Agent Runtime with the target agent type's own identity — the client credential is never an identity. Receives message dispatch commands from Control Center over mTLS. Validates agent certificates and resolves identity per tool call via Control Center. Routes all tool calls using the unified `server____tool` convention — `system____*` to internal handlers (including `system____load_skills` for external agent skill discovery with incremental sync), `<server>____*` to MCP Hub. No direct database access. |
@@ -111,6 +111,36 @@ Boundary guarantees:
 - A turn shown as "waiting for your input" holds a live resume record; a turn with no live record is never shown as waiting.
 - Paused-turn durability does not depend on Redis or on instance affinity — a Redis flush or an AR/CH replacement does not lose a pause.
 - The checkpoint payload carries conversation/agent state only — never identity tokens, credentials, or decrypted secrets.
+
+---
+
+## Built-in Agent Identities — Responsibility Boundaries and Rollout Order
+
+No new containers or pods. A built-in identity is a second **kind** of agent principal in the existing identity model, not a new service or trust path.
+
+| Service | Change |
+|---------|--------|
+| Control Center | Owns the identity-kind discriminator, the built-in identity quota dimension (live-derived, no counter rows), the save-time credential-requirement guard, and the retire route. Provider-backed identities keep their token-health, refresh and re-authentication behaviour unchanged. |
+| Agent Runtime | **No change.** Consumes the preflight verdict and never sees the identity kind. No rebuild required. |
+| Communication Hub | **No change.** No rebuild required. |
+
+Rollout order: **migration → Control Center → Web UI**. The licence decision for existing tenants is made in the platform tenants console (see [database-migrations.md](database-migrations.md) for the tier-default reconciliation).
+
+---
+
+## Tenant Secret Protection — Key Custody Boundary
+
+No new container, external dependency, or cloud key service. The two new tables (wrapped per-tenant data keys and rotation runs) live in the existing Control Center database.
+
+| Service | Key material |
+|---------|--------------|
+| Control Center | Sole holder of the external master key and the only service that decrypts protected secrets. Supplies the key through the deployment secret store, identical on every replica. |
+| Agent Runtime | **None.** The deployment manifest must carry no key variable. |
+| Communication Hub | **None.** The deployment manifest must carry no key variable. |
+
+Data access boundaries in the table above are unchanged: PostgreSQL remains owned solely by Control Center; AR and CH gain no data path and no key.
+
+The database stores only **wrapped** data keys. A database dump or volume snapshot must remain worthless without the externally held key, so never co-locate the key with a database backup.
 
 ---
 

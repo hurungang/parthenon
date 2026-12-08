@@ -8,11 +8,24 @@ import httpx
 from sqlalchemy import select
 
 from app.core.credential_vault import get_vault
+from app.core.log_redaction import redact_text
+from app.core.secret_registry import build_secret_context
 from app.core.ssl_context import get_ssl_context
 from app.db.models.agents import AgentType, ModelConfig, ModelProvider
 from app.db.session import AsyncSession
 
 logger = logging.getLogger(__name__)
+
+#: AAD location for the protected provider API key (see app.core.secret_registry).
+MODEL_CONFIGS_TABLE = "model_configs"
+MODEL_API_KEY_COLUMN = "encrypted_api_key"
+
+
+def _api_key_context(config_id: Any, tenant_id: uuid.UUID | None):
+    """AAD context for ``model_configs.encrypted_api_key`` bound to the row."""
+    return build_secret_context(
+        MODEL_CONFIGS_TABLE, MODEL_API_KEY_COLUMN, config_id, tenant_id
+    )
 
 
 # ── Fallback curated model lists (used when live API call fails) ────────────
@@ -93,11 +106,17 @@ class ModelConfigService:
             )
 
         encrypted_api_key: str | None = None
+        config_id = uuid.uuid4()
         if api_key:
             vault = get_vault()
-            encrypted_api_key = vault.encrypt(json.dumps({"api_key": api_key}))
+            encrypted_api_key = await vault.encrypt_scoped(
+                json.dumps({"api_key": api_key}),
+                _api_key_context(config_id, tenant_id),
+                db,
+            )
 
         config = ModelConfig(
+            id=config_id,
             tenant_id=tenant_id,
             display_name=display_name,
             provider_type=provider_type,
@@ -150,7 +169,11 @@ class ModelConfigService:
             obj.api_base_url = api_base_url
         if api_key is not None:
             vault = get_vault()
-            obj.encrypted_api_key = vault.encrypt(json.dumps({"api_key": api_key}))
+            obj.encrypted_api_key = await vault.encrypt_scoped(
+                json.dumps({"api_key": api_key}),
+                _api_key_context(obj.id, obj.tenant_id),
+                db,
+            )
         if enabled_models is not None:
             obj.enabled_models = enabled_models
 
@@ -207,10 +230,20 @@ class ModelConfigService:
         if obj.encrypted_api_key:
             vault = get_vault()
             try:
-                creds: dict[str, Any] = json.loads(vault.decrypt(obj.encrypted_api_key))
+                creds: dict[str, Any] = json.loads(
+                    await vault.decrypt_scoped(
+                        obj.encrypted_api_key,
+                        _api_key_context(obj.id, obj.tenant_id),
+                        db,
+                    )
+                )
                 api_key = creds.get("api_key")
             except Exception as exc:
-                logger.warning("Failed to decrypt credentials for ModelConfig %s: %s", config_id, exc)
+                logger.warning(
+                    "Failed to decrypt credentials for ModelConfig %s: %s",
+                    config_id,
+                    redact_text(str(exc)),
+                )
 
         base_url = obj.api_base_url
         provider_value = provider.value if isinstance(provider, ModelProvider) else str(provider)
@@ -251,7 +284,11 @@ class ModelConfigService:
             else:
                 models = []
         except Exception as exc:
-            logger.error("Failed to list models for provider %s: %s", provider, exc)
+            logger.error(
+                "Failed to list models for provider %s: %s",
+                provider,
+                redact_text(str(exc)),
+            )
             models = []
 
         return sorted(models)

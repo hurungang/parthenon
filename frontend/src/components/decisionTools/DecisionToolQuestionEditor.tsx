@@ -169,6 +169,8 @@ export function DecisionToolQuestionEditor({
         size="small"
         fullWidth
         margin="normal"
+        multiline
+        minRows={3}
         label={t('decisionTools.instructions')}
         value={question.instructions ?? ''}
         onChange={(e) => onChange({ ...question, instructions: e.target.value })}

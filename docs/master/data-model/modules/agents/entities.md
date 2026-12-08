@@ -73,19 +73,20 @@ erDiagram
         string name
         string slug
         string display_name
-        enum identity_type
-        string auth_provider
-        string realm_name
-        string access_token_encrypted
-        string refresh_token_encrypted
-        string encrypted_refresh_token
-        datetime token_expiry
-        datetime last_token_refresh_at
-        datetime refresh_token_expires_at "nullable; drives expiring (≤7d) vs expired"
-        enum last_token_refresh_outcome "success | failure (nullable)"
-        enum token_health_state "healthy | expiring | expired | unknown (computed, nullable)"
-        enum status
-        enum token_status
+        enum identity_kind "provider_backed | built_in (kind discriminator; never null)"
+        enum identity_type "provider-backed only; principal flavour, not the kind"
+        string auth_provider "provider-backed only"
+        string realm_name "provider-backed only"
+        string access_token_encrypted "provider-backed only; protected envelope"
+        string refresh_token_encrypted "provider-backed only; protected envelope"
+        string encrypted_refresh_token "provider-backed only; protected envelope"
+        datetime token_expiry "provider-backed only"
+        datetime last_token_refresh_at "provider-backed only"
+        datetime refresh_token_expires_at "provider-backed only; drives expiring (≤7d) vs expired"
+        enum last_token_refresh_outcome "success | failure (provider-backed only, nullable)"
+        enum token_health_state "healthy | expiring | expired | unknown (provider-backed only, nullable)"
+        enum status "active | suspended | deprovisioned (both kinds)"
+        enum token_status "provider-backed only; empty for built_in"
         datetime created_at
         datetime updated_at
     }
@@ -104,7 +105,7 @@ erDiagram
         string slug
         string display_name
         string description
-        uuid identity_id "same tenant"
+        uuid identity_id "same tenant; either identity kind, re-pointable"
         uuid role_id "same tenant"
         string model_id
         string system_instruction
@@ -334,13 +335,13 @@ erDiagram
 | **AgentRoleSOP** | Join table linking an AgentRole to a Sop. Granting an SOP implicitly includes all Skills it depends on and all MCP tools those Skills require. |
 | **AgentRoleSkill** | Join table linking an AgentRole to a Skill directly (outside of any SOP). Contributes the Skill's required MCP tools to the role's allowed tool set. |
 | **AgentRoleMcpSession** | Join table giving an AgentRole the credential/resource context of an MCP session (at most one session per server per role). |
-| **AgentIdentity** | An agent's user account in a dedicated identity provider realm (e.g. `ai_agents`). Stores encrypted OAuth access/refresh tokens, refreshed automatically; `token_status` (`active`/`expired`/`refresh_failed`) blocks execution when it becomes `refresh_failed`. Token-health fields (`refresh_token_expires_at`, `last_token_refresh_outcome`, `token_health_state`) carry the computed `healthy | expiring ≤7d | expired | unknown` state surfaced on dashboard and topology. Name/slug is the slug-safe runtime identifier; display labels stay user-friendly. |
-| **AgentType** | The definition of an agent class: identity, permission role, runtime model, system instruction, and input/output **contracts**. `input_type` (`none` \| `text` \| `typed` \| `conversation`) selects the input interface — `text` takes free-text input described by the required `input_description`; `typed` is satisfied by `input_data_type_id` (preferred) or a legacy free-text `input_schema`. `result_type` is the **declared result type**: `text` and `typed` are the selectable values, and the legacy `auto` \| `markdown` \| `json` values stay readable and normalise on read to `text` (conversational agent types always read as markdown rendering). `output_data_type_id` links the `AgentDataType` carrying the output contract and is required exactly when `result_type` is `typed`. `model_id` resolves at runtime against active `ModelConfig.enabled_models` (no direct FK). Slug is the canonical routing key for delegation and protocol metadata. Curated SOP/skill bindings live in `AgentTypeSopBinding` / `AgentTypeSkillBinding`. `is_system = true` marks a **platform-supplied** agent type (e.g. the seeded Control Center Assistant), protected from user edit/delete. |
+| **AgentIdentity** | A first-class agent principal of **one of two kinds**, discriminated by `identity_kind`: `provider_backed` — an agent's user account in a dedicated identity provider realm (e.g. `ai_agents`), holding encrypted OAuth access/refresh tokens refreshed automatically; `built_in` — a token-free, provider-free principal for evaluation and internal execution. Every token, realm and refresh attribute (`identity_type`, `realm_name`, token columns, token-health fields) is meaningful for provider-backed identities only and stays empty for built-ins, which are never refreshed, never expire and are excluded from pass-through authentication to MCP servers and third-party APIs. `status` (`active`/`suspended`/`deprovisioned`) covers the lifecycle of both kinds; `token_status` (`active`/`expired`/`refresh_failed`) blocks execution when it becomes `refresh_failed` and is meaningless for built-ins. Token-health fields (`refresh_token_expires_at`, `last_token_refresh_outcome`, `token_health_state`) carry the computed `healthy | expiring ≤7d | expired | unknown` state surfaced on dashboard and topology. Name/slug is the slug-safe runtime identifier; display labels stay user-friendly. Token columns are **protected at rest** as tenant- and record-bound envelopes — no plaintext duplicate column exists. |
+| **AgentType** | The definition of an agent class: identity, permission role, runtime model, system instruction, and input/output **contracts**. `input_type` (`none` \| `text` \| `typed` \| `conversation`) selects the input interface — `text` takes free-text input described by the required `input_description`; `typed` is satisfied by `input_data_type_id` (preferred) or a legacy free-text `input_schema`. `result_type` is the **declared result type**: `text` and `typed` are the selectable values, and the legacy `auto` \| `markdown` \| `json` values stay readable and normalise on read to `text` (conversational agent types always read as markdown rendering). `output_data_type_id` links the `AgentDataType` carrying the output contract and is required exactly when `result_type` is `typed`. `model_id` resolves at runtime against active `ModelConfig.enabled_models` (no direct FK). Slug is the canonical routing key for delegation and protocol metadata. Curated SOP/skill bindings live in `AgentTypeSopBinding` / `AgentTypeSkillBinding`. `is_system = true` marks a **platform-supplied** agent type (e.g. the seeded Control Center Assistant), protected from user edit/delete. `identity_id` may reference an identity of **either kind** (provider-backed or built-in) and is re-pointable. |
 | **AgentTypeSopBinding** | Join entity binding an AgentType to a Sop at an explicit `order` position (unique per pair); the merged order across SOP and skill bindings drives system-instruction generation and plan context. |
 | **AgentTypeSkillBinding** | Join entity binding an AgentType to a Skill at an explicit `order` position (unique per pair), merged with SOP bindings. |
 | **AgentSession** | A single agent execution instance from submission through completion — the agent instance record behind the dashboard, and the **result envelope** for that run: `status` (lifecycle), `result_type` (declared result type as recorded at execution time, so editing the agent type later cannot change what a past result *was*), `result_validation_status` (`not_applicable` \| `valid` \| `validation_error`) and the payload in `output_data`; `error_message` carries the failure reason. Also stores input, timing, `conversation_history` for conversational agents, and `parent_job_id` for delegation provenance; provides session context for `get_data`/`get_output`. `output_id` is an optional convenience link to the typed output. Status includes `waiting_for_human` while paused pending an intervene response. |
 | **AgentA2ASessionLink** | Tracks A2A requester/receiver linkage for delegated runs. Supports shared-session lifecycle tracking, receiver cleanup decisions, and delegated execution status visibility. |
-| **AgentData** | A named, typed record saved via the `save_data` tool; zero or more per session (intermediate, optional), scoped to an AgentType and AgentSession and queried by `get_data`. |
+| **AgentData** | A named, typed record saved via the `save_data` tool; zero or more per session (intermediate, optional), scoped to an AgentType plus its owning execution context — an AgentSession (`session_id`) for task runs, or a `ConversationSession` (`conversation_session_id`) for conversation turns, which have no backing AgentJob — and queried by `get_data`. |
 | **AgentOutput** | Immutable record of one **typed** execution result: agent type + execution session + data type schema, with `field_values` keyed by field name and `result_type` making the record self-describing when read alone (always `typed`). `validation_status` is `valid` or `validation_error`; `raw_output` keeps the unparsed text as a render fallback when validation fails. Non-typed results (text/markdown/JSON) have **no** output row — they are read from the session envelope. |
 | **AgentDataType** | Central registry of reusable **input and output contracts**: `schema` is the canonical definition (supported primitive subset plus `text`/multiline fields, one level of child reference, and a list on any field); `schema_version` marks the definition dialect and `is_guided_representable` is false when the guided editor cannot display the full definition (the definition is never truncated). `fields` is the **guided projection**, regenerated from `schema` on every save — legacy rows carry only `fields` and read through a derived definition until saved. `slug` is the canonical identifier used by `query_result` at runtime. Tenant-owned (no platform-shared types); name/slug unique per tenant and resolved within the calling tenant. Cannot be deleted while referenced by an agent type (input or output), a decision tool, or a parent data type. |
 | **AgentDataTypeChildReference** | Integrity projection of a **one-level** child reference between two data types. A child-bearing field in the parent's canonical definition stores the child's data type id (so renames never break the parent); this entity mirrors that edge as rows distinguished by `(parent, field_name)` so the same child may be referenced twice through different fields. `is_list` records single vs list-of-child (primitive lists live in the definition, not here). Rows are regenerated wholesale from the definition on every parent save and are never hand-edited. |
@@ -368,6 +369,17 @@ erDiagram
 - **System-provided agent types are protected**: `is_system = true` (only the Control Center Assistant today) is surfaced specially and cannot be modified or deleted; the flag is set by platform seeding only, never by tenant users.
 - **The Control Center Assistant is a seeded agent type**: each tenant gets its own `control-center-assistant` row (conversational, `is_system = true`, bound to the `control-center-management` skill and its management MCP tools) — configuration of an `AgentType` plus bindings, not a separate entity.
 - **Conversation-scoped interventions**: an `InterveneRequest` raised from a conversational turn carries `agent_session_id = NULL` (no backing `AgentJob`) and resumes from `conversation_session_id`; job-scoped requests continue to set `agent_session_id`.
+
+**Identity-kind rules:**
+
+- `identity_kind` is the **only** discriminator between the two kinds; `identity_type` keeps describing the principal flavour of a provider-backed identity and must not be overloaded for built-ins. Every pre-existing record is `provider_backed`, and a missing value reads as `provider_backed`.
+- Both kinds use the **same** permission and history graph — `AgentRoleIdentity`, `AgentType.identity_id`, execution records and audit entries reference them identically. There is one identity → role → permission chain and one history, never a parallel built-in-only path.
+- **Deletion is restricted:** an identity cannot be deleted while any `AgentType` still references it; the tenant retires it through `status` (`suspended` → `deprovisioned`) instead.
+- **Deprovisioning a bound identity** keeps the binding and its history, prevents new bindings, and requires the agent type to be re-pointed before it can run again.
+- **Re-pointing** an agent type from a built-in identity to a provider-backed one is the supported migration path to the tenant's own identity provider; the former built-in identity survives as an internal historical principal that still owns its role assignments and past execution/audit entries.
+- Creating a built-in identity is capped by the tenant's `builtin_agent_identities` quota dimension (license override → tier plan default); the cap is checked at creation time and deletion releases quota immediately. Exhausting it blocks only built-in identity creation.
+
+**Protected credentials on this page:** `ModelConfig.encrypted_api_key` is the single home for a model provider's API key — a tenant-bound protected value, never returned in clear, with only a *configured* indicator surfaced; `api_base_url` cannot embed credentials. `AgentIdentity` token columns are protected **in place** (same names and cardinality, values re-expressed as tenant-bound envelopes) — a token refresh rewrites a fresh envelope on the same row and no plaintext duplicate is ever introduced.
 
 ---
 

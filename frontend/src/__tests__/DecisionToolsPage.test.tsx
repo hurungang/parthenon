@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
-import { buildToolName, DECISION_SERVER_SLUG } from '../utils/toolNaming'
+
 
 const stableT = (k: string) => k
 vi.mock('react-i18next', () => ({
@@ -96,22 +96,20 @@ describe('DecisionToolsPage', () => {
     await renderPage()
     const notReady = await screen.findAllByText('decisionTools.notReady')
     expect(notReady).toHaveLength(1)
-    expect(screen.queryByText('decisionTools.statusActive')).not.toBeInTheDocument()
+    expect(screen.queryByText('decisionTools.stateEnabled')).not.toBeInTheDocument()
   })
 
   it('shows a single "Active" chip for a ready, enabled tool', async () => {
     await renderPage()
-    const active = await screen.findAllByText('decisionTools.statusActive')
+    const active = await screen.findAllByText('decisionTools.stateEnabled')
     expect(active).toHaveLength(1)
     expect(screen.queryByText('decisionTools.notReady')).not.toBeInTheDocument()
   })
 
-  it('lists decision tools with the canonical decision____ prefix', async () => {
+  it('lists decision tools by their slug without the decision____ wire prefix', async () => {
     await renderPage()
-    expect(
-      await screen.findByText(buildToolName(DECISION_SERVER_SLUG, 'approve_loan')),
-    ).toBeInTheDocument()
-    expect(await screen.findByText('decision____approve_loan')).toBeInTheDocument()
+    expect(await screen.findByText('approve_loan')).toBeInTheDocument()
+    expect(screen.queryByText('decision____approve_loan')).not.toBeInTheDocument()
     expect(screen.getByText('Approve small loans')).toBeInTheDocument()
   })
 
@@ -128,7 +126,7 @@ describe('DecisionToolsPage', () => {
     await renderPage()
     // PermissionDeniedAlert renders a fallback instead of crashing
     await waitFor(() => {
-      expect(screen.queryByText('decision____approve_loan')).not.toBeInTheDocument()
+      expect(screen.queryByText('approve_loan')).not.toBeInTheDocument()
     })
   })
 
@@ -202,7 +200,7 @@ describe('DecisionToolsPage', () => {
 
   it('deletes a tool after confirmation', async () => {
     await renderPage()
-    await screen.findByText('decision____approve_loan')
+    await screen.findByText('approve_loan')
     // Icon buttons carry no accessible name; find the one with the Delete icon.
     const { container } = renderResult
     const deleteBtn = Array.from(container.querySelectorAll('button')).find(

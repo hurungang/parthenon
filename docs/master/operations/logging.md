@@ -10,7 +10,7 @@ Every Parthenon service emits structured JSON log lines carrying the same correl
 |------------|--------|
 | [logging-platform.md](logging-platform.md) | One row per component; startup validation events; configuration-source resolution; setup tool output; telemetry subsystem |
 | [logging-agents.md](logging-agents.md) | Agent Runtime session, permission, and identity events; guardrail events, canonical reason taxonomy, required fields |
-| [logging-security.md](logging-security.md) | Multi-tenancy events; super admin and OIDC identity; auth pipeline; security guardrails; certificate lifecycle; internal API boundary |
+| [logging-security.md](logging-security.md) | Multi-tenancy events; super admin and OIDC identity; security guardrails; certificate lifecycle; secret protection and key custody; internal API boundary |
 | [logging-integrations.md](logging-integrations.md) | MCP demo app; API-key auth and management; third-party client integration and its usage audit table |
 | [logging-control-center-assistant.md](logging-control-center-assistant.md) | `cc____` management tools and permissions; MCP OAuth plane; `cc` entity guards; assistant seed; meta-tool dispatch; catalog anomalies |
 | [logging-conversation-turns.md](logging-conversation-turns.md) | Conversation turn lifecycle; interventions (confirmation/HITL); conversation activity and resumable-turn events with grep hints |
@@ -84,6 +84,21 @@ Grep patterns for troubleshooting:
 - Search for `auth.pipeline.` to find which auth tier handled each request
 - Search for `oidc.registry.` to find registry initialization and reload events
 
+### Secret Protection and Key Custody Logs
+
+All secret-protection events are emitted by Control Center and written to `backend/logs/control-center.log`; Agent Runtime and Communication Hub hold no key and emit none. Operator-run rotation, backfill, and audit commands print their summaries to the operator's session — capture them with the run record. Search keywords:
+
+- `secret.key.validation` — master-key startup validation (refused in production, warned elsewhere)
+- `secret.rotation` / `Master-key rotation` / `Data-key rotation` — rotation refusals, aborts, and run outcomes
+- `Secret backfill` / `Adoption re-protection` — per-row conversion failures
+- `Failed to decrypt credentials` — a stored credential could not be decrypted (tenant and location kept, value never logged)
+
+The event fields and the never-log list are in [logging-security.md](logging-security.md) under Secret Protection Log Events.
+
+### Built-in Agent Identity Lifecycle Logs
+
+Identity creation, retirement, deletion, and refusal messages are ordinary Control Center application log lines in `backend/logs/control-center.log`; they are not structured events. Search keywords: `Created built-in AgentIdentity`, `Retired AgentIdentity`, `Token refresh refused (kind)`, `Quota exhausted`, `credential_requirement_failed`, `identity_deprovisioned`. See [logging-agents.md](logging-agents.md) under Agent Identity Lifecycle and Refusal Log Lines.
+
 ### Three-Service Architecture Log Access
 
 | Source | Docker Compose | Kubernetes | Loki |
@@ -125,3 +140,11 @@ Management-tool, MCP OAuth, `cc` entity, assistant seed, meta-tool, catalog, and
 ### Conversation Activity and Resumable Turn Events
 
 Activity upsert/hydration/touch, checkpoint, claim, resume dispatch, and terminal-resolution events with grep hints → [logging-conversation-turns.md](logging-conversation-turns.md).
+
+### Secret Protection and Key Custody Events
+
+Startup key validation, rotation/backfill/adoption failures, and the `secret_rotation` tenant audit event, with required fields and the never-log list → [logging-security.md](logging-security.md) (Secret Protection Log Events). Control Center only; no such events exist in AR or CH logs.
+
+### Agent Identity Lifecycle and Refusal Events
+
+Built-in and provider-backed identity creation/retirement/deletion application log lines, the wording rule for refusals, and why a save-time refusal is not logged → [logging-agents.md](logging-agents.md) (Agent Identity Lifecycle and Refusal Log Lines).

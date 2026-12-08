@@ -56,7 +56,7 @@ class NotificationHook:
             )
             # test_channel is a canned send; use _dispatch directly for custom content
             repo = NotificationRepository(db)
-            props = await svc._load_decrypted_properties(channel.id)
+            props = await svc._load_decrypted_properties(channel)
             log = await repo.create_notification_log(
                 channel_id=channel.id,
                 source_type=SourceType.MANUAL,
@@ -123,7 +123,7 @@ class NotificationHook:
 
             svc = NotificationService(db)
             repo = NotificationRepository(db)
-            props = await svc._load_decrypted_properties(channel.id)
+            props = await svc._load_decrypted_properties(channel)
             log = await repo.create_notification_log(
                 channel_id=channel.id,
                 source_type=SourceType.MANUAL,

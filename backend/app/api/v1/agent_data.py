@@ -37,6 +37,9 @@ async def list_agent_data(
     data_name: str | None = Query(None, description="Exact match filter on data name"),
     agent_type_id: uuid.UUID | None = Query(None, description="Filter by agent type ID"),
     session_id: uuid.UUID | None = Query(None, description="Filter by session ID"),
+    conversation_session_id: uuid.UUID | None = Query(
+        None, description="Filter by conversation session ID"
+    ),
     page: int = Query(1, ge=1, description="Page number (1-indexed)"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: dict = Depends(require_permission(RT_AGENT_DATA, "read")),
@@ -56,6 +59,7 @@ async def list_agent_data(
         data_name=data_name,
         agent_type_id=agent_type_id,
         session_id=session_id,
+        conversation_session_id=conversation_session_id,
         page=page,
         page_size=page_size,
         tenant_id=tenant_id,
@@ -69,6 +73,7 @@ async def list_agent_data(
                 id=record.id,
                 agent_type_id=record.agent_type_id,
                 session_id=record.session_id,
+                conversation_session_id=record.conversation_session_id,
                 data_name=record.data_name,
                 data_value=record.data_value,
                 data_type=record.data_type,
@@ -112,6 +117,7 @@ async def get_agent_data(
         id=record.id,
         agent_type_id=record.agent_type_id,
         session_id=record.session_id,
+        conversation_session_id=record.conversation_session_id,
         data_name=record.data_name,
         data_value=record.data_value,
         data_type=record.data_type,

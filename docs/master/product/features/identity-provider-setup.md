@@ -40,6 +40,10 @@ With the mapper in place, the JWT `groups` claim flows end-to-end:
 
 No changes to the `GroupClaimMapper` or auth middleware were needed — they were already designed to process the `groups` claim correctly once it is present.
 
+## Identity Provider Credentials
+
+A tenant's identity-provider configuration carries a client secret. That secret is a tenant secret: unreadable at rest, bound to the owning tenant and record, and never returned once saved. The configuration surface shows only whether a secret is configured; an administrator replacing it re-enters it rather than reading the current value back, and connection tests confirm it works without exposing it (see [Secret Protection](secret-protection.md)).
+
 ## Impact on Existing Setups
 
 - **New installations**: Group membership mapping works out of the box after completing the setup wizard — no additional steps needed
@@ -52,6 +56,7 @@ No changes to the `GroupClaimMapper` or auth middleware were needed — they wer
 - Group-based role assignment works on first login after setup
 - Reprovisioning adds the mapper to existing clients without creating duplicates
 - External OIDC providers are unaffected — group claim mapping is configured in the external provider
+- A saved client secret is never returned; the configuration shows only a configured / not-configured indicator, and changing the secret requires re-entry
 
 ## Multi-Tenancy Notes
 

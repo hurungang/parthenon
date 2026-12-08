@@ -32,6 +32,7 @@ from app.middleware.auth import validate_raw_token
 from app.db.models.agents import (
     AgentPlan,
     AgentIdentity,
+    AgentIdentityKind,
     AgentInstance,
     AgentInputType,
     AgentJob,
@@ -99,10 +100,15 @@ from app.schemas.agents import (
     AssistantModelConfigUpdate,
 )
 from app.services.agents.agent_type_service import AgentTypeService
-from app.services.agents.binding_validation import validate_bindings
+from app.services.agents.binding_validation import (
+    enforce_agent_type_binding_guard,
+    populate_agent_type_credential_views,
+    validate_bindings,
+)
 from app.services.agents.guardrails import PLATFORM_DEFAULT_MAX_DELEGATION_DEPTH
 from app.services.agents.identity_service import (
     AgentIdentityConflictError,
+    AgentIdentityKindError,
     AgentIdentityNotFoundError,
     AgentIdentityService,
     AgentOAuthError,
@@ -481,37 +487,82 @@ async def get_mcp_session_coverage(
 
 @AgentIdentityRouter.get("", response_model=list[AgentIdentityRead])
 async def list_agent_identities(
+    request: Request,
     db: DbSession,
     limit: int = Query(1000, ge=1, le=5000),
     offset: int = Query(0, ge=0),
     _: dict = Depends(require_permission(RT_AGENT, "read")),
 ) -> list[AgentIdentity]:
-    return await _identity_service.list_identities(db, limit=limit, offset=offset)
+    return await _identity_service.list_identities(
+        db,
+        limit=limit,
+        offset=offset,
+        tenant_id=_contract_tenant_id(request),
+    )
 
 
 @AgentIdentityRouter.post("", response_model=AgentIdentityRead, status_code=status.HTTP_201_CREATED)
 async def create_agent_identity(
     body: AgentIdentityCreate,
+    request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "create")),
 ) -> AgentIdentity:
-    return await _identity_service.create_identity(
-        name=body.name,
-        realm_name=body.realm_name,
-        realm_username=body.realm_username,
-        status=body.status,
-        db=db,
-    )
+    """Create an agent identity of either kind.
+
+    ``identity_kind == built_in`` dispatches to the provider-free path and is
+    quota-gated BEFORE any write, using the same tenant resolution as the
+    agent-type gate (the gate itself is inert when multi-tenancy is off). A
+    provider-backed payload keeps the existing creation behaviour unchanged.
+    """
+    from app.core.tenant_context import get_tenant_context
+    from app.services.tenancy.quota_service import get_tenant_quota_service
+
+    tenant_context = get_tenant_context(request)
+    tenant_id = tenant_context.tenant_id if tenant_context.is_set else None
+
+    try:
+        if body.identity_kind == AgentIdentityKind.built_in:
+            # Quota gate: built-in identities — consulted BEFORE any write.
+            # The existing 403 handler renders tier/limit/usage/next-step and
+            # writes the quota_exhausted audit row.
+            if tenant_context.is_set:
+                await get_tenant_quota_service().ensure_builtin_agent_identities(
+                    db, tenant_context.tenant_id
+                )
+            return await _identity_service.create_builtin_identity(
+                db, tenant_id, body.name
+            )
+
+        # Provider-backed path — unchanged behaviour.
+        assert body.realm_name is not None and body.realm_username is not None
+        return await _identity_service.create_identity(
+            name=body.name,
+            realm_name=body.realm_name,
+            realm_username=body.realm_username,
+            status=body.status,
+            db=db,
+            tenant_id=tenant_id,
+        )
+    except AgentIdentityConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except AgentIdentityKindError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        )
 
 
 @AgentIdentityRouter.get("/{identity_id}", response_model=AgentIdentityRead)
 async def get_agent_identity(
     identity_id: uuid.UUID,
+    request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "read")),
 ) -> AgentIdentity:
     try:
-        return await _identity_service.get_identity(identity_id, db)
+        return await _identity_service.get_identity(
+            identity_id, db, tenant_id=_contract_tenant_id(request)
+        )
     except AgentIdentityNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
@@ -520,6 +571,7 @@ async def get_agent_identity(
 async def update_agent_identity(
     identity_id: uuid.UUID,
     body: AgentIdentityUpdate,
+    request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "update")),
 ) -> AgentIdentity:
@@ -531,6 +583,38 @@ async def update_agent_identity(
             realm_username=body.realm_username,
             status=body.status,
             db=db,
+            identity_kind=body.identity_kind,
+            tenant_id=_contract_tenant_id(request),
+        )
+    except AgentIdentityNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except AgentIdentityKindError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        )
+    except AgentIdentityConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        )
+
+
+@AgentIdentityRouter.post(
+    "/{identity_id}/retire", response_model=AgentIdentityRead
+)
+async def retire_agent_identity(
+    identity_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    _: dict = Depends(require_permission(RT_AGENT, "update")),
+) -> AgentIdentity:
+    """Move an identity to ``deprovisioned`` (idempotent).
+
+    Role assignments and ``AgentType`` references are preserved; the built-in
+    quota slot is retained (only deletion releases it).
+    """
+    try:
+        return await _identity_service.retire_identity(
+            identity_id, db, tenant_id=_contract_tenant_id(request)
         )
     except AgentIdentityNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -539,11 +623,14 @@ async def update_agent_identity(
 @AgentIdentityRouter.delete("/{identity_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_agent_identity(
     identity_id: uuid.UUID,
+    request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "delete")),
 ) -> None:
     try:
-        await _identity_service.delete_identity(identity_id, db)
+        await _identity_service.delete_identity(
+            identity_id, db, tenant_id=_contract_tenant_id(request)
+        )
     except AgentIdentityNotFoundError as exc:
         logger.warning("Agent identity not found for deletion: %s", identity_id)
         raise HTTPException(status_code=404, detail=str(exc))
@@ -560,12 +647,18 @@ async def delete_agent_identity(
 async def assign_roles_to_identity(
     identity_id: uuid.UUID,
     body: AgentRoleAssignment,
+    request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "update")),
 ) -> None:
     """Bulk-assign roles to an agent identity."""
     try:
-        await _identity_service.assign_roles(identity_id=identity_id, role_ids=body.role_ids, db=db)
+        await _identity_service.assign_roles(
+            identity_id=identity_id,
+            role_ids=body.role_ids,
+            db=db,
+            tenant_id=_contract_tenant_id(request),
+        )
     except AgentIdentityNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
@@ -574,12 +667,18 @@ async def assign_roles_to_identity(
 async def remove_role_from_identity(
     identity_id: uuid.UUID,
     role_id: uuid.UUID,
+    request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "update")),
 ) -> None:
     """Remove a specific role assignment from an identity."""
     try:
-        await _identity_service.remove_role(identity_id=identity_id, role_id=role_id, db=db)
+        await _identity_service.remove_role(
+            identity_id=identity_id,
+            role_id=role_id,
+            db=db,
+            tenant_id=_contract_tenant_id(request),
+        )
     except AgentIdentityNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
@@ -587,12 +686,17 @@ async def remove_role_from_identity(
 @AgentIdentityRouter.get("/{identity_id}/roles", response_model=list[AgentRoleRead])
 async def list_identity_roles(
     identity_id: uuid.UUID,
+    request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "read")),
 ) -> list:
     """List all roles assigned to an identity."""
     try:
-        return await _identity_service.list_roles(identity_id=identity_id, db=db)
+        return await _identity_service.list_roles(
+            identity_id=identity_id,
+            db=db,
+            tenant_id=_contract_tenant_id(request),
+        )
     except AgentIdentityNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
@@ -600,12 +704,17 @@ async def list_identity_roles(
 @AgentIdentityRouter.post("/{identity_id}/refresh-token", response_model=AgentIdentityRead)
 async def refresh_identity_token(
     identity_id: uuid.UUID,
+    request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "update")),
 ) -> AgentIdentity:
     """Refresh the access token for an agent identity using its stored refresh token."""
     try:
-        result = await _identity_service.refresh_token(identity_id=identity_id, db=db)
+        result = await _identity_service.refresh_token(
+            identity_id=identity_id,
+            db=db,
+            tenant_id=_contract_tenant_id(request),
+        )
         logger.info(
             "Successfully refreshed token for identity %s (name: %s)",
             identity_id,
@@ -615,6 +724,11 @@ async def refresh_identity_token(
     except AgentIdentityNotFoundError as exc:
         logger.warning("Agent identity not found for token refresh: %s", identity_id)
         raise HTTPException(status_code=404, detail=str(exc))
+    except AgentIdentityKindError as exc:
+        logger.info("Token refresh refused (kind): %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        )
     except AgentOAuthError as exc:
         logger.error(
             "Token refresh failed for identity %s: %s",
@@ -634,11 +748,18 @@ async def get_reauth_url(
     """Get an OAuth re-authentication URL for an expired identity."""
     try:
         url = await _identity_service.get_reauth_url(
-            identity_id=identity_id, request=request, db=db
+            identity_id=identity_id,
+            request=request,
+            db=db,
+            tenant_id=_contract_tenant_id(request),
         )
         return {"authorization_url": url}
     except AgentIdentityNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except AgentIdentityKindError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        )
 
 
 # ── Agent Session (Job) Endpoints ──────────────────────────────────────────────
@@ -1445,6 +1566,18 @@ def _contract_tenant_id(request: Request) -> uuid.UUID | None:
     return tenant_context.tenant_id if tenant_context.is_set else None
 
 
+async def _get_scoped_agent_type(
+    db: AsyncSession,
+    type_id: uuid.UUID,
+    tenant_id: uuid.UUID | None,
+) -> AgentType | None:
+    """Fetch an agent type by id, scoped to the request tenant when resolved."""
+    stmt = select(AgentType).where(AgentType.id == type_id)
+    if tenant_id is not None:
+        stmt = stmt.where(AgentType.tenant_id == tenant_id)
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
 async def _resolve_contract_reference(
     db: AsyncSession,
     data_type_id: uuid.UUID | None,
@@ -1530,12 +1663,13 @@ def _normalized_result_type(
 
 @AgentTypeRouter.get("", response_model=list[AgentTypeRead])
 async def list_agent_types(
+    request: Request,
     db: DbSession,
     limit: int = Query(1000, ge=1, le=5000),
     offset: int = Query(0, ge=0),
     _: dict = Depends(require_permission(RT_AGENT, "read")),
 ) -> list[AgentTypeRead]:
-    result = await db.execute(
+    stmt = (
         select(AgentType)
         .order_by(AgentType.name)
         .options(
@@ -1545,9 +1679,11 @@ async def list_agent_types(
             selectinload(AgentType.sop_bindings).selectinload(AgentTypeSopBinding.sop),
             selectinload(AgentType.skill_bindings).selectinload(AgentTypeSkillBinding.skill),
         )
-        .offset(offset)
-        .limit(limit)
     )
+    tenant_id = _contract_tenant_id(request)
+    if tenant_id is not None:
+        stmt = stmt.where(AgentType.tenant_id == tenant_id)
+    result = await db.execute(stmt.offset(offset).limit(limit))
     agents = list(result.scalars().all())
     reads = [AgentTypeRead.model_validate(a) for a in agents]
     # One grouped query for the whole page instead of one per agent (N+1).
@@ -1558,6 +1694,7 @@ async def list_agent_types(
         read.plan_stale, read.optimized_plan_stale = _staleness_flags(
             agent, latest_ready.get(agent.id)
         )
+    await populate_agent_type_credential_views(db, agents, reads)
     return reads
 
 
@@ -1623,8 +1760,18 @@ async def create_agent_type(
                 ).model_dump(mode="json"),
             )
 
+    # Credential-requirement boundary + retired-identity refusal (save time,
+    # never mid-run). Shared with the management/assistant write path.
+    await enforce_agent_type_binding_guard(
+        db,
+        identity_id=body.identity_id,
+        role_id=body.role_id,
+        skill_ids=[binding.skill_id for binding in body.skill_bindings],
+    )
+
     try:
         agent_type = AgentType(
+            tenant_id=_contract_tenant_id(request),
             name=body.name,
             description=body.description,
             identity_id=body.identity_id,
@@ -1732,7 +1879,9 @@ async def create_agent_type(
         )
     )
     agent_type = result.scalar_one()
-    return AgentTypeRead.model_validate(agent_type)
+    read = AgentTypeRead.model_validate(agent_type)
+    await populate_agent_type_credential_views(db, [agent_type], [read])
+    return read
 
 
 
@@ -1810,10 +1959,11 @@ async def _plan_staleness(db: AsyncSession, agent_type: AgentType) -> tuple[bool
 @AgentTypeRouter.get("/{type_id}", response_model=AgentTypeRead)
 async def get_agent_type(
     type_id: uuid.UUID,
+    request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "read")),
 ) -> AgentTypeRead:
-    result = await db.execute(
+    stmt = (
         select(AgentType)
         .where(AgentType.id == type_id)
         .options(
@@ -1824,11 +1974,16 @@ async def get_agent_type(
             selectinload(AgentType.skill_bindings).selectinload(AgentTypeSkillBinding.skill),
         )
     )
+    tenant_id = _contract_tenant_id(request)
+    if tenant_id is not None:
+        stmt = stmt.where(AgentType.tenant_id == tenant_id)
+    result = await db.execute(stmt)
     agent_type = result.scalar_one_or_none()
     if not agent_type:
         raise HTTPException(status_code=404, detail="Agent type not found")
     read = AgentTypeRead.model_validate(agent_type)
     read.plan_stale, read.optimized_plan_stale = await _plan_staleness(db, agent_type)
+    await populate_agent_type_credential_views(db, [agent_type], [read])
     return read
 
 
@@ -1840,7 +1995,7 @@ async def update_agent_type(
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "update")),
 ) -> AgentTypeRead:
-    agent_type = await db.get(AgentType, type_id)
+    agent_type = await _get_scoped_agent_type(db, type_id, _contract_tenant_id(request))
     if not agent_type:
         raise HTTPException(status_code=404, detail="Agent type not found")
 
@@ -1999,6 +2154,40 @@ async def update_agent_type(
                 ).model_dump(mode="json"),
             )
 
+    # Credential-requirement boundary + retired-identity refusal. Runs when any
+    # binding-relevant field is touched; "selecting a retired identity" is only
+    # refused when identity_id is explicitly submitted (existing references
+    # keep loading and are flagged for re-pointing by the read model).
+    if (
+        "identity_id" in update_data
+        or "role_id" in update_data
+        or sop_bindings_provided
+        or skill_bindings_provided
+    ):
+        effective_identity_id = (
+            update_data["identity_id"]
+            if "identity_id" in update_data
+            else agent_type.identity_id
+        )
+        if skill_bindings_provided:
+            effective_skill_ids = [
+                binding.skill_id for binding in (raw_skill_bindings or [])
+            ]
+        else:
+            existing_skill_ids = await db.execute(
+                select(AgentTypeSkillBinding.skill_id).where(
+                    AgentTypeSkillBinding.agent_type_id == agent_type.id
+                )
+            )
+            effective_skill_ids = [row[0] for row in existing_skill_ids.all()]
+        await enforce_agent_type_binding_guard(
+            db,
+            identity_id=effective_identity_id,
+            role_id=effective_role_id,
+            skill_ids=effective_skill_ids,
+            check_retired="identity_id" in update_data,
+        )
+
     # Separate binding fields from regular fields to handle binding updates differently
     update_data.pop("sop_bindings", None)
     update_data.pop("skill_bindings", None)
@@ -2129,7 +2318,9 @@ async def update_agent_type(
         )
     )
     agent_type = result.scalar_one()
-    return AgentTypeRead.model_validate(agent_type)
+    read = AgentTypeRead.model_validate(agent_type)
+    await populate_agent_type_credential_views(db, [agent_type], [read])
+    return read
 
 
 @AgentTypeRouter.post("/{type_id}/regenerate-plan", response_model=AgentTypeRead)
@@ -2215,6 +2406,7 @@ async def regenerate_agent_type_plan(
     agent_type = result.scalar_one()
     read = AgentTypeRead.model_validate(agent_type)
     read.plan_stale, read.optimized_plan_stale = await _plan_staleness(db, agent_type)
+    await populate_agent_type_credential_views(db, [agent_type], [read])
     return read
 
 
@@ -2392,10 +2584,11 @@ def _optimized_plan_payload(optimized: Any) -> dict[str, Any]:
 @AgentTypeRouter.delete("/{type_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_agent_type(
     type_id: uuid.UUID,
+    request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_AGENT, "delete")),
 ) -> None:
-    agent_type = await db.get(AgentType, type_id)
+    agent_type = await _get_scoped_agent_type(db, type_id, _contract_tenant_id(request))
     if not agent_type:
         raise HTTPException(status_code=404, detail="Agent type not found")
     if getattr(agent_type, "is_system", False):

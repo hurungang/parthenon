@@ -2,7 +2,7 @@
 
 ## Overview
 
-Decision tools are interactive, tenant-scoped tools derived from Agent Data Types: when an agent needs structured human input mid-run, the decision toolset renders the data type's typed fields as questions, gates on answer confidence, and persists the resulting structured output. Decision tools are exposed to agents as virtual tool ids (`resolve_virtual_tool_id`) alongside system tools and MCP tools, and follow the same `server____tool`-style routing through the Communication Hub to Control Center (internal wire format `decision____<tool>` unchanged). Selection of a data type is a **read-only registry choice**: no ad-hoc schema authoring, child references and list fields are inherited from the definition, and data-type deletion protection names decision tools as dependents.
+Decision tools are interactive, tenant-scoped tools that consume an Agent Data Type as **input only** and define their returned shape as an **answer contract**: when an agent needs structured human input mid-run, the decision toolset renders the data type's typed fields as questions, derives a contract with one field per question, gates on answer confidence, and persists the resulting structured output. Decision tools are exposed to agents as virtual tool ids (`resolve_virtual_tool_id`) alongside system tools and MCP tools, and follow the same `server____tool`-style routing through the Communication Hub to Control Center (internal wire format `decision____<tool>` unchanged). The contract is materialised on save (manual questions win; a legacy output data type seeds it only when no questions exist) and captures the input signature so later data-type drift can be reported. Data-type deletion protection names decision tools as dependents through their input reference; the retired legacy output reference uses `ON DELETE SET NULL` and never blocks deletion.
 
 The subsystem is vendor-abstracted through the **Decision Model Providers** catalogue (multi-vendor generalisation of the former single System One Provider): administrators register any number of decision vendors with encrypted, write-only credentials, manage a per-vendor model catalogue with individual enable/disable and vendor-level cascade (mirroring the LLM Model Configurations availability pattern), and each decision tool explicitly references one enabled decision model instead of the legacy free-text `provider_model`. `SystemOneClient` remains the client protocol, with `TypeSafeJevClient` as the built-in implementation and `get_system_one_client` generalised to instantiate a client per provider from its own config (credential decrypted at call time only, inside Control Center).
 
@@ -10,7 +10,7 @@ The decision execution path resolves the tool's selected model to a provider + m
 
 Decision guardrails reuse the SAME `model_guardrail_configurations` + `model_usage_postures` tables as LLM guardrails, discriminated by `config_source` (`model_config` vs `decision_provider`) with a nullable `decision_provider_id` FK; decision rows keep `model_id` NULL. The LLM listing filters to `model_config` and the decision pre-call check (`check_pre_call`) filters to `decision_provider` — the two scopes never mix in either direction.
 
-Strict tenant isolation (strict-tenant-isolation change): decision tools resolve **strictly within the caller's tenant** — a tool named `tool_a` in tenant A is never resolvable from tenant B; input/output data-type resolution is exact tenant match (no `IS NULL OR own` fallback); readiness gating and question derivation operate on the bound tenant's data types only.
+Strict tenant isolation (strict-tenant-isolation change): decision tools resolve **strictly within the caller's tenant** — a tool named `tool_a` in tenant A is never resolvable from tenant B; input data-type resolution (and the legacy output reference) is an exact tenant match (no `IS NULL OR own` fallback); readiness gating and question derivation operate on the bound tenant's data types only.
 
 ## Key Components
 
@@ -18,7 +18,8 @@ Strict tenant isolation (strict-tenant-isolation change): decision tools resolve
 |-----------|-------------|
 | `SystemOneProviderConfigService` | Control Center service: multi-provider CRUD per tenant, duplicate display-name-per-vendor rejection, delete blocked with named blocking references, write-only credentials (`to_read` never exposes them), per-provider `test_connection`, vendor model discovery/import, availability seeding; `get_active_provider` retained as backward-compat wrapper |
 | `DecisionModelCatalogueService` | Per-model enable/disable per provider mirroring `ModelAvailabilityService`: `set_vendor_disabled` (cascade preserving manual disables), `set_model_disabled`, `list_hierarchy`, `list_enabled_models`, `resolve_selection`, decision-scoped `check_pre_call` guardrail check, `usage_identity` |
-| `DecisionToolService` | Decision tool CRUD, tenant-contained data-type resolution (`_resolve_data_types`), question derivation from output types, virtual tool id resolution, readiness validation, selected-model reference validation; resolves the decision-tool input schema from the data type's canonical definition (one-level child expansion, list markers; legacy rows derive through the canonicalizer) |
+| `DecisionToolService` | Decision tool CRUD, tenant-contained data-type resolution (`_resolve_data_types`), question resolution (manual → stored → legacy output derivation), contract and input-signature materialisation on save, input-drift computation, readiness validation, selected-model reference validation, description regeneration (including the data-type write path's fan-out); resolves the decision-tool input schema from the data type's canonical definition (one-level child expansion, list markers; legacy rows derive through the canonicalizer) |
+| `decision_contract` helpers | Pure contract layer: derive a contract from questions or legacy fields, rebuild transient execution questions from a contract, project contract fields for UI/description, and capture/diff the input signature (`added` / `removed` / `type_changed` with human names) |
 | `DecisionExecutionEngine` | Executes a decision flow: resolve the tool within the caller's tenant → resolve the selected enabled model → guardrail/budget pre-call checks → build state → normalize answers → confidence gate (`compute_confidence_gate`, `derive_effective_confidence`) → vendor call → persist structured output with provider/model identity |
 | `ModelUsageGuardrailService` | Budget/spend posture service reused for decision pre-call checks and metering; decision-scoped guardrail CRUD + posture on the shared tables |
 | `SystemOneClient` (protocol) | Vendor client contract; `SystemOneClientError` on vendor failure; `list_vendor_models` discovery with `derive_models_url` |
@@ -40,8 +41,7 @@ Strict tenant isolation (strict-tenant-isolation change): decision tools resolve
 | `DecisionModelAvailability` | model | Per-model enable/disable record mirroring `ModelAvailability` | `backend/app/db/models/decision_model_availability.py` |
 | `ModelAvailability` | model | LLM availability entity (pattern source) | `backend/app/db/models/model_availability.py` |
 | `ModelAvailabilityDisabledReason` | enum | `manual` / `vendor_cascaded` disable reasons (pattern source) | `backend/app/db/models/model_availability.py` |
-| `DecisionTool` | model | Decision tool; FK to selected availability row; legacy `provider_model` retired | `backend/app/db/models/decision_tools.py` |
-| `DecisionToolStatus` | enum | Tool status (draft/active/disabled) | `backend/app/db/models/decision_tools.py` |
+| `DecisionTool` | model | Decision tool; FK to selected availability row; carries `contract` (persisted answer shape) and `input_signature` (drift detection); legacy `provider_model` retired; `output_data_type_id` acknowledged but retired (seed/audit only, `ON DELETE SET NULL`) | `backend/app/db/models/decision_tools.py` |
 | models `__init__` exports | module | Exports the availability model | `backend/app/db/models/__init__.py` |
 | `GuardrailThresholdEvent` | model | Guardrail breach persistence reused for decision evaluations | `backend/app/db/models/guardrail_threshold_event.py` |
 | `ModelGuardrailConfiguration.config_source` / `.decision_provider_id` | columns | Scope discriminator: `model_config` (LLM) vs `decision_provider`; decision rows key via provider FK with `model_id` NULL | `backend/app/db/models/model_guardrail_configuration.py` |
@@ -81,21 +81,27 @@ Strict tenant isolation (strict-tenant-isolation change): decision tools resolve
 | `SystemOneClientError` | exception | Vendor client errors (timeouts, HTTP failures) | `backend/app/services/system_one/client.py` |
 | `DecisionToolService` | class | Decision tool CRUD; tenant-contained data-type resolution; validates selected availability row exists and is enabled | `backend/app/services/system_one/decision_tool_service.py` |
 | `DecisionToolService.create` / `.update` | methods | Tool create/update with model reference validation | `backend/app/services/system_one/decision_tool_service.py` |
-| `_resolve_data_types` | method | Input/output data-type resolution; exact tenant match (NULL fallback removed) | `backend/app/services/system_one/decision_tool_service.py` |
+| `_resolve_data_types` | method | Input data-type resolution (exact tenant match; NULL fallback removed); the legacy output type is validated only for compatibility | `backend/app/services/system_one/decision_tool_service.py` |
+| `build_contract_from_questions` | function | Derives the contract: one ordered field per question (`choice` → options, `score` → rubric, `noul` → no criteria) | `backend/app/services/system_one/decision_contract.py` |
+| `build_contract_from_fields` | function | Legacy seeding from a data-type field projection (enum → choice, number → score with default rubric, boolean → noul, string/unknown → free-form choice) | `backend/app/services/system_one/decision_contract.py` |
+| `questions_from_contract` | function | Transient (never persisted) question instances for execution and description | `backend/app/services/system_one/decision_contract.py` |
+| `contract_fields` | function | UI/description projection of a contract's fields | `backend/app/services/system_one/decision_contract.py` |
+| `input_signature` / `diff_input_signature` | functions | Capture the input signature at save time; diff stored vs current into `added` / `removed` / `type_changed` (or no drift) | `backend/app/services/system_one/decision_contract.py` |
 | `resolve_virtual_tool_id` | function | Virtual decision-tool id resolution; tenant-scoped | `backend/app/services/system_one/decision_tool_service.py` |
 | `decision_tool_virtual_tool_id` | function | Virtual tool ID mapping (wire format unchanged) | `backend/app/services/system_one/decision_tool_service.py` |
-| `derive_questions_from_output_type` | function | Derives typed questions from a data type's fields | `backend/app/services/system_one/decision_tool_service.py` |
+| `derive_questions_from_output_type` | function | Legacy execution/seed path: derives typed questions from a data type's fields | `backend/app/services/system_one/decision_tool_service.py` |
+| `_validate_readiness` | function | Readiness gate: input data type set and contract has fields (legacy output reference accepted) | `backend/app/services/system_one/decision_tool_service.py` |
+| `is_decision_tool_ready` | function | Readiness check (`input_data_type_id` + non-empty contract, legacy output accepted) | `backend/app/services/system_one/decision_tool_service.py` |
 | `_derive_question_specs` / `_coerce_question_payloads` | functions | Question spec derivation and payload coercion | `backend/app/services/system_one/decision_tool_service.py` |
-| `_validate_readiness` | function | Readiness gate for a decision tool's data types | `backend/app/services/system_one/decision_tool_service.py` |
-| `is_decision_tool_ready` | function | Readiness check | `backend/app/services/system_one/decision_tool_service.py` |
 | `DecisionToolValidationError` | exception | Validation errors incl. unknown/disabled model selection | `backend/app/services/system_one/decision_tool_service.py` |
 | `generate_decision_draft` | function | Authoring draft generation | `backend/app/services/system_one/decision_authoring_service.py` |
 | `extract_state_placeholders` | function | Extracts backtick-quoted state paths (e.g. `` `input.tier` ``) from question instructions; returned by the generate endpoint as `detected_state_paths` | `backend/app/services/system_one/decision_authoring_service.py` |
-| `generate_tool_description` | function | Auto-generates the stored tool description from the definition (purpose, questions, referenced data types); regenerated on update | `backend/app/services/system_one/decision_tool_service.py` |
+| `generate_tool_description` | function | Auto-generates the stored description from purpose + input type + contract fields; refreshed on update and for tools whose referenced input type changed | `backend/app/services/system_one/decision_tool_service.py` |
+| `refresh_descriptions_for_data_type` | function | Data-type write path: refreshes descriptions of decision tools consuming the changed type and stamps affected agents | `backend/app/services/system_one/decision_tool_service.py` |
 | `build_input_schema` | function | Async; resolves the decision-tool input schema from the data type's canonical definition (one-level child expansion, list markers; legacy rows derive through the canonicalizer) | `backend/app/services/system_one/decision_tool_service.py` |
-| `DecisionToolCreate` / `DecisionToolUpdate` / `DecisionToolRead` / `DecisionToolQuestionCreate` / `DecisionExecutionResultRead` | schemas | Tool, question, and result DTOs; input/output contracts via `input_data_type_id` / `output_data_type_id` AgentDataType references (no inline schema storage) | `backend/app/schemas/decision_tools.py` |
+| `DecisionToolCreate` / `DecisionToolUpdate` / `DecisionToolRead` / `DecisionToolQuestionCreate` / `DecisionExecutionResultRead` | schemas | Tool, question, and result DTOs: input type + questions, persisted `contract`, `input_drift` on read; `output_data_type_id` accepted and echoed but documented as legacy | `backend/app/schemas/decision_tools.py` |
 | `DecisionExecutionEngine` | class | Decision evaluation orchestration; resolves selected enabled model, applies guardrail/budget pre-call checks, records provider/model identity | `backend/app/services/system_one/decision_engine.py` |
-| `DecisionExecutionEngine.execute` | method | Evaluation entry point (model resolution + vendor call + metering) | `backend/app/services/system_one/decision_engine.py` |
+| `DecisionExecutionEngine.execute` | method | Evaluation entry point: manual questions → contract questions → legacy output derivation, then model resolution + vendor call + metering | `backend/app/services/system_one/decision_engine.py` |
 | `DecisionExecutionEngine.resolve_tool` | method | Resolves a decision tool by name WITHIN the caller's tenant; cross-tenant names never resolve | `backend/app/services/system_one/decision_engine.py` |
 | `DecisionExecutionEngine.resolve_model_selection` | method | Resolves the tool's selected availability row → provider + model (legacy fallback: enabled provider + `provider_model`) | `backend/app/services/system_one/decision_engine.py` |
 | `DecisionExecutionEngine.build_state` | method | Execution state capture | `backend/app/services/system_one/decision_engine.py` |
@@ -114,7 +120,7 @@ Strict tenant isolation (strict-tenant-isolation change): decision tools resolve
 | `list_vendor_models` | endpoint | GET /system-one/providers/{id}/vendor-models — discovered ids (502 on vendor failure) | `backend/app/api/v1/system_one.py` |
 | `import_vendor_models` | endpoint | POST /system-one/providers/{id}/import-models — import ids as availability rows | `backend/app/api/v1/system_one.py` |
 | `list_decision_guardrails` / `create_decision_guardrail` / `update_decision_guardrail` / `delete_decision_guardrail` / `get_decision_guardrail_posture` | endpoints | Decision-scoped guardrail CRUD + posture under `/system-one`, gated by `system::system_one` read/manage (existing resource type) | `backend/app/api/v1/system_one.py` |
-| `list_decision_tools` / `create_decision_tool` / `update_decision_tool` / `get_decision_tool` | endpoints | Decision tool CRUD; accepts/returns the model reference; enabled-models listing for the authoring selector | `backend/app/api/v1/decision_tools.py` |
+| `list_decision_tools` / `create_decision_tool` / `update_decision_tool` / `get_decision_tool` | endpoints | Decision tool CRUD; regenerates contract, input signature and description on create/update; read returns `contract` and `input_drift`; update/delete push-stamp affected agents | `backend/app/api/v1/decision_tools.py` |
 | `generate_decision_tool_draft` | endpoint | Draft generation endpoint | `backend/app/api/v1/decision_tools.py` |
 | `_require_system_one_configured` | function | Precondition check for multi-provider configuration | `backend/app/api/v1/decision_tools.py` |
 | `_resolve_type` (decision draft data-type resolution) | closure | Exact tenant match for decision draft data types | `backend/app/api/v1/decision_tools.py` |
@@ -134,6 +140,8 @@ Strict tenant isolation (strict-tenant-isolation change): decision tools resolve
 |--------|------|-------------|------|
 | Multi-vendor migration | migration | Idempotent schema + data migration (multi-provider shape, availability seeding, tool backfill, legacy-row dedup) | `backend/alembic/versions/8144e472dce9_decision_model_providers_multi_vendor.py` |
 | Guardrail scoping migration | migration | `model_guardrail_configurations`: `config_source` discriminator + nullable `decision_provider_id` FK; partial unique index (provider, model, period); idempotent | `backend/alembic/versions/b7d2e9f4a1c8_decision_guardrail_scoping.py` |
+| Decision tool contract migration | migration | Adds `contract` and `input_signature`, backfills manual/legacy questions and the input signature, and changes the legacy output FK to `ON DELETE SET NULL` | `backend/alembic/versions/d0e1f2a3b4c5_add_decision_tool_contract.py` |
+| Decision tool status drop migration | migration | Drops the retired status column/enum (status never gated execution) | `backend/alembic/versions/e1f2a3b4c5d6_drop_decision_tool_status.py` |
 
 ### Frontend
 
@@ -149,14 +157,17 @@ Strict tenant isolation (strict-tenant-isolation change): decision tools resolve
 | `AppShell` | component | Nav entry renamed to Decision Model Providers | `frontend/src/app/AppShell.tsx` |
 | `AppRouter` | component | Route path/labels updated (internal path may remain) | `frontend/src/app/AppRouter.tsx` |
 | i18n `systemOne.*` strings | resource | All user-facing strings renamed to "Decision Model Providers", via `t()` | `frontend/src/i18n/locales/en.json` |
-| `DecisionToolForm` | component | Enabled-decision-model selector (fed by GET /decision-tools/enabled-models, enabled models only), validated on submit; never silently empty — placeholder option when unselected, stored-but-disabled selection rendered as a disabled "unavailable — re-select" option | `frontend/src/components/decisionTools/DecisionToolForm.tsx` |
-| `DecisionToolQuestionEditor` | component | Per-question typed editing (Choice/Score/Noul) | `frontend/src/components/decisionTools/DecisionToolQuestionEditor.tsx` |
+| i18n `decisionTools.*` strings | resource | Contract preview/unsaved labels, input-drift warning, advanced options, enabled/model/threshold help | `frontend/src/i18n/locales/en.json` |
+| `DecisionToolForm` | component | Enabled switch (single callability switch with help popup) + model selector under the slug; input type selector only (output selector removed); live **Output contract** preview computed from the questions with an unsaved-changes chip; input-drift alert from `input_drift`; readiness hint (input + at least one question); Generated Description and Advanced Options collapsed accordions; validated on submit; stored-but-disabled model rendered as an unavailable option | `frontend/src/components/decisionTools/DecisionToolForm.tsx` |
+| `OutcomeThresholdSlider` | component | One 0–1 slider with two clamped handles (`confirm` ≤ `act`), three-stop confidence rail (escalate / confirm / act), per-thumb labels, aria labels and legend; defaults act 0.6, confirm 0.2 | `frontend/src/components/decisionTools/OutcomeThresholdSlider.tsx` |
+| `DecisionToolQuestionEditor` | component | Per-question typed editing (Choice/Score/Noul); instructions is a multi-line text area | `frontend/src/components/decisionTools/DecisionToolQuestionEditor.tsx` |
 | `detectStatePlaceholders` | util | Frontend mirror of backtick state-path extraction; drives the form's "Auto-detect placeholders" button | `frontend/src/utils/decisionStatePaths.ts` |
+| `decisionContract` helpers | functions | Pure frontend contract projection: live preview rows from questions, comparison against the saved contract for the unsaved-changes chip | `frontend/src/utils/decisionContract.ts` |
 | `ResultRepositoryPage` | component | Results repository page; hosts the "Decision Results" tab rendering `DecisionResultView` | `frontend/src/pages/results/ResultRepositoryPage.tsx` |
 | decision results query endpoint | endpoint | `GET /api/v1/results/decision` — persisted decision execution results, filterable by tool/session/date range, tenant-scoped | `backend/app/api/v1/results.py` |
 | `DecisionToolsPage` | component | Responsive table (fixed layout, constrained columns, ellipsis tooltips, sticky actions); list/detail shows selected provider/model chip (without the internal `decision:` prefix) | `frontend/src/pages/agents/DecisionToolsPage.tsx` |
 | `DecisionResultView` | component | Result view shows which provider/model produced the decision | `frontend/src/components/results/DecisionResultView.tsx` |
-| `decisionToolsApi` | api client | Extended for model reference + enabled-models listing | `frontend/src/api/decisionToolsApi.ts` |
+| `decisionToolsApi` | api client | Typed `contract` and `input_drift`; `output_data_type_id` marked deprecated; model reference + enabled-models listing | `frontend/src/api/decisionToolsApi.ts` |
 
 ### Tests
 
@@ -168,7 +179,32 @@ Strict tenant isolation (strict-tenant-isolation change): decision tools resolve
 | Decision guardrail integration tests | tests | Decision guardrail CRUD round-trip, 409 conflict, 404 unknown provider, LLM-row scope isolation (both directions), posture rollup, breached-decision-only pre-call blocking | `backend/tests/integration/test_decision_guardrails.py` |
 | Frontend tests | tests | Settings page CRUD + terminology, form selector, page display | `frontend/src/__tests__/SystemOneProviderConfigPage.test.tsx`, `frontend/src/__tests__/DecisionToolForm.test.tsx`, `frontend/src/__tests__/DecisionToolsPage.test.tsx`, `frontend/src/__tests__/DecisionModelProvidersPage.test.tsx` |
 | Decision input-schema parity tests | tests | Child/list schema expansion, legacy row derivation, read-only registry selection, cross-tenant rejection | `backend/tests/test_phase6_third_party_decision_parity.py` |
+| Decision contract tests | tests | Contract derivation (questions/legacy fields), transient execution questions, input-signature diff, form preview comparison | `backend/tests/unit/services/test_decision_contract.py`, `frontend/src/__tests__/decisionContract.test.ts`, `frontend/src/__tests__/OutcomeThresholdSlider.test.tsx` |
 | E2E tests | tests | Full lifecycle + real-backend provider creation | `e2e/tests/system-one-decision-tools.spec.ts`, `e2e/tests/decision-model-providers-real-backend.spec.ts` |
+
+## Plan expiry fan-out
+
+Editing a decision tool — or a data type it consumes — invalidates authored plans for every agent that reaches it. Stamping only flips `config_changed_at`; stale plans are then not served and regeneration stays explicit.
+
+| Path | Fan-out |
+|---|---|
+| `PUT /decision-tools/{id}` | `agent_ids_for_decision_tool` |
+| `DELETE /decision-tools/{id}` | `agent_ids_for_decision_tool` (resolved before delete) |
+| Management-tool create/update/delete of `decision_tool` | same |
+| `PUT /data-types/{id}` | `mark_data_type_changed` (now reaches decision-tool consumers) + `refresh_descriptions_for_data_type` |
+| Management-tool data-type update | same |
+
+`agent_ids_for_decision_tool` resolves skills whose `skill_tool_bindings.tool_id` equals the tool's virtual id, then agents bound to those skills directly, through a role grant, or through a SOP step. `agent_ids_for_skill` is extended the same way for SOP steps (additive — more agents stamped, never fewer). `agent_ids_for_data_type` unions the agents of decision tools whose input (or legacy output) references the type or a parent whose child is the type.
+
+Plan authoring resolves each skill's non-MCP bindings through `resolve_virtual_tool_id` and adds `decision____<name>` (with the generated description) to the plan tool list, so the prompt, step-type hard rule and topology can reference decision tools.
+
+| Symbol | Type | Description | File |
+|--------|------|-------------|------|
+| `agent_ids_for_decision_tool` | method | Resolves every agent that reaches a decision tool (skill, role, SOP step) | `backend/app/services/agents/config_change_service.py` |
+| `agent_ids_for_skill` (extended) | method | Adds SOP-step reachability for skill bindings | `backend/app/services/agents/config_change_service.py` |
+| `agent_ids_for_data_type` | method | Unions decision-tool consumers of the type or a parent whose child is the type | `backend/app/services/agents/config_change_service.py` |
+| `mark_decision_tool_changed` | method | Stamps affected agents after decision-tool create/update/delete | `backend/app/services/agents/config_change_service.py` |
+| `PlanGenerationService._resolve_graph` | method | Resolves skill-bound decision tools through their tenant-scoped virtual id into the plan tool list | `backend/app/services/agents/plan_generation_service.py` |
 
 ## Related Modules
 

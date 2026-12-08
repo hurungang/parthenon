@@ -82,6 +82,7 @@ flowchart LR
 - **Contract slots** — the topology renders contract states deliberately rather than as blanks: a task agent's input slot shows its assigned input contract (or `None`), a conversational input shows `Conversation`, and the output slot shows the **declared result type** — except for conversational agent types, whose output is fixed to `Markdown` with no selector. Only genuinely unfilled slots use dashed placeholders.
 - **Plan previews** — both plan surfaces append the hub node client-side at render time via the shared helper.
 - **Agent Management Panel** — zoned composition of the draft, including the hub bar; see [Agent Management Panel](agent-management-panel.md).
+- **Plan context** — a skill's non-MCP bindings resolve through the tenant-scoped virtual tool id, so decision tools appear in the plan prompt, step-type rules and topology as `decision____<name>` with their generated description. Creating, editing or deleting a bound decision tool — or editing a data type that tool consumes — expires the agent type's authored plans exactly like a skill or SOP edit (see [Optimization & Plans](control-center/optimization-and-plans.md)).
 
 ## Third-Party Exposure via Clients
 

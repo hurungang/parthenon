@@ -25,6 +25,7 @@ def _make_config(
 ) -> ModelConfig:
     cfg = MagicMock(spec=ModelConfig)
     cfg.id = config_id or uuid.uuid4()
+    cfg.tenant_id = None
     cfg.display_name = display_name
     cfg.provider_type = provider_type
     cfg.api_base_url = api_base_url
@@ -62,7 +63,8 @@ def _flush_persists_id(db: AsyncMock) -> None:
 def _mock_vault(encrypted: str = "enc:test-key") -> MagicMock:
     vault = MagicMock()
     vault.encrypt = MagicMock(return_value=encrypted)
-    vault.decrypt = MagicMock(return_value=json.dumps({"api_key": "raw-key"}))
+    vault.encrypt_scoped = AsyncMock(return_value=encrypted)
+    vault.decrypt_scoped = AsyncMock(return_value=json.dumps({"api_key": "raw-key"}))
     return vault
 
 
@@ -92,8 +94,8 @@ async def test_create_model_config_openai_encrypts_api_key():
             db=db,
         )
 
-    vault.encrypt.assert_called_once()
-    call_arg = vault.encrypt.call_args[0][0]
+    vault.encrypt_scoped.assert_called_once()
+    call_arg = vault.encrypt_scoped.call_args[0][0]
     assert "sk-rawkey" in call_arg
     assert result.id is not None
 
@@ -120,7 +122,7 @@ async def test_create_model_config_no_api_key_skips_encryption():
             db=db,
         )
 
-    vault.encrypt.assert_not_called()
+    vault.encrypt_scoped.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -147,7 +149,7 @@ async def test_create_model_config_litellm_proxy_optional_key():
         )
 
     assert result.id is not None
-    vault.encrypt.assert_called_once()
+    vault.encrypt_scoped.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -278,7 +280,7 @@ async def test_update_model_config_re_encrypts_new_api_key():
             db=db,
         )
 
-    vault.encrypt.assert_called_once()
+    vault.encrypt_scoped.assert_called_once()
     assert config.encrypted_api_key == "enc:new-key"
 
 
@@ -307,7 +309,7 @@ async def test_update_model_config_no_new_key_skips_encryption():
             db=db,
         )
 
-    vault.encrypt.assert_not_called()
+    vault.encrypt_scoped.assert_not_called()
     assert config.display_name == "New Name"
 
 
@@ -525,8 +527,8 @@ async def test_create_model_config_new_provider_encrypts_api_key(provider: Model
             db=db,
         )
 
-    vault.encrypt.assert_called_once()
-    call_arg = vault.encrypt.call_args[0][0]
+    vault.encrypt_scoped.assert_called_once()
+    call_arg = vault.encrypt_scoped.call_args[0][0]
     assert "sk-rawkey" in call_arg
     assert result.id is not None
 
@@ -557,7 +559,7 @@ async def test_update_model_config_new_provider_re_encrypts_api_key(provider: Mo
             db=db,
         )
 
-    vault.encrypt.assert_called_once()
+    vault.encrypt_scoped.assert_called_once()
     assert config.encrypted_api_key == f"enc:{provider.value}-new"
 
 

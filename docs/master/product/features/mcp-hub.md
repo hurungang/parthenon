@@ -18,6 +18,8 @@ The MCP Hub enables Parthenon to connect with external tool servers, synchronize
 - Automatically treats a server's sole session as the default, requiring no manual action
 - Detects when a session's stored credential can no longer be refreshed because the provider reports the refresh token as gone, marks that session as needing re-authentication, and keeps the failure reason with the session
 - Maps sessions or passthrough configuration to agent identities or roles for secure tool access
+- Server and session credentials — including OAuth client secrets entered at server registration or captured during session authorisation — are tenant secrets: unreadable at rest without the platform protection, bound to the owning tenant and record, and shown on every surface only as a configured / not-configured indicator (see [Secret Protection](secret-protection.md))
+- Each session declares whether its credentials belong to the platform or must belong to the calling identity, so an agent bound to a built-in identity (which holds none) is refused before a run starts, while platform-held sessions run normally (see [Agent Identity](agent-identity.md))
 - Exposes proxied MCP server tools to external MCP clients over the standard MCP protocol (initialize / tools/list / tools/call), in addition to internal Agent Runtime tool calls — both governed by the same role-based permission resolution
 - Exposes user-defined [decision tools](decision-tools.md) as MCP tools under the same permission model; decision tools carry a reserved "decision" naming prefix (mirroring the "system" prefix) and "decision" is reserved as an MCP slug namespace word so no registered server slug can conflict with it
 - Server registration and update can also be performed conversationally through the [Control Center Assistant](control-center-assistant.md), covering the same create/read/update capability set as this module (with the slug fixed after creation and credentials never echoed) — under the same permission, preview-and-approve, and no-deletion rules
@@ -31,10 +33,10 @@ The MCP Hub enables Parthenon to connect with external tool servers, synchronize
 - **Session Management**: Creating and managing named sessions with identity bindings, or configuring passthrough session type for compatible servers. Supports designating one session per server as the default for predictable tool routing and sync behavior.
 - **Default Session**: The session used for sync and tool calls when no specific session is specified. Each MCP server has exactly one default session — explicitly set by the admin, or automatically assigned when only one session exists.
 - **Passthrough Session**: A session type where agent identity is automatically forwarded to the MCP server, eliminating manual session selection
-- **Credential Binding**: Associating credentials with sessions for secure access (not required for passthrough)
+- **Credential Binding**: Associating credentials with sessions for secure access (not required for passthrough). Stored credentials are protected tenant secrets — unreadable at rest, tenant- and session-bound, and never displayed back.
 - **Needs Re-Authentication**: A session state for credentials that cannot be recovered automatically — the provider no longer recognises the refresh token. The session stays visible and actionable rather than silently failing; the stored failure reason explains what happened, and re-authenticating restores the same session.
 - **Session-to-Role Mapping**: Assigning sessions or passthrough configuration to specific agent roles or identities; performed inline within the Edit Agent Role dialog via dynamic dropdowns that appear based on selected SOPs/Skills — no separate popup dialog
-- **Agent Identity Validation**: All MCP apps must support agent identities as first-class OIDC principals. The MCP Demo App serves as a reference implementation and validation artifact, now validating both dual-identity propagation (agent and user identities forwarded independently by the Communication Hub) and per-identity `mcp_role` claim-based tool access control.
+- **Agent Identity Validation**: All MCP apps must support provider-backed agent identities as first-class OIDC principals. The MCP Demo App serves as a reference implementation and validation artifact, now validating both dual-identity propagation (agent and user identities forwarded independently by the Communication Hub) and per-identity `mcp_role` claim-based tool access control.
 
 
 ## Acceptance Criteria
@@ -48,7 +50,7 @@ The MCP Hub enables Parthenon to connect with external tool servers, synchronize
 - Sessions can be created, named, and bound to identities or roles, or passthrough can be enabled for compatible servers
 - Admins can designate a default session; sole sessions are automatically the default
 - The default session is visibly indicated and used for sync and tool calls
-- Credentials are securely managed and auditable (where applicable)
+- Credentials are protected at rest and auditable; every credential surface reports only configured or not-configured, a newly supplied or replaced secret is never echoed back, and session authorisation never persists a secret in readable form
 - Tool usage is tracked per session or passthrough configuration and accessible for audit
 - When passthrough is enabled, agent identity is automatically forwarded to the MCP server
 - UI clearly distinguishes passthrough session type from traditional session selection

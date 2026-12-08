@@ -30,7 +30,7 @@ import RefreshIcon from '@mui/icons-material/Refresh'
 import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import { useAgentTypes, useDeleteAgentType } from '../../hooks/useAgentTypes'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
-import QuotaBlockedAlert from '../../components/tenant/QuotaBlockedAlert'
+import AgentTypeSaveErrorAlert from '../../components/agents/AgentTypeSaveErrorAlert'
 import { ConfirmDialog } from '../../components/common/ConfirmDialog'
 import apiClient from '../../api/apiClient'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -554,7 +554,7 @@ export function AgentManagementPage() {
             </Alert>
           )}
           {dialogError ? (
-            <QuotaBlockedAlert error={dialogError} fallbackMessage={t('app.error')} />
+            <AgentTypeSaveErrorAlert error={dialogError} fallbackMessage={t('app.error')} />
           ) : null}
           {saving ? (
             <Box display="flex" flexDirection="column" alignItems="center" py={4}>
@@ -566,7 +566,12 @@ export function AgentManagementPage() {
               pt={1}
               sx={editType?.is_system ? { pointerEvents: 'none', opacity: 0.6 } : undefined}
             >
-              <AgentTypeForm values={form} onChange={setForm} />
+              <AgentTypeForm
+                values={form}
+                onChange={setForm}
+                agentType={editType}
+                onClearSaveError={() => setDialogError(null)}
+              />
             </Box>
           )}
         </DialogContent>

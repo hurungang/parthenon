@@ -1,0 +1,1368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Parthenon — Built-in Agent Identities (Prototype)</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --primary:#2563EB;--primary-dark:#1D4ED8;--primary-light:#DBEAFE;
+  --sidebar-bg:#FFFFFF;--sidebar-text:#424242;--sidebar-active-bg:rgba(0,0,0,0.06);
+  --sidebar-hover-bg:rgba(0,0,0,0.03);--sidebar-active-text:#2563EB;
+  --surface:#FFFFFF;--bg:#FAFAFA;--border:#E0E0E0;
+  --success:#4CAF50;--warning:#FF9800;--error:#F44336;--info:#2196F3;
+  --text-primary:#212121;--text-secondary:#757575;
+  --shadow:0 1px 2px 0 rgba(60,64,67,0.3),0 1px 3px 1px rgba(60,64,67,0.15);
+  --shadow-md:0 4px 6px 0 rgba(60,64,67,0.3),0 4px 8px 3px rgba(60,64,67,0.15);
+  --radius:8px;--radius-sm:4px;--radius-lg:12px;
+  --sidebar-w:256px;--topbar-h:64px;--proto-h:52px;
+  --transition:0.2s ease;
+}
+html,body{height:100%}
+body{font-family:'Inter','Roboto',system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text-primary);font-size:14px;line-height:1.5}
+a{color:inherit;text-decoration:none}
+button{cursor:pointer;font-family:inherit;font-size:14px}
+input,select,textarea{font-family:inherit;font-size:14px}
+strong{font-weight:600}
+
+/* ═══ PROTOTYPE-ONLY NAVIGATOR (not product UI) ═══ */
+.proto-bar{height:var(--proto-h);background:#0F172A;color:#E2E8F0;display:flex;align-items:center;gap:6px;padding:0 16px;overflow-x:auto;position:relative;z-index:300}
+.proto-brand{display:flex;align-items:center;gap:8px;margin-right:10px;flex-shrink:0}
+.proto-brand .dot{width:8px;height:8px;border-radius:50%;background:#FBBF24}
+.proto-brand span{font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:#94A3B8;white-space:nowrap}
+.proto-btn{background:transparent;border:1px solid #334155;color:#CBD5E1;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap;transition:all .15s ease}
+.proto-btn:hover{background:#1E293B;color:#fff;border-color:#475569}
+.proto-btn.active{background:#2563EB;border-color:#2563EB;color:#fff;font-weight:600}
+.proto-note{margin-left:auto;font-size:11px;color:#64748B;white-space:nowrap;flex-shrink:0}
+
+/* ═══ APP SHELL ═══ */
+.app-shell{display:flex;height:calc(100vh - var(--proto-h));overflow:hidden}
+
+/* SIDEBAR */
+.sidebar{width:var(--sidebar-w);background:var(--sidebar-bg);color:var(--sidebar-text);display:flex;flex-direction:column;flex-shrink:0;overflow-y:auto;overflow-x:hidden;z-index:100;border-right:1px solid var(--border)}
+.sidebar::-webkit-scrollbar{width:4px}.sidebar::-webkit-scrollbar-thumb{background:rgba(0,0,0,.15);border-radius:4px}
+.sidebar-logo{padding:18px 20px 14px;border-bottom:1px solid var(--border);flex-shrink:0}
+.sidebar-logo h1{font-size:18px;font-weight:700;color:var(--text-primary);letter-spacing:-.5px}
+.sidebar-logo small{font-size:11px;color:var(--text-secondary);letter-spacing:.5px;text-transform:uppercase}
+.nav-item{display:flex;align-items:center;gap:8px;padding:8px 14px;cursor:pointer;transition:background var(--transition),color var(--transition);border-radius:var(--radius);margin:1px 6px;color:var(--sidebar-text);font-size:13px;position:relative;user-select:none;white-space:nowrap}
+.nav-item:hover{background:var(--sidebar-hover-bg)}
+.nav-item.active{background:var(--sidebar-active-bg);color:var(--sidebar-active-text);font-weight:500}
+.nav-item .nav-icon{font-size:14px;width:18px;text-align:center;flex-shrink:0;line-height:1}
+.nav-parent-group{margin-top:2px}
+.nav-parent-group-label{padding:8px 14px 4px;font-size:11px;font-weight:600;color:var(--text-secondary);display:flex;align-items:center;justify-content:space-between;user-select:none}
+.nav-parent-group-label .toggle-icon{font-size:10px;color:var(--text-secondary)}
+.nav-item.sub-item{padding-left:32px;font-size:11px;margin:0 6px;padding-top:5px;padding-bottom:5px;gap:6px;color:var(--text-secondary)}
+.nav-item.sub-item .nav-icon{font-size:11px;width:14px}
+.nav-item.sub-item:hover{background:var(--sidebar-hover-bg);color:var(--text-primary)}
+.nav-item.sub-item.active{background:var(--sidebar-active-bg);color:var(--sidebar-active-text);font-weight:500}
+.nav-item.sub-item.muted{opacity:.85}
+.sidebar-footer{margin-top:auto;padding:12px 16px;border-top:1px solid var(--border);font-size:11px;color:var(--text-secondary);line-height:1.6}
+.sidebar-footer .ws-name{font-weight:600;color:var(--text-primary);font-size:12px}
+
+/* TOP BAR */
+.main-wrapper{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.topbar{height:var(--topbar-h);background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 24px;gap:16px;flex-shrink:0}
+.topbar-title{font-size:18px;font-weight:600;flex:1;color:var(--text-primary)}
+.topbar-actions{display:flex;align-items:center;gap:12px}
+.avatar{width:36px;height:36px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;flex-shrink:0}
+.main-content{flex:1;overflow-y:auto;overflow-x:hidden;padding:24px}
+.main-content::-webkit-scrollbar{width:6px}.main-content::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+
+/* VIEWS */
+.view{display:none}.view.active{display:block;max-width:1120px}
+.view-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}
+.view-header h2{font-size:22px;font-weight:600}
+.view-desc{font-size:13px;color:var(--text-secondary);margin-top:2px}
+
+/* BUTTONS */
+.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:var(--radius-sm);border:none;font-weight:500;transition:all var(--transition);white-space:nowrap;letter-spacing:.25px}
+.btn-primary{background:var(--primary);color:#fff;box-shadow:var(--shadow)}.btn-primary:hover{background:var(--primary-dark);box-shadow:var(--shadow-md)}
+.btn-primary:disabled{background:#CBD5E1;color:#64748B;box-shadow:none;cursor:not-allowed}
+.btn-secondary{background:var(--surface);color:var(--text-primary);border:1px solid var(--border)}.btn-secondary:hover{background:var(--bg)}
+.btn-danger{background:var(--error);color:#fff}.btn-danger:hover{opacity:.9}
+.btn-retire{background:#FFF7ED;color:#C2410C;border:1px solid #FDBA74}.btn-retire:hover{background:#FFEDD5;border-color:#FB923C}
+.btn-danger:disabled{background:#CBD5E1;color:#64748B;cursor:not-allowed}
+.btn-sm{padding:5px 12px;font-size:12px}
+.btn-xs{padding:3px 8px;font-size:11px}
+.btn-ghost{background:none;border:none;color:var(--primary);padding:4px 8px}.btn-ghost:hover{background:var(--primary-light)}
+.btn-link{background:none;border:none;color:var(--primary);font-size:12px;font-weight:600;padding:0;text-align:left}
+.btn-link:hover{text-decoration:underline}
+
+/* CARDS */
+.card{background:var(--surface);border-radius:var(--radius);border:1px solid var(--border);box-shadow:var(--shadow)}
+.card-header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.card-header h3{font-size:15px;font-weight:600}
+.card-body{padding:20px}
+.card + .card{margin-top:16px}
+
+/* TABLE */
+.table-wrap{background:var(--surface);border-radius:var(--radius);border:1px solid var(--border);box-shadow:var(--shadow);overflow:hidden}
+table{width:100%;border-collapse:collapse}
+thead{background:#F8FAFC}
+thead th{padding:10px 16px;text-align:left;font-size:11px;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.5px;white-space:nowrap;border-bottom:1px solid var(--border)}
+tbody tr{border-bottom:1px solid var(--border);transition:background var(--transition)}
+tbody tr:hover{background:#F8FAFC}
+tbody td{padding:11px 16px;vertical-align:middle}
+tbody tr:last-child{border-bottom:none}
+.actions-cell{display:flex;align-items:center;gap:2px;white-space:nowrap;justify-content:flex-end}
+.identity-name{font-weight:600;font-size:13.5px}
+.identity-sub{font-size:11px;color:var(--text-secondary);margin-top:1px}
+
+/* CHIPS */
+.chip{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap}
+.chip-blue{background:#DBEAFE;color:#1D4ED8}
+.chip-green{background:#DCFCE7;color:#15803D}
+.chip-red{background:#FEE2E2;color:#B91C1C}
+.chip-yellow{background:#FEF3C7;color:#92400E}
+.chip-purple{background:#EDE9FE;color:#6D28D9}
+.chip-gray{background:#F1F5F9;color:#475569}
+.chip-orange{background:#FFEDD5;color:#C2410C}
+.chip-award{background:#FEF3C7;color:#92400E;border:1px dashed #FCD34D}
+.status-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot-green{background:var(--success)}.dot-gray{background:#94A3B8}.dot-yellow{background:var(--warning)}
+
+/* COUNTER STRIP */
+.quota-strip{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:10px 16px;margin-bottom:14px}
+.quota-left{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:13px}
+.quota-left .q-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary)}
+.quota-meter{display:flex;align-items:center;gap:8px}
+.quota-bar{width:120px;height:6px;border-radius:999px;background:#E2E8F0;overflow:hidden}
+.quota-bar>span{display:block;height:100%;background:var(--primary);border-radius:999px}
+.quota-bar>span.full{background:var(--error)}
+.quota-free{font-size:12px;color:var(--text-secondary)}
+
+/* FORMS */
+.form-group{margin-bottom:16px}
+.form-group label{display:block;font-size:13px;font-weight:500;color:var(--text-primary);margin-bottom:6px}
+.form-group label .req{color:var(--error)}
+.form-control{width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text-primary);transition:border-color var(--transition);outline:none}
+.form-control:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-light)}
+.form-control.error{border-color:var(--error);box-shadow:0 0 0 2px rgba(244,67,54,.15)}
+.form-control:disabled{background:#F8FAFC;color:var(--text-secondary);cursor:not-allowed}
+.form-control::placeholder{color:#94A3B8}
+select.form-control{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2364748B' d='M6 8L1 3h10z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;padding-right:32px;cursor:pointer}
+.form-hint{font-size:11px;color:var(--text-secondary);margin-top:3px}
+.form-row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.form-error{font-size:11.5px;color:var(--error);margin-top:5px;display:none;line-height:1.45}
+.form-error.visible{display:block}
+
+/* ALERTS */
+.alert{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:var(--radius);font-size:12.5px;line-height:1.55;border:1px solid}
+.alert .a-icon{font-size:15px;line-height:1.3;flex-shrink:0}
+.alert-info{background:#EFF6FF;border-color:#BFDBFE;color:#1E3A8A}
+.alert-warning{background:#FFFBEB;border-color:#FDE68A;color:#92400E}
+.alert-error{background:#FEF2F2;border-color:#FECACA;color:#991B1B}
+.alert-neutral{background:#F8FAFC;border-color:#E2E8F0;color:#334155}
+.alert strong{display:block;margin-bottom:2px}
+
+/* MODALS */
+.modal-overlay{display:none;position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:1000;align-items:center;justify-content:center;backdrop-filter:blur(2px);padding:20px}
+.modal-overlay.open{display:flex}
+.modal{background:var(--surface);border-radius:var(--radius-lg);box-shadow:var(--shadow-md);width:100%;max-width:540px;max-height:96vh;display:flex;flex-direction:column;overflow:hidden}
+.modal-lg{max-width:720px}
+.modal-header{padding:16px 24px;border-bottom:1px solid var(--border);display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-shrink:0}
+.modal-header h3{font-size:17px;font-weight:600}
+.modal-header .mh-sub{font-size:12px;color:var(--text-secondary);margin-top:2px}
+.modal-close{background:none;border:none;padding:6px;border-radius:var(--radius-sm);color:var(--text-secondary);cursor:pointer;font-size:16px;line-height:1;transition:background var(--transition);flex-shrink:0}
+.modal-close:hover{background:var(--bg)}
+.modal-body{padding:16px 24px;overflow-y:auto;flex:1;min-height:0}
+.modal-body::-webkit-scrollbar{width:4px}.modal-body::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
+.modal-footer{padding:14px 24px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-shrink:0}
+.modal-footer .mf-actions{display:flex;gap:10px}
+
+/* PROTOTYPE CONTROL STRIP (inside dialogs) */
+.proto-control{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px dashed #CBD5E1;background:#F8FAFC;border-radius:var(--radius-sm);padding:6px 10px;margin-bottom:12px;font-size:11px;color:var(--text-secondary)}
+.proto-control .pc-label{font-weight:700;text-transform:uppercase;letter-spacing:.4px;font-size:10px;color:#64748B}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:999px;overflow:hidden;background:#fff}
+.seg button{background:#fff;border:none;padding:3px 10px;font-size:11px;color:#475569;font-weight:500}
+.seg button.on{background:#0F172A;color:#fff;font-weight:600}
+
+/* CHOICE CARDS */
+.opt-card{border:1.5px solid var(--border);border-radius:var(--radius);padding:12px 14px;cursor:pointer;transition:all .15s ease;background:#fff}
+.opt-card + .opt-card{margin-top:10px}
+.opt-card:hover{border-color:#93C5FD;background:#FBFDFF}
+.opt-card.selected{border-color:var(--primary);background:#F5FAFF;box-shadow:0 0 0 3px var(--primary-light)}
+.opt-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.opt-head input[type=radio]{accent-color:var(--primary);width:15px;height:15px;flex-shrink:0}
+.opt-head strong{font-size:13.5px}
+.opt-desc{font-size:12px;color:var(--text-secondary);margin-top:4px;line-height:1.55;padding-left:24px}
+.opt-extra{font-size:11.5px;color:#1D4ED8;margin-top:4px;padding-left:24px;font-weight:500}
+
+/* QUIET LIMITATIONS BAR */
+.limits-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--border);background:#FBFCFD;border-radius:var(--radius-sm);padding:7px 10px;margin-top:10px;font-size:11.5px;color:var(--text-secondary)}
+.limits-bar .lb-text{line-height:1.4}
+.help-icon{width:20px;height:20px;border-radius:50%;border:1px solid var(--border);background:#fff;color:var(--text-secondary);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0;line-height:1;transition:all .15s ease}
+.help-icon:hover{border-color:var(--primary);color:var(--primary);background:var(--primary-light)}
+.quiet-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid var(--border);background:#FBFCFD;border-radius:var(--radius);padding:9px 12px;font-size:12px;color:var(--text-secondary);margin-bottom:12px}
+.quiet-note strong{color:var(--text-primary);font-weight:600}
+
+/* IDENTITY KIND COMPARISON */
+.kind-compare{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.kind-col{border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;background:#FCFCFD}
+.kind-col h4{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);margin-bottom:8px}
+.kind-col ul{list-style:none;display:flex;flex-direction:column;gap:6px}
+.kind-col li{font-size:12px;line-height:1.5;color:#334155;padding-left:14px;position:relative}
+.kind-col li::before{content:'•';position:absolute;left:2px;top:0;color:#94A3B8;font-weight:700}
+.kind-close{font-size:12px;color:var(--text-secondary);line-height:1.55;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
+
+/* QUOTA PANEL */
+.quota-panel{border:1px solid #FCD34D;background:#FFFBEB;border-radius:var(--radius);padding:14px 16px;margin-top:14px}
+.quota-panel h4{font-size:13px;font-weight:700;color:#92400E;display:flex;align-items:center;gap:6px;margin-bottom:10px}
+.quota-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:#FDE68A;border:1px solid #FDE68A;border-radius:6px;overflow:hidden;margin-bottom:11px}
+.quota-cell{background:#FFFDF5;padding:8px 10px}
+.quota-cell .qk{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#A16207}
+.quota-cell .qv{font-size:13px;font-weight:700;color:#78350F;margin-top:2px}
+.quota-path{font-size:12px;color:#78350F;line-height:1.6;margin-bottom:10px}
+.quota-path strong{color:#92400E}
+.quota-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+/* DETAIL PAGE */
+.breadcrumb{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);margin-bottom:10px}
+.breadcrumb a{color:var(--primary);cursor:pointer}
+.detail-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.detail-title h2{font-size:22px;font-weight:600}
+.detail-actions{display:flex;gap:8px;flex-wrap:wrap}
+.detail-grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+.kv-row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;padding:9px 0;border-bottom:1px solid #F1F5F9;font-size:13px;align-items:center}
+.kv-row:last-child{border-bottom:none}
+.kv-key{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary)}
+.kv-val{min-width:0}
+.role-row{display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid #F1F5F9}
+.role-row:last-child{border-bottom:none}
+.role-row input[type=checkbox]{accent-color:var(--primary);width:15px;height:15px;margin-top:2px;flex-shrink:0}
+.role-name{font-size:12.5px;font-weight:600;font-family:'Courier New',monospace}
+.role-desc{font-size:11.5px;color:var(--text-secondary);line-height:1.4}
+.linked-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #F1F5F9;font-size:12.5px}
+.linked-item:last-child{border-bottom:none}
+.linked-item .li-name{font-weight:600}
+.linked-item .li-sub{font-size:11px;color:var(--text-secondary)}
+.muted-note{font-size:11.5px;color:var(--text-secondary);line-height:1.55;margin-top:10px}
+
+/* BINDING GUARD */
+.guard-shell{max-width:900px}
+.guard-server{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 0;border-bottom:1px solid #F1F5F9}
+.guard-server:last-child{border-bottom:none}
+.guard-server .gs-name{font-weight:600;font-size:13px;display:flex;align-items:center;gap:8px}
+.guard-server .gs-desc{font-size:11.5px;color:var(--text-secondary);margin-top:2px}
+.valid-banner{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;background:#FFF5F5;border:1px solid #FECACA;border-left:4px solid var(--error);border-radius:var(--radius-sm);margin-bottom:16px}
+.valid-banner .valid-icon{color:var(--error);font-size:20px;flex-shrink:0;margin-top:1px}
+.valid-banner .valid-content{flex:1;min-width:0}
+.valid-banner .valid-eyebrow{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;color:#B91C1C;margin-bottom:3px}
+.valid-banner .valid-title{font-weight:600;color:#991B1B;font-size:13.5px}
+.valid-banner .valid-desc{font-size:12.5px;color:#7F1D1D;margin-top:5px;line-height:1.55}
+.valid-banner .valid-list{margin:8px 0 0 16px;font-size:12px;color:#7F1D1D;line-height:1.6}
+.valid-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px}
+.field-error{font-size:11.5px;color:var(--error);margin-top:5px;font-weight:500}
+
+/* TOAST */
+#toasts{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2000;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{padding:11px 18px;border-radius:var(--radius);color:#fff;font-size:13px;font-weight:500;box-shadow:var(--shadow-md);animation:toastIn .25s ease;max-width:560px}
+@keyframes toastIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+.toast.success{background:#2E7D32}.toast.error{background:#C62828}.toast.info{background:#1565C0}
+
+/* UTIL */
+.text-secondary{color:var(--text-secondary)}
+.text-sm{font-size:12px}
+.text-xs{font-size:11px}
+.font-mono{font-family:'Courier New',monospace}
+.inline-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mt-2{margin-top:8px}.mt-3{margin-top:12px}.mt-4{margin-top:16px}
+.mb-2{margin-bottom:8px}.mb-3{margin-bottom:12px}
+.hidden{display:none!important}
+@media(max-width:1080px){.detail-grid{grid-template-columns:1fr}}
+@media(max-width:820px){.kind-compare{grid-template-columns:1fr}.proto-note{display:none}}
+</style>
+</head>
+<body>
+
+<!-- ═══════════ PROTOTYPE NAVIGATOR (prototype device only) ═══════════ -->
+<div class="proto-bar">
+  <div class="proto-brand"><span class="dot"></span><span>Prototype</span></div>
+  <button class="proto-btn active" data-screen="list" onclick="go('list')">1 · Identities list</button>
+  <button class="proto-btn" data-screen="create" onclick="go('create')">2 · Create dialog</button>
+  <button class="proto-btn" data-screen="quota" onclick="go('quota')">3 · Quota reached</button>
+  <button class="proto-btn" data-screen="detail-builtin" onclick="go('detail-builtin')">4 · Built-in detail</button>
+  <button class="proto-btn" data-screen="guard" onclick="go('guard')">5 · Binding guard</button>
+  <button class="proto-btn" data-screen="detail-oidc" onclick="go('detail-oidc')">6 · OIDC detail</button>
+  <div class="proto-note">Prototype navigation — not part of the product</div>
+</div>
+
+<div class="app-shell">
+  <!-- SIDEBAR -->
+  <nav class="sidebar" aria-label="Primary navigation">
+    <div class="sidebar-logo">
+      <h1>⚡ Parthenon</h1>
+      <small>Enterprise AI Harness</small>
+    </div>
+
+    <a class="nav-item" href="#" onclick="return false"><span class="nav-icon">🏠</span>Dashboard</a>
+
+    <div class="nav-parent-group">
+      <div class="nav-parent-group-label"><span>🤖 Agents</span><span class="toggle-icon">▼</span></div>
+      <a class="nav-item sub-item" href="#" onclick="return false"><span class="nav-icon">👤</span>Agent Roles</a>
+      <a class="nav-item sub-item active" data-nav="list" onclick="go('list')"><span class="nav-icon">🆔</span>Agent Identities</a>
+      <a class="nav-item sub-item" data-nav="guard" onclick="go('guard')"><span class="nav-icon">🤖</span>Agent Types</a>
+      <a class="nav-item sub-item" href="#" onclick="return false"><span class="nav-icon">▶️</span>Agent Executions</a>
+      <a class="nav-item sub-item" href="#" onclick="return false"><span class="nav-icon">🧾</span>Agent Logs</a>
+    </div>
+
+    <div class="nav-parent-group">
+      <div class="nav-parent-group-label"><span>🌐 Integrations</span><span class="toggle-icon">▼</span></div>
+      <a class="nav-item sub-item" href="#" onclick="return false"><span class="nav-icon">🔌</span>MCP Hub</a>
+      <a class="nav-item sub-item" href="#" onclick="return false"><span class="nav-icon">🔑</span>API Keys</a>
+    </div>
+
+    <div class="nav-parent-group">
+      <div class="nav-parent-group-label"><span>⚙️ System</span><span class="toggle-icon">▼</span></div>
+      <a class="nav-item sub-item" href="#" onclick="return false"><span class="nav-icon">🔐</span>Permissions</a>
+      <a class="nav-item sub-item" href="#" onclick="return false"><span class="nav-icon">🛡️</span>Security Audit</a>
+    </div>
+
+    <div class="nav-parent-group">
+      <div class="nav-parent-group-label"><span>🏢 Tenant Admin</span><span class="toggle-icon">▼</span></div>
+      <a class="nav-item sub-item" href="#" onclick="return false"><span class="nav-icon">👥</span>Members</a>
+      <a class="nav-item sub-item" href="#" onclick="return false"><span class="nav-icon">🔑</span>Identity Providers</a>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="ws-name">Acme Corp</div>
+      <div>acme.parthenon.app · Free tier</div>
+    </div>
+  </nav>
+
+  <!-- MAIN -->
+  <div class="main-wrapper">
+    <div class="topbar">
+      <div class="topbar-title" id="topbar-title">Agent Identities</div>
+      <div class="topbar-actions">
+        <span class="chip chip-gray" title="Current workspace">🏢 Acme Corp</span>
+        <span class="chip chip-blue" title="License tier">Free tier</span>
+        <div class="avatar" title="Alex Harper — Tenant Admin">AH</div>
+      </div>
+    </div>
+
+    <div class="main-content">
+
+      <!-- ═════════ VIEW 1: IDENTITY LIST ═════════ -->
+      <div id="view-list" class="view active">
+        <div class="view-header">
+          <div>
+            <h2>Agent Identities</h2>
+            <div class="view-desc">Manage the identities agents assume when they run, and the agent roles they hold</div>
+          </div>
+          <button class="btn btn-primary" onclick="go('create')">+ Create identity</button>
+        </div>
+
+        <div class="quota-strip">
+          <div class="quota-left">
+            <span class="q-label">Built-in identities</span>
+            <span id="quota-counter"><strong>3 of 5</strong></span>
+            <div class="quota-meter">
+              <div class="quota-bar"><span id="quota-bar-fill" style="width:60%"></span></div>
+              <span class="quota-free" id="quota-free-text">Free tier · 2 remaining</span>
+            </div>
+          </div>
+          <div class="inline-row">
+            <span class="quota-free" id="quota-limit-note">Tier limit · 5 by default</span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:32%">Name</th>
+                <th>Kind</th>
+                <th>Status</th>
+                <th>Roles</th>
+                <th>Created</th>
+                <th style="text-align:right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="identity-rows"><!-- rendered by JS --></tbody>
+          </table>
+        </div>
+
+        <p class="text-xs text-secondary mt-3">
+          Built-in identities run agents, hold agent roles and appear in execution logs exactly like provider-backed identities.
+          They hold no credentials and cannot authenticate to MCP servers or third-party APIs that require per-identity credentials.
+          When your license sets no explicit built-in limit, the free-tier default of 5 applies; only an explicit 0 disables the dimension.
+        </p>
+      </div>
+
+      <!-- ═════════ VIEW 4 / 6: IDENTITY DETAIL (rendered by JS) ═════════ -->
+      <div id="view-detail" class="view"></div>
+
+      <!-- ═════════ VIEW 5: BINDING GUARD ═════════ -->
+      <div id="view-guard" class="view">
+        <div class="breadcrumb"><a onclick="return false">Agent Types</a><span>/</span><a onclick="return false">invoice-auditor</a><span>/</span><span>Edit</span></div>
+        <div class="view-header">
+          <div>
+            <div class="detail-title">
+              <h2>invoice-auditor</h2>
+              <span class="chip chip-yellow">Unsaved changes</span>
+            </div>
+            <div class="view-desc">Identity, tools and delegation for this agent type</div>
+          </div>
+          <div class="detail-actions">
+            <button class="btn btn-secondary" onclick="go('list')">Cancel</button>
+            <button class="btn btn-primary" onclick="attemptGuardSave()">Save agent type</button>
+          </div>
+        </div>
+
+        <div id="guard-banner" class="hidden"></div>
+
+        <div class="card guard-shell">
+          <div class="card-header"><h3>Identity</h3><span class="chip chip-gray">Required</span></div>
+          <div class="card-body">
+            <div class="form-group" style="margin-bottom:0">
+              <label for="guard-identity">Agent identity used for runs</label>
+              <select class="form-control" id="guard-identity" onchange="clearGuardError()">
+                <option value="id-eval1" selected>builtin-agent-primary — Built-in</option>
+                <option value="id-ado">ado-reviewer-bot — OIDC · acme-enterprise</option>
+              </select>
+              <div class="form-hint">The selected identity determines which permissions apply at run time: identity → agent role → permissions.</div>
+              <div class="field-error hidden" id="guard-field-error"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card guard-shell">
+          <div class="card-header"><h3>MCP servers</h3><span class="text-xs text-secondary">Credential requirements are checked before an agent run starts</span></div>
+          <div class="card-body">
+            <div class="guard-server">
+              <div>
+                <div class="gs-name">finance-ap <span class="chip chip-red">Requires per-identity OAuth</span></div>
+                <div class="gs-desc">Accounts payable tools — 6 tools enabled (invoice lookup, payment status, vendor master)</div>
+              </div>
+              <span class="text-xs text-secondary">OAuth 2.0 · per identity</span>
+            </div>
+            <div class="guard-server">
+              <div>
+                <div class="gs-name">jira-cloud <span class="chip chip-green">Platform-held credential</span></div>
+                <div class="gs-desc">Issue tracking — 4 tools enabled</div>
+              </div>
+              <span class="text-xs text-secondary">Server API key</span>
+            </div>
+            <div class="guard-server">
+              <div>
+                <div class="gs-name">knowledge-base <span class="chip chip-green">Platform-held credential</span></div>
+                <div class="gs-desc">Internal documentation search — 3 tools enabled</div>
+              </div>
+              <span class="text-xs text-secondary">Static session credential</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card guard-shell">
+          <div class="card-header"><h3>Agent role</h3></div>
+          <div class="card-body">
+            <div class="kv-row" style="border-bottom:none;padding:0">
+              <div class="kv-key">Assigned role</div>
+              <div class="kv-val"><span class="chip chip-gray font-mono">agent-runner</span> <span class="text-xs text-secondary" style="margin-left:6px">Executes skills, SOPs and enabled MCP tools</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /main-content -->
+  </div><!-- /main-wrapper -->
+</div><!-- /app-shell -->
+
+<!-- ═══════════ MODAL: CREATE IDENTITY ═══════════ -->
+<div id="modal-create" class="modal-overlay" onclick="closeIfOverlay(event,'modal-create')">
+  <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="create-title">
+    <div class="modal-header">
+      <div>
+        <h3 id="create-title">Create agent identity</h3>
+        <div class="mh-sub">An identity is what an agent acts as when it runs: it holds the roles and permissions used for every execution.</div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-create')" aria-label="Close">✕</button>
+    </div>
+
+    <div class="modal-body">
+      <div class="proto-control">
+        <span class="pc-label">Prototype control</span>
+        <span>Quota state</span>
+        <div class="seg">
+          <button id="seg-under" class="on" onclick="setQuota(false)">Under limit</button>
+          <button id="seg-at" onclick="setQuota(true)">At limit</button>
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-bottom:10px">
+        <label>How should this identity authenticate?</label>
+      </div>
+
+      <div class="opt-card" id="opt-oidc" onclick="setMode('oidc')">
+        <div class="opt-head">
+          <input type="radio" name="identity-kind" id="kind-oidc" value="oidc" onclick="event.stopPropagation();setMode('oidc')">
+          <strong>Connect identity provider</strong>
+        </div>
+        <div class="opt-desc">
+          Sign in with an agent account from your own OIDC provider. The identity holds credentials issued by your provider and
+          can authenticate to MCP servers and third-party APIs that accept them.
+        </div>
+        <div class="opt-extra" id="oidc-extra">Access follows your provider's session lifetime, lifecycle and revocation.</div>
+      </div>
+
+      <div class="opt-card" id="opt-builtin" onclick="setMode('builtin')">
+        <div class="opt-head">
+          <input type="radio" name="identity-kind" id="kind-builtin" value="builtin" onclick="event.stopPropagation();setMode('builtin')">
+          <strong>Built-in identity</strong>
+        </div>
+        <div class="opt-desc">
+          Created and managed inside Parthenon. No external setup and no credentials — ready to use immediately, and counted against
+          your tier's built-in identity limit.
+        </div>
+      </div>
+
+      <!-- BUILT-IN PANEL -->
+      <div id="builtin-panel" class="hidden">
+        <div class="limits-bar">
+          <span class="lb-text">Limitations of built-in agent identity</span>
+          <button class="help-icon" onclick="openModal('modal-limits')" aria-label="Show limitations of built-in agent identity">?</button>
+        </div>
+
+        <!-- QUOTA PANEL -->
+        <div id="quota-panel" class="quota-panel hidden">
+          <h4>⛔ Built-in identity limit reached</h4>
+          <div class="quota-grid">
+            <div class="quota-cell"><div class="qk">Tier</div><div class="qv">Free</div></div>
+            <div class="quota-cell"><div class="qk">Limit</div><div class="qv">5 built-in</div></div>
+            <div class="quota-cell"><div class="qk">In use</div><div class="qv" id="quota-in-use">5 of 5</div></div>
+          </div>
+          <div class="quota-path">
+            You have used all 5 built-in identities included in the Free tier. To create another identity, either
+            <strong>connect your own identity provider</strong> — provider-backed identities are not counted against the built-in
+            identity limit — or <strong>upgrade to Team</strong>, which raises your plan's built-in identity limit.
+          </div>
+          <div class="quota-actions">
+            <button class="btn btn-primary btn-sm" onclick="connectIdp()">Connect identity provider</button>
+            <button class="btn btn-secondary btn-sm" onclick="upgradeTier()">View plans and upgrade</button>
+          </div>
+        </div>
+
+        <!-- NAME FIELD -->
+        <div class="form-group mt-3" id="name-group">
+          <label for="identity-name">Identity name <span class="req">*</span></label>
+          <input class="form-control" id="identity-name" type="text" maxlength="40" autocomplete="off"
+                 placeholder="e.g. builtin-agent-primary" oninput="validateName()" onblur="validateName(true)">
+          <div class="form-hint" id="name-hint">Lowercase letters, numbers and hyphens. Maximum 40 characters. Must be unique in this workspace.</div>
+          <div class="form-error" id="name-error"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-footer">
+      <div class="text-xs text-secondary" id="create-footnote">Built-in identities hold no credentials and cannot authenticate to MCP servers that require per-identity credentials.</div>
+      <div class="mf-actions">
+        <button class="btn btn-secondary" onclick="closeModal('modal-create')">Cancel</button>
+        <button class="btn btn-primary" id="create-submit" onclick="submitCreate()">Create built-in identity</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════ MODAL: IDENTITY KIND LIMITATIONS ═══════════ -->
+<div id="modal-limits" class="modal-overlay" onclick="closeIfOverlay(event,'modal-limits')">
+  <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="limits-title">
+    <div class="modal-header">
+      <div>
+        <h3 id="limits-title">Limitations of built-in agent identity</h3>
+        <div class="mh-sub">How the two identity kinds differ — the difference is in credentials, not in permissions.</div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-limits')" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="kind-compare">
+        <div class="kind-col">
+          <h4>Built-in identity</h4>
+          <ul>
+            <li>Holds no credentials.</li>
+            <li>Cannot authenticate to MCP servers or third-party APIs that require per-identity credentials.</li>
+            <li>Never expires and needs no re-authentication.</li>
+            <li>Not included in token-expiry monitoring.</li>
+          </ul>
+        </div>
+        <div class="kind-col">
+          <h4>Identity provider identity (OIDC)</h4>
+          <ul>
+            <li>Holds credentials issued by your identity provider.</li>
+            <li>Can authenticate to MCP servers and third-party APIs that accept those credentials.</li>
+            <li>Tokens expire and refresh, and re-authentication may be required.</li>
+            <li>Access follows your provider's lifecycle and revocation.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="kind-close">Both kinds can be assigned roles and bound to agent types, and both appear in execution logs.</p>
+    </div>
+    <div class="modal-footer">
+      <div></div>
+      <div class="mf-actions">
+        <button class="btn btn-secondary" onclick="closeModal('modal-limits')">Close</button>
+        <button class="btn btn-secondary" onclick="chooseIdpFromLimits()">Connect identity provider</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════ MODAL: DELETE IDENTITY ═══════════ -->
+<div id="modal-delete" class="modal-overlay" onclick="closeIfOverlay(event,'modal-delete')">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+    <div class="modal-header">
+      <div>
+        <h3 id="delete-title">Delete agent identity</h3>
+        <div class="mh-sub" id="delete-sub"></div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-delete')" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="delete-body"></div>
+    <div class="modal-footer">
+      <div></div>
+      <div class="mf-actions">
+        <button class="btn btn-secondary" onclick="closeModal('modal-delete')">Cancel</button>
+        <button class="btn btn-danger" id="delete-confirm" onclick="confirmDelete()">Delete identity</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════ MODAL: RETIRE IDENTITY ═══════════ -->
+<div id="modal-retire" class="modal-overlay" onclick="closeIfOverlay(event,'modal-retire')">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="retire-title">
+    <div class="modal-header">
+      <div>
+        <h3 id="retire-title">Retire agent identity</h3>
+        <div class="mh-sub" id="retire-sub"></div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-retire')" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="retire-body"></div>
+    <div class="modal-footer">
+      <div></div>
+      <div class="mf-actions">
+        <button class="btn btn-secondary" onclick="closeModal('modal-retire')">Cancel</button>
+        <button class="btn btn-retire" onclick="confirmRetire()">Retire identity</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script>
+/* ══════════════════════════════════════════════════════════════
+   PROTOTYPE STATE
+   ══════════════════════════════════════════════════════════════ */
+var BUILTIN_LIMIT = 5; /* free-tier default when the license sets no explicit value */
+var LICENSE_BUILTIN_LIMIT = null; /* null = no explicit value in the license → fall back to BUILTIN_LIMIT */
+
+var identities = [
+  { id:'id-ado',      name:'ado-reviewer-bot',    kind:'oidc',    status:'active',   roles:['agent-reviewer'], created:'28 Oct 2026', realm:'acme-enterprise',
+    refreshExpiry:'03 Feb 2027', accessExpiry:'in 42 minutes', linked:[] },
+  { id:'id-gh',       name:'github-release-bot',  kind:'oidc',    status:'active',   roles:['agent-release'],  created:'12 Nov 2026', realm:'acme-enterprise',
+    refreshExpiry:'21 Jan 2027', accessExpiry:'in 18 minutes', linked:['release-notes-writer'] },
+  { id:'id-eval1',    name:'builtin-agent-primary',  kind:'builtin', status:'active',   roles:['agent-runner'],   created:'04 Dec 2026', linked:['invoice-auditor','nightly-reporter'] },
+  { id:'id-eval2',    name:'builtin-agent-analyst',  kind:'builtin', status:'active',   roles:['agent-analyst'],  created:'05 Dec 2026', linked:['quarterly-digest'] },
+  { id:'id-eval3',    name:'builtin-agent-ops',      kind:'builtin', status:'active',   roles:[],                 created:'06 Dec 2026', linked:[] }
+  /* two extra rows are simulated when the quota state is "at limit" */
+];
+
+var EXTRA_LIMIT_ROWS = [
+  { id:'id-eval4', name:'builtin-agent-qa',    kind:'builtin', status:'active', roles:['agent-reviewer'], created:'06 Dec 2026', linked:[] },
+  { id:'id-eval5', name:'builtin-agent-scout', kind:'builtin', status:'active', roles:[],                 created:'07 Dec 2026', linked:[] }
+];
+
+var ROLES = [
+  { id:'agent-runner',   desc:'Run agents, execute skills and SOPs, use enabled MCP tools' },
+  { id:'agent-reviewer', desc:'Review agent outputs and approve follow-up work' },
+  { id:'agent-analyst',  desc:'Query data types and publish results to the Result Repository' },
+  { id:'agent-release',  desc:'Publish agent types and manage release metadata' }
+];
+
+var quotaAtLimit = false;
+var createMode = 'builtin';
+var currentDetailId = null;
+var pendingDeleteId = null;
+var pendingRetireId = null;
+var guardErrorShown = false;
+
+/* ══════════════════════════════════════════════════════════════
+   HELPERS
+   ══════════════════════════════════════════════════════════════ */
+function allIdentities() {
+  return quotaAtLimit ? identities.concat(EXTRA_LIMIT_ROWS) : identities;
+}
+function builtinCount() {
+  return allIdentities().filter(function (i) { return i.kind === 'builtin'; }).length;
+}
+/* An absent value falls back to the free-tier default; only an explicit 0 disables the dimension. */
+function builtinLimit() {
+  if (LICENSE_BUILTIN_LIMIT === null || LICENSE_BUILTIN_LIMIT === undefined) return BUILTIN_LIMIT;
+  return LICENSE_BUILTIN_LIMIT;
+}
+function builtinLimitDisabled() {
+  return builtinLimit() === 0;
+}
+function findIdentity(id) {
+  return allIdentities().filter(function (i) { return i.id === id; })[0] || null;
+}
+function esc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function roleLabel(roleId) {
+  return roleId;
+}
+function kindChip(kind) {
+  return kind === 'builtin'
+    ? '<span class="chip chip-purple">Built-in</span>'
+    : '<span class="chip chip-blue">OIDC</span>';
+}
+function statusChip(status) {
+  if (status === 'active') return '<span class="chip chip-green"><span class="status-dot dot-green"></span>Active</span>';
+  if (status === 'suspended') return '<span class="chip chip-yellow"><span class="status-dot dot-yellow"></span>Suspended</span>';
+  return '<span class="chip chip-gray"><span class="status-dot dot-gray"></span>Deprovisioned</span>';
+}
+function toast(msg, type) {
+  var el = document.createElement('div');
+  el.className = 'toast ' + (type || 'info');
+  el.textContent = msg;
+  document.getElementById('toasts').appendChild(el);
+  setTimeout(function () { el.remove(); }, 3800);
+}
+
+/* ══════════════════════════════════════════════════════════════
+   LIST RENDERING
+   ══════════════════════════════════════════════════════════════ */
+function renderList() {
+  var rows = allIdentities().map(function (i) {
+    var rolesCell = i.roles.length
+      ? '<strong>' + i.roles.length + '</strong> <span class="text-xs text-secondary">' +
+          i.roles.map(esc).join(', ') + '</span>'
+      : '<span class="text-xs text-secondary">No roles assigned</span>';
+
+    var sub = i.kind === 'builtin' ? 'Internal authorization principal' : 'Realm: ' + esc(i.realm || '—');
+
+    return '<tr>' +
+      '<td><div class="identity-name">' + esc(i.name) + '</div><div class="identity-sub">' + sub + '</div></td>' +
+      '<td>' + kindChip(i.kind) + '</td>' +
+      '<td>' + statusChip(i.status) + '</td>' +
+      '<td>' + rolesCell + '</td>' +
+      '<td class="text-xs text-secondary">' + esc(i.created) + '</td>' +
+      '<td>' +
+        '<div class="actions-cell">' +
+          '<button class="btn btn-xs btn-secondary" onclick="openDetail(\'' + i.id + '\')">View</button>' +
+          '<button class="btn btn-xs btn-ghost" onclick="openDelete(\'' + i.id + '\')" title="Delete identity">Delete</button>' +
+        '</div>' +
+      '</td>' +
+    '</tr>';
+  }).join('');
+
+  document.getElementById('identity-rows').innerHTML = rows;
+
+  var count = builtinCount();
+  var limit = builtinLimit();
+  var pct = limit > 0 ? Math.min(100, Math.round(count / limit * 100)) : 0;
+  document.getElementById('quota-counter').innerHTML = limit > 0
+    ? '<strong>' + count + ' of ' + limit + '</strong>'
+    : '<strong>' + count + '</strong> <span class="text-xs text-secondary">not limited</span>';
+  var fill = document.getElementById('quota-bar-fill');
+  fill.style.width = pct + '%';
+  fill.className = limit > 0 && count >= limit ? 'full' : '';
+  document.getElementById('quota-free-text').textContent = builtinLimitDisabled()
+    ? 'Built-in identities not limited by your license'
+    : (count >= limit
+        ? 'Free tier · limit reached'
+        : 'Free tier · ' + (limit - count) + ' remaining');
+  document.getElementById('quota-limit-note').textContent = builtinLimitDisabled()
+    ? 'No built-in limit set'
+    : 'Limit · ' + limit + (LICENSE_BUILTIN_LIMIT === null ? ' (default when unset)' : '');
+}
+
+/* ══════════════════════════════════════════════════════════════
+   NAVIGATION
+   ══════════════════════════════════════════════════════════════ */
+function showView(id) {
+  ['view-list', 'view-detail', 'view-guard'].forEach(function (v) {
+    document.getElementById(v).classList.toggle('active', v === id);
+  });
+  var titles = { 'view-list': 'Agent Identities', 'view-detail': 'Agent Identities', 'view-guard': 'Agent Types' };
+  document.getElementById('topbar-title').textContent = titles[id] || 'Agent Identities';
+  document.querySelectorAll('.nav-item.sub-item').forEach(function (a) {
+    var nav = a.getAttribute('data-nav');
+    a.classList.toggle('active', (id === 'view-list' && nav === 'list') || (id === 'view-guard' && nav === 'guard'));
+  });
+  document.querySelector('.main-content').scrollTop = 0;
+}
+
+function setProtoActive(screen) {
+  document.querySelectorAll('.proto-btn').forEach(function (b) {
+    b.classList.toggle('active', b.getAttribute('data-screen') === screen);
+  });
+}
+
+function go(screen) {
+  setProtoActive(screen);
+  closeModal('modal-create');
+  closeModal('modal-delete');
+  closeModal('modal-retire');
+  closeModal('modal-limits');
+
+  if (screen === 'list') {
+    showView('view-list');
+    renderList();
+  } else if (screen === 'create') {
+    showView('view-list');
+    setQuota(false);
+    renderList();
+    resetCreateForm('builtin');
+    openModal('modal-create');
+  } else if (screen === 'quota') {
+    showView('view-list');
+    setQuota(true);
+    renderList();
+    resetCreateForm('builtin');
+    openModal('modal-create');
+  } else if (screen === 'detail-builtin') {
+    openDetail('id-eval1');
+  } else if (screen === 'guard') {
+    showView('view-guard');
+    clearGuardError();
+    /* Demonstrates the save-time refusal without requiring a click */
+    attemptGuardSave();
+  } else if (screen === 'detail-oidc') {
+    openDetail('id-ado');
+  }
+}
+
+function openModal(id) {
+  document.getElementById(id).classList.add('open');
+  if (id === 'modal-create') {
+    setTimeout(function () {
+      var nameEl = document.getElementById('identity-name');
+      if (nameEl && !document.getElementById('builtin-panel').classList.contains('hidden')) nameEl.focus({ preventScroll: true });
+    }, 60);
+  }
+}
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+}
+function closeIfOverlay(event, id) {
+  if (event.target === document.getElementById(id)) closeModal(id);
+}
+
+/* ══════════════════════════════════════════════════════════════
+   CREATE DIALOG
+   ══════════════════════════════════════════════════════════════ */
+function setQuota(atLimit) {
+  quotaAtLimit = atLimit;
+  document.getElementById('seg-under').classList.toggle('on', !atLimit);
+  document.getElementById('seg-at').classList.toggle('on', atLimit);
+
+  var isBuiltin = createMode === 'builtin';
+  document.getElementById('quota-panel').classList.toggle('hidden', !(atLimit && isBuiltin));
+  document.getElementById('quota-in-use').textContent = builtinCount() + ' of ' + builtinLimit();
+
+  var submit = document.getElementById('create-submit');
+  submit.disabled = isBuiltin && atLimit;
+  if (isBuiltin && atLimit) {
+    document.getElementById('name-group').classList.add('hidden');
+    document.getElementById('create-footnote').textContent = 'Creating a built-in identity is blocked until you connect an identity provider or upgrade.';
+  } else if (isBuiltin) {
+    document.getElementById('name-group').classList.remove('hidden');
+    document.getElementById('create-footnote').textContent = 'Built-in identities hold no credentials and cannot authenticate to MCP servers that require per-identity credentials.';
+  }
+  renderList();
+}
+
+function setMode(mode) {
+  createMode = mode;
+  document.getElementById('kind-oidc').checked = mode === 'oidc';
+  document.getElementById('kind-builtin').checked = mode === 'builtin';
+  document.getElementById('opt-oidc').classList.toggle('selected', mode === 'oidc');
+  document.getElementById('opt-builtin').classList.toggle('selected', mode === 'builtin');
+  document.getElementById('builtin-panel').classList.toggle('hidden', mode !== 'builtin');
+
+  var submit = document.getElementById('create-submit');
+  var footnote = document.getElementById('create-footnote');
+
+  if (mode === 'oidc') {
+    document.getElementById('quota-panel').classList.add('hidden');
+    document.getElementById('name-group').classList.add('hidden');
+    submit.textContent = 'Continue to sign-in';
+    submit.disabled = false;
+    footnote.textContent = 'You will be redirected to your identity provider to sign in as an agent.';
+  } else {
+    submit.textContent = 'Create built-in identity';
+    footnote.textContent = 'Built-in identities hold no credentials and cannot authenticate to MCP servers that require per-identity credentials.';
+    setQuota(quotaAtLimit);
+    validateName();
+  }
+}
+
+function resetCreateForm(mode) {
+  document.getElementById('identity-name').value = '';
+  document.getElementById('identity-name').classList.remove('error');
+  var err = document.getElementById('name-error');
+  err.textContent = '';
+  err.classList.remove('visible');
+  document.getElementById('name-hint').classList.remove('hidden');
+  setMode(mode || 'builtin');
+  setQuota(quotaAtLimit);
+}
+
+function nameExists(name) {
+  return allIdentities().some(function (i) { return i.name.toLowerCase() === name.toLowerCase(); });
+}
+
+function validateName(forceShow) {
+  if (createMode !== 'builtin') return true;
+  var input = document.getElementById('identity-name');
+  var err = document.getElementById('name-error');
+  var value = input.value.trim();
+  var message = '';
+
+  if (!value) {
+    message = forceShow ? 'Identity name is required.' : '';
+  } else if (value.length > 40) {
+    message = 'Identity name must be 40 characters or fewer.';
+  } else if (!/^[a-z0-9][a-z0-9-]*$/.test(value)) {
+    message = 'Use lowercase letters, numbers and hyphens only, starting with a letter or number.';
+  } else if (nameExists(value)) {
+    message = 'An identity named "' + value + '" already exists in this workspace. Choose a different name.';
+  }
+
+  var hint = document.getElementById('name-hint');
+  if (message) {
+    input.classList.add('error');
+    err.textContent = message;
+    err.classList.add('visible');
+    if (hint) hint.classList.add('hidden');
+    return false;
+  }
+  input.classList.remove('error');
+  err.textContent = '';
+  err.classList.remove('visible');
+  if (hint) hint.classList.remove('hidden');
+  return true;
+}
+
+function submitCreate() {
+  if (createMode === 'oidc') {
+    toast('Opening your identity provider sign-in. The real flow continues in a secure popup window.', 'info');
+    return;
+  }
+  if (quotaAtLimit) {
+    toast('Built-in identity limit reached. Connect an identity provider or upgrade to continue.', 'error');
+    return;
+  }
+  if (!validateName(true)) {
+    document.getElementById('identity-name').focus();
+    return;
+  }
+  var name = document.getElementById('identity-name').value.trim();
+  identities.push({
+    id: 'id-new-' + Date.now(),
+    name: name,
+    kind: 'builtin',
+    status: 'active',
+    roles: [],
+    created: '07 Dec 2026',
+    linked: []
+  });
+  renderList();
+  closeModal('modal-create');
+  toast('Built-in identity "' + name + '" created. Assign an agent role before using it in an agent type.', 'success');
+}
+
+function connectIdp() {
+  closeModal('modal-create');
+  toast('Open Tenant Admin → Identity Providers to connect your OIDC provider.', 'info');
+}
+function chooseIdpFromLimits() {
+  closeModal('modal-limits');
+  if (document.getElementById('modal-create').classList.contains('open')) setMode('oidc');
+  else toast('Open Tenant Admin → Identity Providers to connect your OIDC provider.', 'info');
+}
+function upgradeTier() {
+  toast('Open Plans and Billing to upgrade from the Free tier to Team.', 'info');
+}
+
+/* ══════════════════════════════════════════════════════════════
+   DETAIL VIEW (built-in and OIDC)
+   ══════════════════════════════════════════════════════════════ */
+function openDetail(id) {
+  currentDetailId = id;
+  var it = findIdentity(id);
+  if (!it) return;
+  renderDetail(it);
+  showView('view-detail');
+  var screen = it.kind === 'builtin' ? 'detail-builtin' : 'detail-oidc';
+  setProtoActive(id === 'id-eval1' || it.kind === 'builtin' ? (id === 'id-eval1' ? 'detail-builtin' : screen) : 'detail-oidc');
+}
+
+function renderDetail(it) {
+  var isBuiltin = it.kind === 'builtin';
+  var linked = it.linked || [];
+
+  var headerChips = kindChip(it.kind) + statusChip(it.status) +
+    (isBuiltin ? '' : '<span class="chip chip-gray">Provider-backed</span>');
+
+  var actions = isBuiltin
+    ? '<button class="btn btn-primary" onclick="saveDetail()">Save changes</button>' +
+      (it.status === 'deprovisioned' ? '' : '<button class="btn btn-retire" onclick="openRetire(\'' + it.id + '\')">Retire identity</button>') +
+      '<button class="btn btn-secondary" onclick="openDelete(\'' + it.id + '\')">Delete identity</button>'
+    : '<button class="btn btn-primary" onclick="reauth(\'' + it.id + '\')">Re-authenticate</button>' +
+      '<button class="btn btn-secondary" onclick="openDelete(\'' + it.id + '\')">Delete identity</button>';
+
+  var banner = isBuiltin
+    ? '<div class="quiet-note">' +
+        '<strong>No credentials · never expires · no re-authentication</strong>' +
+        '<button class="help-icon" style="margin-left:auto" onclick="openModal(\'modal-limits\')" aria-label="Show limitations of built-in agent identity">?</button>' +
+      '</div>'
+    : '<div class="alert alert-neutral mb-3" style="display:block">' +
+        '<div class="inline-row" style="margin-bottom:3px"><strong style="margin:0">Provider-backed identity</strong><span class="chip chip-blue">OIDC · ' + esc(it.realm || 'acme-enterprise') + '</span></div>' +
+        'Credentials are issued by your identity provider, refreshed automatically, and used for pass-through authentication to your MCP servers.' +
+      '</div>';
+
+  var detailsRows =
+    '<div class="kv-row"><div class="kv-key">Identity name</div><div class="kv-val">' +
+      (isBuiltin
+        ? '<input class="form-control" id="detail-name" type="text" maxlength="40" value="' + esc(it.name) + '" style="max-width:340px">' +
+          '<div class="form-error" id="detail-name-error"></div>'
+        : '<span class="font-mono">' + esc(it.name) + '</span>') +
+    '</div></div>' +
+    '<div class="kv-row"><div class="kv-key">Kind</div><div class="kv-val">' +
+      (isBuiltin ? 'Built-in (created in Parthenon)' : 'OIDC (provider-backed)') + '</div></div>' +
+    '<div class="kv-row"><div class="kv-key">Status</div><div class="kv-val">' +
+      (isBuiltin
+        ? (it.status === 'deprovisioned'
+            ? statusChip(it.status) + '<span class="text-xs text-secondary" style="margin-left:8px">Retired — retained in history</span>'
+            : '<select class="form-control" id="detail-status" style="max-width:200px">' +
+                '<option value="active"' + (it.status === 'active' ? ' selected' : '') + '>Active</option>' +
+                '<option value="suspended"' + (it.status === 'suspended' ? ' selected' : '') + '>Suspended</option>' +
+              '</select>')
+        : statusChip(it.status) + '<span class="text-xs text-secondary" style="margin-left:8px">Managed by identity provider sign-in</span>') +
+    '</div></div>' +
+    '<div class="kv-row"><div class="kv-key">Tenant</div><div class="kv-val">Acme Corp · workspace <span class="font-mono">acme.parthenon.app</span></div></div>' +
+    '<div class="kv-row"><div class="kv-key">Created</div><div class="kv-val">' + esc(it.created) + '</div></div>';
+
+  var rolesCard =
+    '<div class="card">' +
+      '<div class="card-header"><h3>Assigned agent roles</h3><span class="chip chip-gray">' + it.roles.length + ' of ' + ROLES.length + '</span></div>' +
+      '<div class="card-body">' +
+        ROLES.map(function (r) {
+          var checked = it.roles.indexOf(r.id) !== -1;
+          return '<div class="role-row">' +
+            '<input type="checkbox" id="role-' + r.id + '" value="' + r.id + '"' + (checked ? ' checked' : '') + (isBuiltin ? '' : ' disabled') + '>' +
+            '<div><div class="role-name">' + r.id + '</div><div class="role-desc">' + r.desc + '</div></div>' +
+          '</div>';
+        }).join('') +
+        '<div class="muted-note">' +
+          (isBuiltin
+            ? 'A built-in identity resolves permissions through exactly the same identity → agent role → permission chain as a provider-backed identity. Only the credential behaviour differs.'
+            : 'Role assignment is identical for every identity kind. Roles are managed here; credential lifetime is managed by your identity provider.') +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  var linkedCard =
+    '<div class="card">' +
+      '<div class="card-header"><h3>Linked agent types</h3><span class="chip chip-gray">' + linked.length + '</span></div>' +
+      '<div class="card-body">' +
+        (linked.length
+          ? linked.map(function (n) {
+              return '<div class="linked-item">' +
+                '<div><div class="li-name">' + esc(n) + '</div><div class="li-sub">Uses this identity for all runs</div></div>' +
+                '<button class="btn-link" onclick="go(\'guard\')">Open agent type</button>' +
+              '</div>';
+            }).join('')
+          : '<div class="text-sm text-secondary">Not referenced by any agent type. Safe to delete.</div>') +
+        '<div class="muted-note">An identity referenced by an agent type cannot be deleted until it is unlinked, so runs never lose their authorization principal.</div>' +
+      '</div>' +
+    '</div>';
+
+  var credentialCard = isBuiltin
+    ? '<div class="card">' +
+        '<div class="card-header"><h3>Credentials &amp; expiry</h3><span class="chip chip-gray">Not applicable</span></div>' +
+        '<div class="card-body" style="padding-top:8px">' +
+          '<div class="kv-row"><div class="kv-key">Credentials</div><div class="kv-val">None — this identity holds no tokens or secrets</div></div>' +
+          '<div class="kv-row"><div class="kv-key">Expiry</div><div class="kv-val">Never expires</div></div>' +
+          '<div class="kv-row"><div class="kv-key">Re-authentication</div><div class="kv-val">Not required</div></div>' +
+          '<div class="muted-note">There is nothing to refresh, rotate or re-authenticate. Token-expiry monitoring does not apply to this identity.</div>' +
+          '<div class="mt-3"><button class="btn-secondary btn-sm btn" onclick="openModal(\'modal-limits\')">What this means</button></div>' +
+        '</div>' +
+      '</div>'
+    : '<div class="card">' +
+        '<div class="card-header"><h3>Token health</h3><span class="chip chip-green">Valid</span></div>' +
+        '<div class="card-body" style="padding-top:8px">' +
+          '<div class="kv-row"><div class="kv-key">Refresh token</div><div class="kv-val">Valid until <strong>' + esc(it.refreshExpiry) + '</strong> <span class="chip chip-green" style="margin-left:6px">Active</span></div></div>' +
+          '<div class="kv-row"><div class="kv-key">Access token</div><div class="kv-val">Renews automatically · expires ' + esc(it.accessExpiry) + '</div></div>' +
+          '<div class="kv-row"><div class="kv-key">Realm</div><div class="kv-val font-mono">' + esc(it.realm || 'acme-enterprise') + '</div></div>' +
+          '<div class="muted-note">Access tokens renew automatically. Only the refresh token expiring requires re-authentication — that warning appears on the dashboard and clears once you re-authenticate.</div>' +
+          '<div class="mt-3"><button class="btn btn-secondary btn-sm" onclick="reauth(\'' + it.id + '\')">Re-authenticate now</button></div>' +
+        '</div>' +
+      '</div>';
+
+  var html =
+    '<div class="breadcrumb"><a onclick="go(\'list\')">Agent Identities</a><span>/</span><span>' + esc(it.name) + '</span></div>' +
+    '<div class="view-header">' +
+      '<div><div class="detail-title"><h2>' + esc(it.name) + '</h2>' + headerChips + '</div>' +
+      '<div class="view-desc">' + (isBuiltin ? 'Internal authorization principal for this workspace' : 'Identity backed by your OIDC provider') + '</div></div>' +
+      '<div class="detail-actions">' + actions + '</div>' +
+    '</div>' +
+    banner +
+    '<div class="detail-grid">' +
+      '<div>' +
+        '<div class="card"><div class="card-header"><h3>Details</h3></div><div class="card-body" style="padding-top:8px">' + detailsRows + '</div></div>' +
+        rolesCard +
+        linkedCard +
+      '</div>' +
+      '<div>' + credentialCard +
+        '<div class="card"><div class="card-header"><h3>Where this identity appears</h3></div><div class="card-body" style="padding-top:8px">' +
+          '<div class="kv-row"><div class="kv-key">Execution logs</div><div class="kv-val">Shown with the same detail as any identity</div></div>' +
+          '<div class="kv-row"><div class="kv-key">Audit history</div><div class="kv-val">Role and lifecycle changes recorded</div></div>' +
+          '<div class="kv-row"><div class="kv-key">Visibility</div><div class="kv-val">This tenant only</div></div>' +
+        '</div></div>' +
+      '</div>' +
+    '</div>';
+
+  var host = document.getElementById('view-detail');
+  host.innerHTML = html;
+
+  if (!isBuiltin) {
+    host.querySelectorAll('input[type=checkbox]').forEach(function (c) { c.disabled = true; });
+  }
+}
+
+function saveDetail() {
+  var it = findIdentity(currentDetailId);
+  if (!it) return;
+  var nameEl = document.getElementById('detail-name');
+  var statusEl = document.getElementById('detail-status');
+  var err = document.getElementById('detail-name-error');
+  var value = nameEl.value.trim();
+
+  var message = '';
+  if (!value) message = 'Identity name is required.';
+  else if (value.length > 40) message = 'Identity name must be 40 characters or fewer.';
+  else if (!/^[a-z0-9][a-z0-9-]*$/.test(value)) message = 'Use lowercase letters, numbers and hyphens only.';
+  else if (allIdentities().some(function (x) { return x.id !== it.id && x.name.toLowerCase() === value.toLowerCase(); })) {
+    message = 'An identity named "' + value + '" already exists in this workspace.';
+  }
+
+  if (message) {
+    nameEl.classList.add('error');
+    err.textContent = message;
+    err.classList.add('visible');
+    return;
+  }
+
+  it.name = value;
+  if (statusEl) it.status = statusEl.value;
+  it.roles = Array.prototype.slice.call(document.querySelectorAll('#view-detail input[type=checkbox]:checked')).map(function (c) { return c.value; });
+
+  renderList();
+  renderDetail(it);
+  toast('Changes saved to "' + it.name + '".', 'success');
+}
+
+function reauth(id) {
+  var it = findIdentity(id);
+  if (!it) return;
+  toast('Opening sign-in for ' + it.name + ' against ' + (it.realm || 'your identity provider') + '…', 'info');
+  setTimeout(function () {
+    toast('Token refreshed. Token health returns to valid and dashboard warnings clear.', 'success');
+  }, 1200);
+}
+
+/* ══════════════════════════════════════════════════════════════
+   DELETE
+   ══════════════════════════════════════════════════════════════ */
+function openDelete(id) {
+  var it = findIdentity(id);
+  if (!it) return;
+  pendingDeleteId = id;
+  var isBuiltin = it.kind === 'builtin';
+  var linked = it.linked || [];
+
+  document.getElementById('delete-sub').textContent = '"' + it.name + '" · ' + (isBuiltin ? 'Built-in identity' : 'OIDC identity');
+  document.getElementById('delete-title').textContent = 'Delete agent identity';
+
+  var body;
+  if (isBuiltin && linked.length) {
+    body =
+      '<div class="alert alert-error" style="display:block">' +
+        '<strong style="margin-bottom:4px">This identity is still referenced by ' + linked.length + ' agent type' + (linked.length > 1 ? 's' : '') + '</strong>' +
+        'Deleting it would leave ' + (linked.length > 1 ? 'those agent types' : 'that agent type') + ' without an authorization principal, so its runs would fail. Unlink it first.' +
+      '</div>' +
+      '<div class="card mt-3"><div class="card-body" style="padding-top:6px">' +
+        linked.map(function (n) {
+          return '<div class="linked-item"><div><div class="li-name">' + esc(n) + '</div><div class="li-sub">Agent type · uses this identity for all runs</div></div>' +
+            '<button class="btn-link" onclick="closeModal(\'modal-delete\');go(\'guard\')">Open agent type</button></div>';
+        }).join('') +
+      '</div></div>' +
+      '<p class="muted-note">Once the identity is unlinked from every agent type, deletion removes it from the list and releases one built-in identity from your quota.</p>';
+    document.getElementById('delete-confirm').disabled = true;
+    document.getElementById('delete-confirm').textContent = 'Delete identity';
+  } else if (isBuiltin) {
+    body =
+      '<p class="text-sm" style="line-height:1.6">Delete <strong>' + esc(it.name) + '</strong>? This cannot be undone.</p>' +
+      '<div class="alert alert-neutral mt-3" style="display:block">This identity is not referenced by any agent type. Deleting it releases one built-in identity from your Free tier quota, and a new identity can be created with the same name.</div>' +
+      '<p class="muted-note">Execution logs and audit history keep the identity name for runs that already happened.</p>';
+    document.getElementById('delete-confirm').disabled = false;
+    document.getElementById('delete-confirm').textContent = 'Delete identity';
+  } else {
+    body =
+      '<p class="text-sm" style="line-height:1.6">Delete <strong>' + esc(it.name) + '</strong>? This cannot be undone.</p>' +
+      '<div class="alert alert-warning mt-3" style="display:block">Provider-backed identities are managed by your identity provider. Deleting this record does not delete the agent account in ' + esc(it.realm || 'your provider') + '; reconnecting it recreates the identity.</div>' +
+      '<p class="muted-note">Built-in identities and other provider-backed identities are unaffected.</p>';
+    document.getElementById('delete-confirm').disabled = false;
+    document.getElementById('delete-confirm').textContent = 'Delete identity';
+  }
+
+  document.getElementById('delete-body').innerHTML = body;
+  openModal('modal-delete');
+}
+
+function confirmDelete() {
+  var it = findIdentity(pendingDeleteId);
+  if (!it) { closeModal('modal-delete'); return; }
+
+  identities = identities.filter(function (x) { return x.id !== pendingDeleteId; });
+  EXTRA_LIMIT_ROWS = EXTRA_LIMIT_ROWS.filter(function (x) { return x.id !== pendingDeleteId; });
+  if (quotaAtLimit && builtinCount() < builtinLimit()) setQuota(false);
+
+  renderList();
+  closeModal('modal-delete');
+  toast('Identity "' + it.name + '" deleted. The built-in identity quota was released.', 'success');
+
+  if (currentDetailId === pendingDeleteId) {
+    go('list');
+  }
+  pendingDeleteId = null;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   RETIRE (lifecycle: Active → Suspended → Deprovisioned)
+   ══════════════════════════════════════════════════════════════ */
+function openRetire(id) {
+  var it = findIdentity(id);
+  if (!it || it.kind !== 'builtin') return;
+  pendingRetireId = id;
+
+  document.getElementById('retire-sub').textContent = '"' + it.name + '" · Built-in identity';
+
+  document.getElementById('retire-body').innerHTML =
+    '<p class="text-sm" style="line-height:1.6">Retire <strong>' + esc(it.name) + '</strong>? ' +
+      'Retiring moves this identity to <strong>Deprovisioned</strong>: it cannot be newly bound to an agent type. ' +
+      'An agent type that is already linked keeps its historical references, and must be re-pointed to another identity ' +
+      'before it can run.</p>' +
+    '<div class="inline-row mt-3">' +
+      '<span class="chip chip-green">Active</span><span class="text-xs text-secondary">→</span>' +
+      '<span class="chip chip-yellow">Suspended</span><span class="text-xs text-secondary">→</span>' +
+      '<span class="chip chip-gray">Deprovisioned</span>' +
+    '</div>' +
+    '<div class="alert alert-warning mt-3" style="display:block">' +
+      '<strong style="margin-bottom:2px">History is kept</strong>' +
+      'A deprovisioned identity is not erased. Its name, roles and lifecycle changes stay visible in execution logs and ' +
+      'audit history, so runs that already happened keep a resolvable authorization reference.' +
+    '</div>' +
+    '<p class="muted-note">Retire when you want to end use but keep the record. Delete removes the identity entirely, and is ' +
+      'only possible once no agent type references it.</p>';
+
+  openModal('modal-retire');
+}
+
+function confirmRetire() {
+  var it = findIdentity(pendingRetireId);
+  if (!it) { closeModal('modal-retire'); return; }
+
+  it.status = 'deprovisioned';
+  renderList();
+  closeModal('modal-retire');
+  toast('Identity "' + it.name + '" retired. It is now Deprovisioned and retained in execution and audit history.', 'success');
+
+  if (currentDetailId === pendingRetireId) renderDetail(it);
+  pendingRetireId = null;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   BINDING GUARD
+   ══════════════════════════════════════════════════════════════ */
+function clearGuardError() {
+  guardErrorShown = false;
+  document.getElementById('guard-banner').classList.add('hidden');
+  document.getElementById('guard-banner').innerHTML = '';
+  document.getElementById('guard-field-error').classList.add('hidden');
+  document.getElementById('guard-field-error').textContent = '';
+  document.querySelectorAll('#view-guard .form-control').forEach(function (c) { c.classList.remove('error'); });
+}
+
+function attemptGuardSave() {
+  var selected = document.getElementById('guard-identity').value;
+  var it = findIdentity(selected);
+  if (!it) return;
+
+  if (it.kind !== 'builtin') {
+    clearGuardError();
+    toast('Agent type saved. ' + it.name + ' can authenticate through to finance-ap.', 'success');
+    return;
+  }
+
+  guardErrorShown = true;
+  var banner = document.getElementById('guard-banner');
+  banner.classList.remove('hidden');
+  banner.innerHTML =
+    '<div class="valid-banner" role="alert">' +
+      '<div class="valid-icon">⚠</div>' +
+      '<div class="valid-content">' +
+        '<div class="valid-eyebrow">Validation error · cannot save</div>' +
+        '<div class="valid-title">"finance-ap" requires per-identity OAuth credentials</div>' +
+        '<div class="valid-desc">' +
+          'The built-in identity <strong>' + esc(it.name) + '</strong> holds no credentials and cannot authenticate to this MCP server. ' +
+          'This is checked before saving, so the agent is never left to fail at run time.' +
+        '</div>' +
+        '<ul class="valid-list">' +
+          '<li>Affected server: <strong>finance-ap</strong> — OAuth 2.0, per identity</li>' +
+          '<li>Selected identity: <strong>' + esc(it.name) + '</strong> — Built-in</li>' +
+          '<li>Unresolved: 6 tools including invoice lookup, payment status and vendor master</li>' +
+        '</ul>' +
+        '<div class="valid-actions">' +
+          '<button class="btn btn-primary btn-sm" onclick="connectIdpFromGuard()">Connect identity provider</button>' +
+          '<button class="btn btn-secondary btn-sm" onclick="go(\'detail-builtin\')">View built-in identity</button>' +
+        '</div>' +
+        '<div class="text-xs" style="margin-top:9px;color:#991B1B">Alternatively, select a provider-backed identity above, or remove finance-ap from this agent type.</div>' +
+      '</div>' +
+    '</div>';
+
+  var select = document.getElementById('guard-identity');
+  select.classList.add('error');
+  var fieldErr = document.getElementById('guard-field-error');
+  fieldErr.classList.remove('hidden');
+  fieldErr.textContent = 'This identity cannot satisfy the credential requirement for finance-ap.';
+
+  banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function connectIdpFromGuard() {
+  toast('Open Tenant Admin → Identity Providers to connect your OIDC provider, then re-select this server.', 'info');
+}
+
+/* ══════════════════════════════════════════════════════════════
+   INIT
+   ══════════════════════════════════════════════════════════════ */
+renderList();
+setMode('builtin');
+
+/* Optional deep link so each state can be opened directly, e.g. index.html#quota */
+(function () {
+  var screen = (location.hash || '').replace('#', '');
+  var valid = ['list', 'create', 'quota', 'detail-builtin', 'guard', 'detail-oidc'];
+  if (valid.indexOf(screen) !== -1) go(screen);
+})();
+</script>
+</body>
+</html>

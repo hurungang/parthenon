@@ -67,6 +67,8 @@ def _make_server(server_id=None):
     m.description = "A test MCP server"
     m.base_url = "http://mcp.test"
     m.oauth_config = None
+    m.encrypted_oauth_client_secret = None
+    m.tenant_id = None
     m.status = "active"
     m.last_synced_at = None
     m.sessions = []
@@ -92,6 +94,8 @@ def _make_session(server_id=None, session_id=None):
     m.is_default = False
     m.oauth_expires_at = None
     m.oauth_refresh_expires_at = None
+    # Configuration-time credential declaration (builtin-agent-identities).
+    m.credential_requirement = "platform_held"
     m.created_at = now
     m.updated_at = now
     m.connection_test = None
@@ -114,6 +118,8 @@ def _make_tool(server_id=None, tool_id=None):
     m.original_name = "search"
     m.description = "Searches the web"
     m.input_schema = {"type": "object"}
+    # Null = inherit the owning server's effective credential requirement.
+    m.requires_per_identity_credentials = None
     m.is_active = True
     m.created_at = now
     m.updated_at = now
@@ -152,6 +158,16 @@ def _db_returning(return_value=None, scalar_all=None):
         yield mock_session
 
     return mock_session, override
+
+
+def _scoped_vault(encrypted: str = "ENCRYPTED:mock", decrypted: str = "{}") -> MagicMock:
+    """A vault stub exposing the tenant-bound scoped façade methods."""
+    vault = MagicMock()
+    vault.encrypt_scoped = AsyncMock(return_value=encrypted)
+    vault.decrypt_scoped = AsyncMock(return_value=decrypted)
+    vault.encrypt = MagicMock(return_value=encrypted)
+    vault.decrypt = MagicMock(return_value=decrypted)
+    return vault
 
 
 # ── System Entry ────────────────────────────────────────────────────────────────
@@ -482,8 +498,10 @@ async def test_create_session_with_identity_binding_returns_201():
     }
 
     with _bypass_auth(), _mock_permission_allow():
-        with patch("app.core.credential_vault.get_vault") as mock_vault:
-            mock_vault.return_value.encrypt = MagicMock(return_value="ENCRYPTED:mock")
+        with patch(
+            "app.core.credential_vault.get_vault",
+            return_value=_scoped_vault("ENCRYPTED:mock"),
+        ):
             async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                 resp = await client.post(
                     f"/api/v1/mcp/servers/{server_id}/sessions", json=payload
@@ -523,8 +541,10 @@ async def test_create_session_with_credentials_does_not_return_them():
     }
 
     with _bypass_auth(), _mock_permission_allow():
-        with patch("app.core.credential_vault.get_vault") as mock_vault:
-            mock_vault.return_value.encrypt = MagicMock(return_value="ENCRYPTED:mock")
+        with patch(
+            "app.core.credential_vault.get_vault",
+            return_value=_scoped_vault("ENCRYPTED:mock"),
+        ):
             async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                 resp = await client.post(
                     f"/api/v1/mcp/servers/{server_id}/sessions", json=payload
@@ -780,7 +800,10 @@ async def test_update_server_oauth_config_returns_200():
 
     payload = {"oauth_config": oauth_cfg}
 
-    with _bypass_auth(), _mock_permission_allow():
+    with _bypass_auth(), _mock_permission_allow(), patch(
+        "app.core.credential_vault.get_vault",
+        return_value=_scoped_vault(),
+    ):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.put(f"/api/v1/mcp/servers/{server_id}", json=payload)
 
@@ -788,6 +811,76 @@ async def test_update_server_oauth_config_returns_200():
     body = resp.json()
     assert body["oauth_config"]["client_id"] == "mcp-client-id"
     assert body["oauth_config"]["authorization_url"] == "https://auth.example.com/oauth/authorize"
+    # The confidential secret is never echoed and is reported as configured.
+    assert "client_secret" not in body["oauth_config"]
+    assert body["has_oauth_client_secret"] is True
+
+
+@pytest.mark.asyncio
+async def test_update_server_without_secret_keeps_stored_secret():
+    """Omitting the client secret on update preserves the protected value."""
+    server_id = _server_id()
+    server = _make_server(server_id=server_id)
+    server.oauth_config = {
+        "authorization_url": "https://auth.example.com/oauth/authorize",
+        "client_id": "mcp-client-id",
+        "token_url": "https://auth.example.com/oauth/token",
+    }
+    server.encrypted_oauth_client_secret = "ENCRYPTED:existing"
+
+    mock_db, db_dep = _db_returning(return_value=server)
+    mock_db.get = AsyncMock(return_value=server)
+    mock_db.refresh = AsyncMock(side_effect=lambda s: None)
+
+    app = create_app()
+    app.dependency_overrides[get_db] = db_dep
+
+    vault = _scoped_vault()
+
+    with _bypass_auth(), _mock_permission_allow(), patch(
+        "app.core.credential_vault.get_vault", return_value=vault
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.put(
+                f"/api/v1/mcp/servers/{server_id}",
+                json={"oauth_config": {"client_id": "client-2"}},
+            )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    # No new secret was written and the existing protected value is untouched.
+    vault.encrypt_scoped.assert_not_called()
+    assert server.encrypted_oauth_client_secret == "ENCRYPTED:existing"
+    assert "client_secret" not in body["oauth_config"]
+    assert body["has_oauth_client_secret"] is True
+
+
+@pytest.mark.asyncio
+async def test_read_server_strips_legacy_oauth_secret():
+    """GET /mcp/servers/{id} strips a legacy blob secret and flags it."""
+    server_id = _server_id()
+    server = _make_server(server_id=server_id)
+    server.oauth_config = {
+        "authorization_url": "https://auth.example.com/oauth/authorize",
+        "client_id": "mcp-client-id",
+        "client_secret": "legacy-plaintext-secret",
+    }
+
+    mock_db, db_dep = _db_returning(return_value=server)
+    mock_db.get = AsyncMock(return_value=server)
+
+    app = create_app()
+    app.dependency_overrides[get_db] = db_dep
+
+    with _bypass_auth(), _mock_permission_allow():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get(f"/api/v1/mcp/servers/{server_id}")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "client_secret" not in body["oauth_config"]
+    assert "legacy-plaintext-secret" not in resp.text
+    assert body["has_oauth_client_secret"] is True
 
 
 @pytest.mark.asyncio
@@ -1042,8 +1135,10 @@ async def test_oauth_callback_with_valid_code_creates_session():
         mock_response.json = MagicMock(return_value=mock_token_response)
         mock_post.return_value = mock_response
 
-        with patch("app.core.credential_vault.get_vault") as mock_vault:
-            mock_vault.return_value.encrypt = MagicMock(return_value="ENCRYPTED:tokens")
+        with patch(
+            "app.core.credential_vault.get_vault",
+            return_value=_scoped_vault("ENCRYPTED:tokens"),
+        ):
             with _bypass_auth():
                 async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                     resp = await client.get(
@@ -1120,8 +1215,10 @@ async def test_oauth_callback_state_is_consumed_after_use():
         mock_response.json = MagicMock(return_value=mock_token_response)
         mock_post.return_value = mock_response
 
-        with patch("app.core.credential_vault.get_vault") as mock_vault:
-            mock_vault.return_value.encrypt = MagicMock(return_value="ENCRYPTED:tokens")
+        with patch(
+            "app.core.credential_vault.get_vault",
+            return_value=_scoped_vault("ENCRYPTED:tokens"),
+        ):
             with _bypass_auth():
                 async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                     # First use succeeds
@@ -1185,8 +1282,9 @@ async def test_oauth_callback_encrypts_tokens_before_storing():
         mock_post.return_value = mock_response
 
         with patch("app.core.credential_vault.get_vault") as mock_vault:
-            mock_encrypt = MagicMock(return_value="ENCRYPTED:tokens")
-            mock_vault.return_value.encrypt = mock_encrypt
+            mock_encrypt = AsyncMock(return_value="ENCRYPTED:tokens")
+            mock_vault.return_value.encrypt_scoped = mock_encrypt
+            mock_vault.return_value.decrypt_scoped = AsyncMock(return_value="{}")
 
             with _bypass_auth():
                 async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -1196,5 +1294,17 @@ async def test_oauth_callback_encrypts_tokens_before_storing():
                     )
 
     assert resp.status_code == 200
-    # Vault encrypt must have been called to store tokens securely
-    mock_encrypt.assert_called_once()
+    # Tokens AND the confidential client secret are encrypted through the
+    # scoped façade (two distinct AAD locations), and the secret leaves the
+    # metadata blob.
+    assert mock_encrypt.call_count == 2
+    encrypted_columns = {
+        call.args[1].column for call in mock_encrypt.call_args_list
+    }
+    assert encrypted_columns == {
+        "encrypted_credentials",
+        "encrypted_oauth_client_secret",
+    }
+    stored_session = mock_db.add.call_args[0][0]
+    assert "client_secret" not in (stored_session.oauth_metadata or {})
+    assert stored_session.encrypted_oauth_client_secret == "ENCRYPTED:tokens"

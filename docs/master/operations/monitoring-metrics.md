@@ -109,7 +109,11 @@ Update this table whenever new components are added or new metrics are instrumen
 | **Communication Hub** | `parthenon_ch_tool_routed_total` (labels: `routing` = `system` or `mcp`) | Tool calls routed by NameResolver; tracks system vs MCP routing split |
 | **Communication Hub** | `parthenon_ch_name_resolver_errors_total` | NameResolver failures (unknown server, malformed name) |
 | **Communication Hub** | `parthenon_ch_cert_validation_failures_total` | Agent certificates that failed validation at CommHub; any non-zero rate requires investigation |
-| **Agent Identities (Security Segregation)** | `token_status = 'refresh_failed'` count | Count of agent identities with `token_status = 'refresh_failed'`; any non-zero value pages on-call immediately |
+| **Agent Identities (Security Segregation)** | `token_status = 'refresh_failed'` count | Count of **provider-backed** agent identities with `token_status = 'refresh_failed'`; any non-zero value pages on-call immediately. Built-in identities carry no token status at all and are never counted here |
+| **Agent Identity (Built-in)** | `builtin_identity.count` (labels: `tenant_id`) | Live per-tenant count of built-in identities, derived from records (no counter row, no reconciliation job). Includes **all statuses** (`active`, `suspended`, `deprovisioned`) — retire keeps the quota slot, only delete releases it |
+| **Agent Identity (Built-in)** | `builtin_identity.limit` (labels: `tenant_id`) | Resolved built-in identity limit per tenant: an explicit licence value, else the tier's plan default. An explicit `0` grants none. Inert (unlimited) while multi-tenancy is disabled |
+| **Agent Identity (Built-in)** | `builtin_identity.quota_refusals_total` (labels: `tenant_id`) | 403 refusals with `quota_type = builtin_agent_identities`; a trend/upgrade signal, not an incident. Refusal blocks identity creation only |
+| **Agent Identity (Built-in)** | `builtin_identity.bound_agent_types` (labels: `tenant_id`) | Agent types currently bound to a built-in identity — the population to re-point when a tenant connects its own provider; expected during evaluation, should trend down after upgrade |
 | **API Key Access** | `api_key.auth_total` by `action`, `outcome`, `key_prefix` | Total API key authentication attempts; tracks validate, load_skills, and tool_call operations |
 | **API Key Access** | `api_key.auth_failure_total` by `failure_reason`, `key_prefix` | Authentication failures broken down by reason (invalid_key, revoked_key, unknown) |
 | **API Key Access** | `api_key.revoked_key_attempt_total` by `key_prefix` | Authentication attempts using a revoked key; any sustained rate is a security concern |
@@ -181,3 +185,26 @@ Update this table whenever new components are added or new metrics are instrumen
 > **Instrumentation status**: the Control Center Assistant emits **structured logs only** — no dedicated assistant OTel counters exist yet (the guardrail counter is the one pre-existing series reused above). Rows marked *proposed* must be derived from the log events in [logging-control-center-assistant.md](logging-control-center-assistant.md) until counters are instrumented. Alert names below are stable and safe to pre-create against log-derived series.
 >
 > The **Conversational Activity & Resume** rows are in the same position: the activity reaper, resume dispatch, checkpoint store, and Terminal Resolver emit structured log lines only. Derive these series from [logging-conversation-turns.md](logging-conversation-turns.md) (Conversation Activity and Resumable Turn Events) until counters ship; the alert names below are stable.
+
+### Secret Protection & Key Custody (Control Center)
+
+Control Center is the only service that holds key material or decrypts; Agent Runtime and Communication Hub emit none of these signals by design. **Labels may carry only the tenant identifier or `platform` scope, the registry location name, key version, external key generation, and outcome — never a secret value, ciphertext, wrapped key bytes, key material, a nonce, or a hash of a secret.**
+
+| Component | Metric | Why It Matters |
+|-----------|--------|----------------|
+| **Secret Protection** | `secret.protection.decrypt_failures_total` (labels: `tenant`, `location`, `error_class`) | A stored value could not be decrypted. Sustained non-zero in production means credentials are failing platform-wide or per tenant; check key generation, rotation state, restore history |
+| **Secret Protection** | `secret.protection.unwrap_failures_total` (labels: `scope`, `external_key_generation`) | The external master key (KEK) or a wrapped per-tenant data key (DEK) cannot be unwrapped — a key-custody incident, not a credential fault |
+| **Secret Protection** | `secret.protection.binding_failures_total` (labels: `tenant`, `location`) | **Security signal.** AAD mismatch means ciphertext was moved between tenant, column, or row, or arrived with the wrong binding. Treat as tamper |
+| **Secret Protection** | `secret.protection.corruption_failures_total` (labels: `location`) | Row-level failure; the record is unreadable and must be restored from its owner or backup, never blanked |
+| **Secret Protection** | `secret.key.startup_validation_failures_total` | Startup was refused (production) or warned (non-production); rollout must be blocked until the key is valid |
+| **Secret Protection** | `secret.protection.legacy_rows` (gauge, labels: `location`) | Rows still in the pre-cutover format; must trend monotonically to zero during backfill |
+| **Secret Protection** | `secret.protection.plaintext_suspect_rows` (gauge, labels: `location`) | Rows that look unprotected after cutover — any value means a write path still stores plaintext |
+| **Secret Protection** | `secret.protection.coverage_ratio` (labels: `location`) | Envelope-protected ÷ registered rows; must be exactly 100% before backfill is declared complete |
+| **Secret Protection** | `secret.protection.new_secrets_total` vs `secret.protection.protected_new_secrets_total` (labels: `location`) | Write-protection rate; the ratio must be exactly 1.0, otherwise a write path bypassed the façade |
+| **Secret Rotation** | `secret.rotation.progress_ratio` (labels: `scope`) | A running rotation must keep advancing; flat progress is a stalled run |
+| **Secret Rotation** | `secret.rotation.runs_failed_total` (labels: `scope`, `phase`) | A run ended `failed`; inspect its persisted last error and resume cursor before retrying |
+| **Secret Rotation** | `secret.rotation.old_generation_remaining` (labels: `scope`, `key version`) | Rows still on the old generation; reads succeed, but the old key cannot be retired until zero |
+| **Secret Rotation** | `secret.key.age_days` (labels: `key identifier`) | Master-key age against the agreed rotation policy; schedule a rotation (no emergency unless compromise is suspected) |
+| **Secret Verification** | `secret.verification.failures_total` | Non-clean exits from the secrets audit — the audit verdict; a non-zero value means legacy or plaintext-suspect work remains |
+
+Alert names and first actions for these series are in [monitoring-alerts.md](monitoring-alerts.md) under Secret Protection Alerts; the dashboard is in [monitoring-dashboards.md](monitoring-dashboards.md) under Secret Protection; the operator triage is [runbooks/secret-protection-failure.md](runbooks/secret-protection-failure.md).

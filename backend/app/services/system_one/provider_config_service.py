@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.credential_vault import get_vault
+from app.core.secret_registry import build_secret_context
 from app.db.models.system_one_provider_config import (
     SystemOneProviderConfig,
     SystemOneProviderType,
@@ -73,6 +74,16 @@ def _tenant_filter(tenant_id: uuid.UUID | None):
     return SystemOneProviderConfig.tenant_id == tenant_id
 
 
+def _api_key_context(config_id: uuid.UUID, tenant_id: uuid.UUID | None):
+    """AAD context for ``system_one_provider_configs.encrypted_api_key``."""
+    return build_secret_context(
+        "system_one_provider_configs",
+        "encrypted_api_key",
+        config_id,
+        tenant_id,
+    )
+
+
 class SystemOneProviderConfigService:
     """CRUD + encrypted key handling for System One provider configs."""
 
@@ -124,9 +135,12 @@ class SystemOneProviderConfigService:
             display_name=payload.display_name,
             base_url=payload.base_url,
             default_model=payload.default_model,
-            encrypted_api_key=get_vault().encrypt(payload.api_key),
             enabled=payload.enabled,
             enabled_models=enabled_models,
+        )
+        config.id = uuid.uuid4()
+        config.encrypted_api_key = await get_vault().encrypt_scoped(
+            payload.api_key, _api_key_context(config.id, tenant_id), db
         )
         db.add(config)
         await db.flush()
@@ -230,7 +244,9 @@ class SystemOneProviderConfigService:
         for field, value in data.items():
             setattr(config, field, value)
         if new_key is not None:
-            config.encrypted_api_key = get_vault().encrypt(new_key)
+            config.encrypted_api_key = await get_vault().encrypt_scoped(
+                new_key, _api_key_context(config.id, config.tenant_id), db
+            )
         await db.flush()
         await db.refresh(config)
         if new_enabled is not None:
@@ -346,7 +362,11 @@ class SystemOneProviderConfigService:
             raise SystemOneProviderError(
                 "No enabled Decision Model provider is configured"
             )
-        plaintext_key = get_vault().decrypt(config.encrypted_api_key)
+        plaintext_key = await get_vault().decrypt_scoped(
+            config.encrypted_api_key,
+            _api_key_context(config.id, config.tenant_id),
+            db,
+        )
         return config, plaintext_key
 
     async def get_status(
@@ -373,6 +393,8 @@ class SystemOneProviderConfigService:
 
     def to_read(self, config: SystemOneProviderConfig) -> SystemOneProviderRead:
         """Convert to a response DTO — guaranteed key-free."""
+        from app.core.api_masking import configured_indicator
+
         return SystemOneProviderRead(
             id=config.id,
             provider_type=config.provider_type,
@@ -381,7 +403,7 @@ class SystemOneProviderConfigService:
             default_model=config.default_model,
             enabled=config.enabled,
             enabled_models=config.enabled_models,
-            has_api_key=bool(config.encrypted_api_key),
+            has_api_key=configured_indicator(config.encrypted_api_key),
         )
 
     async def test_connection(
@@ -413,7 +435,7 @@ class SystemOneProviderConfigService:
                 ok=False, message="No API key is stored for this provider"
             )
 
-        _, api_key = await self.get_active_provider_by_config(config)
+        _, api_key = await self.get_active_provider_by_config(config, db)
         model = config.default_model or "jev-latest"
         started = time.perf_counter()
         try:
@@ -442,10 +464,20 @@ class SystemOneProviderConfigService:
         )
 
     async def get_active_provider_by_config(
-        self, config: SystemOneProviderConfig
+        self,
+        config: SystemOneProviderConfig,
+        db: AsyncSession | None = None,
     ) -> tuple[SystemOneProviderConfig, str]:
-        """Decrypt the stored key for an already-resolved config (call time only)."""
-        plaintext_key = get_vault().decrypt(config.encrypted_api_key)
+        """Decrypt the stored key for an already-resolved config (call time only).
+
+        Control Center only: ``db`` is required to load the tenant-bound data
+        key. Callers must be inside the decision execution path.
+        """
+        plaintext_key = await get_vault().decrypt_scoped(
+            config.encrypted_api_key,
+            _api_key_context(config.id, config.tenant_id),
+            db,
+        )
         return config, plaintext_key
 
     async def list_vendor_models(
@@ -477,7 +509,7 @@ class SystemOneProviderConfigService:
             raise SystemOneProviderError(
                 "No API key is stored for this provider — save a key first"
             )
-        _, api_key = await self.get_active_provider_by_config(config)
+        _, api_key = await self.get_active_provider_by_config(config, db)
         try:
             return await list_vendor_models(
                 base_url=config.base_url, api_key=api_key

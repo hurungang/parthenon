@@ -18,6 +18,25 @@ Applies only while the tenancy platform switch (`multi_tenancy_enabled`) is **on
 | Control Center | `tenant.oidc.validation_failures_total` (labels: `tenant_id`, `provider_name`, `reason` = `discovery`/`jwks`/`signature`/`claim_mismatch`) | Per-tenant OIDC health; a failing tenant provider blocks that tenant's sign-in and token validation only |
 | Control Center | `tenant.lifecycle_events_total` (labels: `action` = `created`/`suspended`/`resumed`/`deleted`/`adopted`, `actor`) | Tenant lifecycle activity; unexpected suspend/resume/delete outside a change window requires review |
 | Platform-wide | `tenant.resource_usage` (labels: `tenant_id`, `resource` = `active_sessions`/`scheduled_jobs`/`mcp_calls`) | Per-tenant consumption of sessions, schedules, and MCP calls for capacity planning and noisy-neighbor detection |
+| Control Center | `builtin_identity.count` (labels: `tenant_id`) | Live count of a tenant's built-in agent identities, derived from records. Includes **all statuses** — retire keeps the slot, only delete releases it |
+| Control Center | `builtin_identity.limit` (labels: `tenant_id`) | Resolved built-in identity limit: explicit licence value, else the tier's plan default (free 5 / team 25 / enterprise 100); an explicit `0` grants none |
+| Control Center | `builtin_identity.quota_refusals_total` (labels: `tenant_id`) | Refusal rate for built-in identity creation (`quota_type = builtin_agent_identities`); an upgrade/onboarding trend, not an incident |
+
+All three series exist only while multi-tenancy is on. When it is off, quota checks (including built-in identities) are inert — unlimited — exactly like the other dimensions, and no tenant-labelled series are emitted.
+
+### Plan limits: licence override vs tier default
+
+The effective limit on every quota dimension (users, agent types, monthly executions, built-in agent identities) is resolved as **explicit tenant licence value → tier plan default**. When explaining a refusal:
+
+1. Read the structured 403 payload: it names the tenant's tier, the effective limit, the current usage, and the upgrade path.
+2. To say **where** the limit came from, compare the tenant's explicit licence value with the current plan default for that tier (free, team or enterprise) in the platform tenant console. A value that differs from the plan default is a tenant override; a value that matches it is consistent with the plan (seeded from the default, or set deliberately to the same number).
+3. A licence dimension with no value falls back to the tier default; a licence built-in identity limit of `0` is an explicit "none", not a missing value.
+4. Editing a tier default moves only tenants **created afterwards** and tenants whose licence does not override that dimension. Existing explicit tenant values are never rewritten — so a plan-default change will not by itself clear a refusal. Tier-default edits are recorded as platform-settings audit events (`platform_setting_updated`), which is the change history to cite when a limit shift is questioned.
+5. The migration that introduced this model raised active licences that were below their tier's plan default up to that default (never lowered a value); a limit that rose immediately after the deploy without an operator edit is explained by that alignment.
+
+### Secret protection is not a tenancy failure
+
+Secret decryption, unwrap, and binding failures are attributable per tenant (`tenant` and `location` labels; platform scope for rows with no tenant assignment). A failure scoped to one tenant is that tenant's data-key or binding problem — it must **not** be read as platform-wide key loss, and platform-wide decryption failures must not be blamed on one tenant. See [runbooks/secret-protection-failure.md](runbooks/secret-protection-failure.md).
 
 ### OTEL dimensions
 
@@ -38,6 +57,10 @@ Emitted only while the tenancy platform switch (`multi_tenancy_enabled`) is on. 
 | `TenantOidcValidationFailureSpike` | `tenant.oidc.validation_failures_total` for one tenant above baseline | Warning | Tenant's identity provider is unreachable or misconfigured; affects only that tenant; see [runbooks/tenant-signin-failure.md](runbooks/tenant-signin-failure.md) |
 | `TenantLifecycleActivity` | Any `suspend`/`delete`/`adopted` event outside a maintenance window | Warning | Confirm the actor on the tenant lifecycle audit event is expected |
 | `TenantNoisyNeighbor` | One tenant's share of `tenant.resource_usage` (sessions, schedules, MCP calls) exceeds the agreed threshold | Warning | Capacity/fairness review; consider per-tenant limits; watch for quota-exhaustion audit events |
+| `BuiltinIdentityQuotaSaturation` | A tenant's built-in identity count equals its resolved limit for more than 24 h | Warning | Commercial/onboarding follow-up (upgrade or connect-your-provider); not an incident. Confirm from usage whether the limit is a licence override or the tier default before promising a number |
+| `BuiltinIdentityQuotaRefusalSpike` | Built-in identity refusals for one tenant above its own baseline over 1 h | Warning | Confirm the structured 403 (with `quota_type = builtin_agent_identities`) reached the client, not a generic error; check for a retrying automated client. Quota exhaustion is a **tenant audit event**, not a fail-closed rejection, and unrelated workspace actions remain available |
+
+Quota refusals are recorded as tenant audit events (`quota_exhausted`) and do not represent isolation or authentication failures.
 
 ---
 

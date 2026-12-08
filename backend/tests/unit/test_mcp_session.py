@@ -65,6 +65,7 @@ def test_mcp_session_read_schema_includes_is_default():
         name="test-session",
         description=None,
         auth_type="api_key",
+        credential_requirement="platform_held",
         identity_subject=None,
         is_active=True,
         is_default=False,

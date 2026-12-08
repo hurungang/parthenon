@@ -6,9 +6,10 @@ import os
 from typing import Any
 
 import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.credential_vault import get_vault
 from app.db.models.mcp_hub import McpServer, McpSession, McpSessionAuthType
+from app.services.mcp.oauth_secret import decrypt_session_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +35,14 @@ class ConnectionTestResult:
 async def test_mcp_session_connection(
     server: McpServer,
     session: McpSession,
+    db: AsyncSession,
 ) -> ConnectionTestResult:
     """Test connection to an MCP server with the given session credentials.
 
     Args:
         server: The MCP server to connect to.
         session: The session with credentials to use.
+        db: Control Center database session (scoped credential decryption).
 
     Returns:
         ConnectionTestResult indicating success or failure with details.
@@ -55,11 +58,15 @@ async def test_mcp_session_connection(
                 message="Passthrough session — no credential test required",
             )
 
-        # Decrypt credentials if present
+        # Decrypt credentials if present (tenant-bound envelope or legacy value)
         credentials: dict[str, Any] | None = None
         if session.encrypted_credentials:
-            vault = get_vault()
-            decrypted_json = vault.decrypt(session.encrypted_credentials)
+            decrypted_json = await decrypt_session_credentials(
+                session.id,
+                session.encrypted_credentials,
+                server.tenant_id,
+                db,
+            )
             credentials = json.loads(decrypted_json)
 
         # Build auth headers based on auth type

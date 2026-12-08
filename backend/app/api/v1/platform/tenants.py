@@ -13,6 +13,8 @@ Guarded by ``platform::tenants``.
 - ``DELETE /platform/tenants/{tenant_id}``    — requires ``confirm_slug``
 - ``PUT    /platform/tenants/{tenant_id}/license``    — assign/change (Phase 10)
 - ``DELETE /platform/tenants/{tenant_id}/license``    — remove → free tier (Phase 10)
+- ``GET    /platform/license-tier-defaults``          — plan defaults per tier
+- ``PUT    /platform/license-tier-defaults/{tier}``   — edit one tier's defaults
 """
 from __future__ import annotations
 
@@ -49,6 +51,8 @@ class TenantCreate(BaseModel):
     admin_contact_name: Optional[str] = Field(default=None, max_length=200)
     admin_contact_email: Optional[str] = Field(default=None, max_length=320)
     admin_contact_role: TenantRole = TenantRole.tenant_admin
+    #: Plan tier used to seed the tenant's initial license from current defaults.
+    license_tier: LicenseTier = LicenseTier.free
 
 
 class TenantUpdate(BaseModel):
@@ -58,12 +62,38 @@ class TenantUpdate(BaseModel):
 
 
 class TenantLicenseWrite(BaseModel):
-    """License assign/change input — tier plus explicit positive limits."""
+    """License assign/change input.
+
+    Any limit omitted (``None``) resolves from the tier's plan defaults. The
+    resolved value is persisted, so the tenant's license remains a directly
+    editable override.
+    """
 
     tier: LicenseTier
+    max_users: Optional[int] = Field(default=None, ge=1, le=1_000_000)
+    max_agent_types: Optional[int] = Field(default=None, ge=1, le=1_000_000)
+    monthly_agent_executions: Optional[int] = Field(default=None, ge=1, le=1_000_000_000)
+    # Explicit 0 grants none; omitted (None) uses the tier default.
+    max_builtin_agent_identities: Optional[int] = Field(default=None, ge=0, le=1_000_000)
+
+
+class LicenseTierDefaultRead(BaseModel):
+    tier: str
+    max_users: int
+    max_agent_types: int
+    monthly_agent_executions: int
+    max_builtin_agent_identities: int
+
+
+class LicenseTierDefaultWrite(BaseModel):
     max_users: int = Field(..., ge=1, le=1_000_000)
     max_agent_types: int = Field(..., ge=1, le=1_000_000)
     monthly_agent_executions: int = Field(..., ge=1, le=1_000_000_000)
+    max_builtin_agent_identities: int = Field(..., ge=0, le=1_000_000)
+
+
+class LicenseTierDefaultsResponse(BaseModel):
+    items: list[LicenseTierDefaultRead]
 
 
 class TenantLicenseRead(BaseModel):
@@ -71,6 +101,7 @@ class TenantLicenseRead(BaseModel):
     max_users: int
     max_agent_types: int
     monthly_agent_executions: int
+    max_builtin_agent_identities: Optional[int] = None
     assigned_at: Optional[datetime] = None
 
 
@@ -113,16 +144,27 @@ def _actor_id(request: Request) -> Optional[uuid.UUID]:
 
 
 async def _license_read(db: DbSession, tenant_id: uuid.UUID) -> Optional[TenantLicenseRead]:
+    from app.services.tenancy.license_tier_defaults_service import (
+        get_license_tier_defaults_service,
+    )
     from app.services.tenancy.licensing_service import get_tenant_licensing_service
 
     license_row = await get_tenant_licensing_service().get_active_license(db, tenant_id)
     if license_row is None:
         return None
+    builtin = license_row.max_builtin_agent_identities
+    if builtin is None:
+        # Legacy row: report the tier default the tenant effectively receives.
+        defaults = await get_license_tier_defaults_service().get_defaults(
+            db, license_row.tier
+        )
+        builtin = defaults.max_builtin_agent_identities
     return TenantLicenseRead(
         tier=license_row.tier.value,
         max_users=license_row.max_users,
         max_agent_types=license_row.max_agent_types,
         monthly_agent_executions=license_row.monthly_agent_executions,
+        max_builtin_agent_identities=builtin,
         assigned_at=license_row.assigned_at,
     )
 
@@ -199,6 +241,19 @@ async def create_tenant(
         )
         await db.commit()
         await db.refresh(tenant)
+        # Seed the tenant's license from the current plan defaults, so its
+        # limits are explicit and directly editable from day one.
+        from app.services.tenancy.licensing_service import (
+            get_tenant_licensing_service,
+        )
+
+        await get_tenant_licensing_service().assign_tier_default_license(
+            db,
+            tenant.id,
+            body.license_tier,
+            actor_id=_actor_id(request),
+        )
+        await db.commit()
         return await _to_read(db, tenant)
     except TenantServiceError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -354,6 +409,7 @@ async def assign_tenant_license(
             max_users=body.max_users,
             max_agent_types=body.max_agent_types,
             monthly_agent_executions=body.monthly_agent_executions,
+            max_builtin_agent_identities=body.max_builtin_agent_identities,
             actor_id=_actor_id(request),
         )
         await db.commit()
@@ -363,6 +419,7 @@ async def assign_tenant_license(
             max_users=license_row.max_users,
             max_agent_types=license_row.max_agent_types,
             monthly_agent_executions=license_row.monthly_agent_executions,
+            max_builtin_agent_identities=license_row.max_builtin_agent_identities,
             assigned_at=license_row.assigned_at,
         )
     except TenantLicenseError as exc:
@@ -416,3 +473,77 @@ async def delete_tenant(
         if "confirmation" in message.lower():
             raise HTTPException(status_code=400, detail=message)
         raise HTTPException(status_code=409, detail=message)
+
+
+# ── License tier defaults (plan limits) ──────────────────────────────────────
+
+PlatformLicenseDefaultsRouter = APIRouter(
+    prefix="/platform/license-tier-defaults", tags=["Platform: License Defaults"]
+)
+
+
+def _tier_default_read(limits) -> LicenseTierDefaultRead:
+    return LicenseTierDefaultRead(
+        tier=limits.tier.value,
+        max_users=limits.max_users,
+        max_agent_types=limits.max_agent_types,
+        monthly_agent_executions=limits.monthly_agent_executions,
+        max_builtin_agent_identities=limits.max_builtin_agent_identities,
+    )
+
+
+@PlatformLicenseDefaultsRouter.get(
+    "", response_model=LicenseTierDefaultsResponse
+)
+async def list_license_tier_defaults(
+    db: DbSession,
+    _: dict = Depends(require_permission(RT_PLATFORM_TENANTS, "read")),
+) -> LicenseTierDefaultsResponse:
+    """Return the plan defaults for every tier (free, team, enterprise)."""
+    from app.services.tenancy.license_tier_defaults_service import (
+        get_license_tier_defaults_service,
+    )
+
+    service = get_license_tier_defaults_service()
+    items = await service.list_defaults(db)
+    await db.commit()
+    return LicenseTierDefaultsResponse(
+        items=[_tier_default_read(item) for item in items]
+    )
+
+
+@PlatformLicenseDefaultsRouter.put(
+    "/{tier}", response_model=LicenseTierDefaultRead
+)
+async def update_license_tier_default(
+    tier: LicenseTier,
+    body: LicenseTierDefaultWrite,
+    request: Request,
+    db: DbSession,
+    _: dict = Depends(require_permission(RT_PLATFORM_TENANTS, "manage")),
+) -> LicenseTierDefaultRead:
+    """Edit one tier's plan defaults.
+
+    Applies to tenants created afterwards and to any existing license that
+    does not override the dimension. Existing per-tenant licenses are not
+    rewritten.
+    """
+    from app.services.tenancy.license_tier_defaults_service import (
+        LicenseTierDefaultError,
+        get_license_tier_defaults_service,
+    )
+
+    try:
+        limits = await get_license_tier_defaults_service().update_defaults(
+            db,
+            tier,
+            max_users=body.max_users,
+            max_agent_types=body.max_agent_types,
+            monthly_agent_executions=body.monthly_agent_executions,
+            max_builtin_agent_identities=body.max_builtin_agent_identities,
+            actor_id=_actor_id(request),
+        )
+        await db.commit()
+        return _tier_default_read(limits)
+    except LicenseTierDefaultError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))

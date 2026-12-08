@@ -20,7 +20,7 @@ Four channel types are supported. Each channel is configured independently with 
 | **Webhook** | HTTP POST to a configured endpoint; supports HMAC signing for verification |
 | **Instant Messenger** | Delivers to Microsoft Teams or Slack using their respective webhook/connector formats |
 
-Secret credentials (passwords, API keys, signing secrets) for each channel are stored encrypted at rest and decrypted only at the moment of dispatch.
+Secret credentials (passwords, API keys, signing secrets) for each channel are tenant secrets: unreadable at rest, bound to the owning tenant and channel, and resolved only at the moment of dispatch. They are never returned — a channel shows only whether its credentials are configured (see [Secret Protection](secret-protection.md)).
 
 ## Recipient Groups
 
@@ -71,7 +71,7 @@ These triggers follow the same dispatch pattern as existing notification types a
 
 ## Acceptance Criteria
 - Admin can create, edit, and delete notification channels for all four channel types
-- Admin can configure channel-specific credentials (encrypted at rest); credentials are never exposed in API responses
+- Admin can configure channel-specific credentials protected at rest and bound to the tenant; credentials are never exposed in responses — only a configured / not-configured indicator — and a replaced credential is never echoed back
 - Admin can create, edit, and delete recipient groups; each group can be assigned one or more channels
 - Admins can perform a test send from any channel's edit view
 - SOP authors can reference recipient groups by slug in SOP instructions

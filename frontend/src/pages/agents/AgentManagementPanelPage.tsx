@@ -22,7 +22,7 @@ import { useAgentType, useAgentTypes, useDeleteAgentType } from '../../hooks/use
 import { useAgentDraftComposition } from '../../hooks/useAgentDraftComposition'
 import { useUnsavedChangesDialog } from '../../hooks/useUnsavedChangesDialog'
 import apiClient from '../../api/apiClient'
-import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
+import AgentTypeSaveErrorAlert from '../../components/agents/AgentTypeSaveErrorAlert'
 import { ConfirmDialog } from '../../components/common/ConfirmDialog'
 import { AgentListSidebar } from '../../components/agents/panel/AgentListSidebar'
 import { EquipmentSlots, dataTypeToInputSchema } from '../../components/agents/panel/EquipmentSlots'
@@ -551,7 +551,7 @@ export function AgentManagementPanelPage() {
         <DialogTitle>{t('agents.createType')}</DialogTitle>
         <DialogContent dividers>
           {dialogError ? (
-            <PermissionDeniedAlert error={dialogError} fallbackMessage={t('app.error')} />
+            <AgentTypeSaveErrorAlert error={dialogError} fallbackMessage={t('app.error')} />
           ) : null}
           {saving ? (
             <Box display="flex" flexDirection="column" alignItems="center" py={4}>
@@ -559,7 +559,11 @@ export function AgentManagementPanelPage() {
             </Box>
           ) : (
             <Box pt={1}>
-              <AgentTypeForm values={form} onChange={setForm} />
+              <AgentTypeForm
+                values={form}
+                onChange={setForm}
+                onClearSaveError={() => setDialogError(null)}
+              />
             </Box>
           )}
         </DialogContent>

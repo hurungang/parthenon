@@ -4,6 +4,8 @@
 
 The MCP Hub module is the canonical integration boundary between the Parthenon platform and all external MCP (Model Context Protocol) tool servers. It handles registration and configuration of MCP servers, periodic synchronisation of each server's tool catalogue into the platform database under a unique server slug namespace, management of named sessions with encrypted credential storage and per-session identity binding and credential configuration (including an explicit `is_default` flag for default session resolution), permission granting at the tool level, proxying of tool-call invocations from agents to the correct external server with automatic credential injection, and a cross-server Tool Repository view with skill association mapping.
 
+**Credential requirement declaration.** Each session declares a `credential_requirement`: `platform_held` (the platform stores/refreshes the credential), `per_identity` (the caller's identity must supply it — only `passthrough`), or `none`. It defaults from the auth type when omitted so existing payloads keep working. A tool may carry a nullable `requires_per_identity_credentials` override; when null it inherits from the session the role actually uses for that server. Agent-type save rejects a built-in (token-free) identity bound to a server that requires per-identity credentials — before a run, not during it. Secrets themselves are protected by the [security module](../security/tech-spec.md): confidential OAuth client secrets live in dedicated protected server/session columns, and the JSON blobs hold only non-secret discovery parameters.
+
 A built-in **System** MCP server (reserved slug `system`) is seeded in the database at startup and surfaced as a virtual entry in the server list. The System server carries the platform-native **general** tools (`save_data`, `get_data`, `get_output`, `query_result`, notification tools, `human_intervene`, optimization/script tools); management-category tools moved to a separate per-tenant **Control Center** entity (reserved slug `cc`, see below). The virtual `decision` entity appears alongside it. The server list deduplicates the DB-seeded System entry so that exactly one System entry appears.
 
 Synchronisation (`POST /mcp/servers/{id}/sync`) is hardened: non-fatal initialise-handshake failures are captured as warnings (partial success returns 200 with warnings), session-gating returns 422 when a server has zero sessions, and complete failure returns 502 only when tools/list is unreachable. Default session resolution uses the explicit `is_default` flag (with sole-active-session auto-fallback) across sync, tool test, and proxy call paths.
@@ -19,16 +21,16 @@ Synchronisation (`POST /mcp/servers/{id}/sync`) is hardened: non-fatal initialis
 | Component | Description |
 |-----------|-------------|
 | `McpServerRouter` | FastAPI router for full CRUD operations on registered MCP servers (excluding the reserved `system` slug) and the manual tool sync trigger endpoint |
-| `McpSessionRouter` | FastAPI router for creating, updating, and deleting named sessions on an MCP server; handles encrypted credential storage via the Credential Vault; persists and returns `identity_binding`, `credential_config`, and `is_default` |
+| `McpSessionRouter` | FastAPI router for creating, updating, and deleting named sessions on an MCP server; handles encrypted credential storage via the Credential Vault; persists and returns `identity_binding`, `credential_config`, `credential_requirement`, and `is_default` |
 | `McpToolRouter` | FastAPI router for per-server tool listing and role-based permission grants; also exposes global all-tools listing (`GET /mcp/tools`), tool-to-skill reverse mapping (`GET /mcp/tools/{id}/skills`), and tool test endpoint with default-session resolution |
 | `ToolSyncService` | Service class that connects to a registered MCP server's HTTP endpoint, retrieves its tool manifest, and upserts tool records into the database namespaced under the server's unique slug; captures non-fatal initialise warnings for surfacing in API responses |
 | `McpProxyEngine` | Service class that resolves a tool-call invocation to the correct server session (using `is_default` when no explicit `session_id` is provided), decrypts and injects the scoped credentials at call time (or forwards the caller's agent JWT for passthrough sessions), dispatches the call to the external MCP server, and returns the structured result |
 | `OAuthRefreshService` | Service class that manages OAuth2 token refresh lifecycle for MCP sessions with `oauth2` auth type; checks token expiry and performs refresh callbacks; classifies refresh failures — unrecoverable ones set `requires_reauth` + truncated `last_refresh_error`, success clears both; persists `McpSession` health fields and logs via `mcp_session_id` |
-| `McpServerRead` | Pydantic read schema for MCP server responses; includes `session_count: int` for sync-gating UI without N+1 session queries |
+| `McpServerRead` | Pydantic read schema for MCP server responses; includes `session_count: int` for sync-gating UI without N+1 session queries and derives a client-secret-configured indicator from the protected column (never returns a secret or ciphertext) |
 | `SyncResult` | Pydantic schema returned by the sync endpoint; includes `warnings: list[str]` to surface non-fatal initialise-handshake warnings alongside tool counts |
-| `McpServer` | SQLAlchemy model for a registered external MCP tool server; holds the server URL, slug, and connection configuration; the reserved `system` slug server is seeded at startup |
-| `McpSession` | SQLAlchemy model for a named session on an MCP server; stores the encrypted credential blob, `identity_binding` (JSON), `credential_config` (JSON), and `is_default` boolean flag for explicit default session resolution; maps the session to an agent identity or role; gains `last_token_refresh_at`, `last_token_refresh_outcome`, `token_health_state`, and the OAuth re-auth state pair `requires_reauth` (bool, default false) + `last_refresh_error` (text, nullable) |
-| `McpTool` | SQLAlchemy model for a synced tool; namespaced under the owning server's slug; includes the tool schema and metadata from the last sync |
+| `McpServer` | SQLAlchemy model for a registered external MCP tool server; holds the server URL, slug, and connection configuration; confidentiality-sensitive OAuth client secret lives in a protected column (only non-secret discovery parameters remain in the blob); the reserved `system` slug server is seeded at startup |
+| `McpSession` | SQLAlchemy model for a named session on an MCP server; stores the encrypted credential blob, `identity_binding` (JSON), `credential_config` (JSON), `credential_requirement` (`platform_held` / `per_identity` / `none`), and `is_default` boolean flag; maps the session to an agent identity or role; gains `last_token_refresh_at`, `last_token_refresh_outcome`, `token_health_state`, a protected OAuth client-secret column, and the OAuth re-auth state pair `requires_reauth` + `last_refresh_error` |
+| `McpTool` | SQLAlchemy model for a synced tool; namespaced under the owning server's slug; includes the tool schema and metadata from the last sync plus the nullable `requires_per_identity_credentials` override |
 | `ToolPermission` | SQLAlchemy model granting a specific Role access to a specific MCP tool; the permission-grantable unit for agents |
 
 ### Frontend
@@ -53,16 +55,16 @@ Synchronisation (`POST /mcp/servers/{id}/sync`) is hardened: non-fatal initialis
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/api/v1/mcp/servers` | List all registered MCP servers; deduplicates System entry (filters DB copy, prepends virtual entry when `offset=0`); eager-loads sessions to compute `session_count` |
-| `POST` | `/api/v1/mcp/servers` | Register a new MCP server; guards against reserved `system` slug |
-| `GET` | `/api/v1/mcp/servers/{server_id}` | Get MCP server detail |
-| `PUT` | `/api/v1/mcp/servers/{server_id}` | Update MCP server configuration |
+| `GET` | `/api/v1/mcp/servers` | List all registered MCP servers; deduplicates System entry (filters DB copy, prepends virtual entry when `offset=0`); eager-loads sessions to compute `session_count`; returns non-secret OAuth parameters plus a client-secret-configured indicator and a sanitised base address |
+| `POST` | `/api/v1/mcp/servers` | Register a new MCP server; guards against reserved `system` slug; rejects a base address with embedded credentials |
+| `GET` | `/api/v1/mcp/servers/{server_id}` | Get MCP server detail; indicator-only OAuth response, no secret/ciphertext |
+| `PUT` | `/api/v1/mcp/servers/{server_id}` | Update MCP server configuration; accepts a write-only OAuth client secret (omitted means unchanged) and never echoes it |
 | `DELETE` | `/api/v1/mcp/servers/{server_id}` | Delete an MCP server |
 | `POST` | `/api/v1/mcp/servers/{server_id}/sync` | Trigger manual tool sync; returns **422** when server has zero sessions; resolves default session by `is_default` flag (with sole-active-session auto-fallback); returns **200** with `SyncResult` containing `warnings: [...]` on partial success; returns **502** only on complete failure |
 | `GET` | `/api/v1/mcp/servers/{server_id}/tools` | List synced tools for a server |
-| `GET` | `/api/v1/mcp/servers/{server_id}/sessions` | List sessions for a server; includes `identity_binding`, `credential_config`, `is_default`, `requires_reauth`, `last_refresh_error` |
-| `POST` | `/api/v1/mcp/servers/{server_id}/sessions` | Create a named session; auto-sets `is_default = True` for the server's first session; if `is_default` is explicitly `True`, clears `is_default` on all sibling sessions (at-most-one-default); accepts `identity_binding`, `credential_config`; passthrough auth type skips credential encryption and live test, activates immediately |
-| `PUT` | `/api/v1/mcp/servers/{server_id}/sessions/{session_id}` | Update a session; enforces at-most-one-default constraint when `is_default` is set to `True`; accepts `identity_binding`, `credential_config` |
+| `GET` | `/api/v1/mcp/servers/{server_id}/sessions` | List sessions for a server; includes `identity_binding`, `credential_config`, effective `credential_requirement`, `is_default`, `requires_reauth`, `last_refresh_error`; never exposes credentials or OAuth metadata |
+| `POST` | `/api/v1/mcp/servers/{server_id}/sessions` | Create a named session; auto-sets `is_default = True` for the server's first session; if `is_default` is explicitly `True`, clears `is_default` on all sibling sessions (at-most-one-default); accepts `identity_binding`, `credential_config`, and `credential_requirement` (derived from auth type when omitted); passthrough auth type skips credential encryption and live test, activates immediately |
+| `PUT` | `/api/v1/mcp/servers/{server_id}/sessions/{session_id}` | Update a session; enforces at-most-one-default; accepts `identity_binding`, `credential_config`, `credential_requirement`; omission of credentials preserves them |
 | `DELETE` | `/api/v1/mcp/servers/{server_id}/sessions/{session_id}` | Delete a session; returns **409** if the session is the default and other sessions exist; allows deletion when it is the last session |
 | `GET` | `/api/v1/mcp/tools` | List all active tools across all servers, ordered by server name then tool name |
 | `GET` | `/api/v1/mcp/tools/{tool_id}/skills` | List all skills bound to a specific tool via `skill_tool_bindings` |
@@ -98,10 +100,13 @@ Synchronisation (`POST /mcp/servers/{id}/sync`) is hardened: non-fatal initialis
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `McpServerRead` | Pydantic schema | Server response schema; includes `session_count: int` for sync-gating UI | `backend/app/schemas/mcp_hub.py` |
-| `McpSessionRead` | Pydantic schema | Session response schema; exposes `identity_binding`, `credential_config`, `is_default: bool`, `requires_reauth: bool`, `last_refresh_error: str \| None`; never exposes `encrypted_credentials` | `backend/app/schemas/mcp_hub.py` |
-| `McpSessionCreate` | Pydantic schema | Session creation payload; includes `identity_binding`, `credential_config`; optional `is_default: bool`; `@model_validator` rejects credentials when `auth_type` is `passthrough` | `backend/app/schemas/mcp_hub.py` |
-| `McpSessionUpdate` | Pydantic schema | Session partial update payload; includes `identity_binding`, `credential_config`; optional `is_default: bool` | `backend/app/schemas/mcp_hub.py` |
+| `McpServerRead` | Pydantic schema | Server response schema; includes `session_count: int` for sync-gating UI and a client-secret-configured indicator; `from_model` strips any legacy blob secret and never emits ciphertext | `backend/app/schemas/mcp_hub.py` |
+| `McpServerUpdate` | Pydantic schema | Server update payload; accepts a write-only OAuth client secret (`oauth_client_secret`); omitted means unchanged | `backend/app/schemas/mcp_hub.py` |
+| `McpSessionRead` | Pydantic schema | Session response schema; exposes `identity_binding`, `credential_config`, effective `credential_requirement`, `is_default: bool`, `requires_reauth: bool`, `last_refresh_error: str \| None`; never exposes `encrypted_credentials` | `backend/app/schemas/mcp_hub.py` |
+| `McpSessionCreate` | Pydantic schema | Session creation payload; includes `identity_binding`, `credential_config`, optional `credential_requirement`; `@model_validator` rejects credentials when `auth_type` is `passthrough` | `backend/app/schemas/mcp_hub.py` |
+| `derive_credential_requirement` | function | Derives the default requirement from an MCP session auth type (`passthrough` → `per_identity`; stored-credential types incl. OAuth2 → `platform_held`; `none` → `none`) | `backend/app/schemas/mcp_hub.py` |
+| `McpToolRead` | Pydantic schema | Exposes the nullable per-identity credential override | `backend/app/schemas/mcp_hub.py` |
+| `McpSessionUpdate` | Pydantic schema | Session partial update payload; includes `identity_binding`, `credential_config`, optional `credential_requirement`; optional `is_default: bool` | `backend/app/schemas/mcp_hub.py` |
 | `SyncResult` | Pydantic schema | Sync result response; includes `warnings: list[str]` for non-fatal initialise-handshake warnings | `backend/app/schemas/mcp_hub.py` |
 | `TestToolRequest` | Pydantic schema | Tool test request; `session_id` optional (resolved via `is_default` when omitted); `agent_subject` field for passthrough identity resolution (UUID or realm_username) | `backend/app/schemas/mcp_hub.py` |
 
@@ -126,21 +131,25 @@ Synchronisation (`POST /mcp/servers/{id}/sync`) is hardened: non-fatal initialis
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `McpServer` | model | SQLAlchemy model for a registered external MCP tool server; `sessions` relationship used for server list session count | `backend/app/db/models/mcp_hub.py` |
-| `McpSession` | model | SQLAlchemy model for a named MCP session; stores encrypted credentials, `identity_binding` (JSON), `credential_config` (JSON), `is_default` boolean flag for explicit default session resolution, and the OAuth re-auth pair `requires_reauth` (bool, default false) + `last_refresh_error` (text, nullable) | `backend/app/db/models/mcp_hub.py` |
-| `McpSessionAuthType` | enum | `str` enum — `api_key`, `bearer_token`, `basic_auth`, `oauth2`, `none`, `passthrough` | `backend/app/db/models/mcp_hub.py` |
-| `McpTool` | model | SQLAlchemy model for a synced tool namespaced under a server slug | `backend/app/db/models/mcp_hub.py` |
+| `McpServer` | model | SQLAlchemy model for a registered external MCP tool server; `sessions` relationship used for server list session count; confidentiality-sensitive OAuth client secret stored in a protected column | `backend/app/db/models/mcp_hub.py` |
+| `McpSession` | model | SQLAlchemy model for a named MCP session; stores encrypted credentials, `identity_binding` (JSON), `credential_config` (JSON), `credential_requirement` (`platform_held` / `per_identity` / `none`), `is_default`, a protected OAuth client-secret column, and the OAuth re-auth pair `requires_reauth` (bool, default false) + `last_refresh_error` (text, nullable) | `backend/app/db/models/mcp_hub.py` |
+| `McpSessionAuthType` | enum | `str` enum — `api_key`, `bearer_token`, `basic_auth`, `oauth2`, `none`, `passthrough`; source of the default credential requirement | `backend/app/db/models/mcp_hub.py` |
+| `CredentialRequirement` | enum | `platform_held`, `per_identity`, `none` — authoritative declaration of who supplies a session's credential | `backend/app/db/models/mcp_hub.py` |
+| `McpTool` | model | SQLAlchemy model for a synced tool namespaced under a server slug; nullable `requires_per_identity_credentials` override | `backend/app/db/models/mcp_hub.py` |
 | `ToolPermission` | model | SQLAlchemy model granting a role access to a specific tool | `backend/app/db/models/mcp_hub.py` |
 | `add_passthrough_to_mcp_session_auth_type` | migration | Adds `passthrough` to `mcp_session_auth_type_enum`; downgrade is no-op | `backend/alembic/versions/5c2910c238a8_add_passthrough_to_mcp_session_auth_type.py` |
 | `add_is_default_to_mcp_sessions` | migration | Adds `is_default` boolean column to `mcp_sessions` table | `backend/alembic/versions/6beca08c57cf_add_is_default_to_mcp_sessions.py` |
 | `add_requires_reauth_to_mcp_sessions` | migration | Adds `requires_reauth` (bool, not null, default false) and `last_refresh_error` (text, nullable) to `mcp_sessions`; reversible | `backend/alembic/versions/903e79b3fac9_add_requires_reauth_to_mcp_sessions.py` |
+| `builtin_agent_identities` | migration | Adds session `credential_requirement` (backfilled from auth type) and the nullable tool per-identity override | `backend/alembic/versions/b3c4d5e6f7a8_builtin_agent_identities.py` |
+| `correct_oauth2_credential_requirement` | migration | Corrects the backfill so OAuth2 sessions are `platform_held` (the platform stores/refreshes the token) | `backend/alembic/versions/e6f7a8b9c0d1_correct_oauth2_credential_requirement.py` |
+| `tenant_secret_encryption_keys` | migration | Adds the protected OAuth client-secret columns on MCP servers/sessions and the key tables (see [security](../security/tech-spec.md)) | `backend/alembic/versions/ee6af96ab191_tenant_secret_encryption_keys.py` |
 
 ### Frontend — Types
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `McpServer` (TypeScript) | interface | Frontend type for MCP server; includes `session_count: number` for sync gating | `frontend/src/types/index.ts` |
-| `McpSession` (TypeScript) | interface | Frontend type for MCP session; includes `is_default: boolean`, `identity_binding`, `credential_config`, `requires_reauth: boolean`, `last_refresh_error: string \| null` | `frontend/src/types/index.ts` |
+| `McpSession` (TypeScript) | interface | Frontend type for MCP session; includes `is_default: boolean`, `identity_binding`, `credential_config`, `credential_requirement`, `requires_reauth: boolean`, `last_refresh_error: string \| null` | `frontend/src/types/index.ts` |
 
 ### Frontend — Hooks
 

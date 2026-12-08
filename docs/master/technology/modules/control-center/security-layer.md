@@ -24,8 +24,8 @@ The security layer is the zero-trust PKI and authorisation core of the Control C
 
 | Component | Description |
 |-----------|-------------|
-| `TokenRefreshServiceV2` | On-demand refresh triggered by permission checks; 5-minute expiry buffer; provider refresh endpoint; exponential backoff (1 s, 5 s, 15 s, max 3); respects HTTP 429; stores the new access token AES-256 encrypted on `agent_identity`; logs every attempt |
-| `TokenHealthService` | Computes/persists health for identities and sessions (7-day constant). Refresh-token expiry is authoritative when a refresh token exists; access-token expiry is only the fallback. `refresh_failed` and MCP `requires_reauth` force `expired`; an unknown refresh expiry is `healthy` |
+| `TokenRefreshServiceV2` | On-demand refresh triggered by permission checks; 5-minute expiry buffer; provider refresh endpoint; exponential backoff (1 s, 5 s, 15 s, max 3); respects HTTP 429; stores the new access token as a tenant-bound envelope on `agent_identity`; logs every attempt |
+| `TokenHealthService` | Computes/persists health for identities and sessions (7-day constant). Refresh-token expiry is authoritative when a refresh token exists; access-token expiry is only the fallback. `refresh_failed` and MCP `requires_reauth` force `expired`; an unknown refresh expiry is `healthy`. Non-token-bearing (built-in) identities are skipped entirely — no state, no count, no audit row |
 | `TokenRefreshError` | Raised when refresh fails after all retries |
 
 > `TokenRefreshServiceV2` (`backend/app/services/token_refresh.py`) is the segregation-era implementation used by permission resolution. The background proactive service (`backend/app/services/agents/token_refresh_service.py`) is documented in the [agents execution page](../agents/execution.md).
@@ -90,7 +90,7 @@ The security layer is the zero-trust PKI and authorisation core of the Control C
 
 ## Data Access Patterns
 
-**Certificate lifecycle:** the CA private key is loaded encrypted from `ENCRYPTION_MASTER_KEY` at startup and kept in memory. Certificates are written on issuance and validated from the DB on every inbound request; CRL is checked inline.
+**Certificate lifecycle:** the CA private key is loaded at startup through the scoped credential vault (AES-256-GCM envelope encryption; see the [security module](../security/tech-spec.md)) and kept in memory. Certificates are written on issuance and validated from the DB on every inbound request; CRL is checked inline.
 
 **Permission resolution:** per-call DB query (no caching) so revocations and role changes take effect immediately. Token refresh is inline — if the token expires within 5 minutes, refresh runs before the response returns.
 
@@ -122,6 +122,9 @@ The security layer is the zero-trust PKI and authorisation core of the Control C
 | `store_refreshed_token` | function | Persist the encrypted access token and provider-reported refresh expiry | `backend/app/services/token_refresh.py` |
 | `log_refresh_attempt` | function | Write the attempt outcome to `token_refresh_log` | `backend/app/services/token_refresh.py` |
 | `TokenHealthService` | class | Health classification/persistence and preflight evaluation | `backend/app/services/token_health.py` |
+| `is_token_bearing_identity` | function | Single predicate deciding whether an identity carries credentials (built-in identities do not) | `backend/app/services/token_health.py` |
+| `classify_identity_health` / `compute_identity_state` | functions | Return no state (never `unknown`) for a non-token-bearing identity; provider rules unchanged | `backend/app/services/token_health.py` |
+| `TokenHealthService.list_identity_states` / `resolve_execution_targets` | methods | Skip built-in identities before count, target or audit-row production | `backend/app/services/token_health.py` |
 
 ### `backend/app/services/permission_resolution.py`
 

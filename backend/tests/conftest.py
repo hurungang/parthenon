@@ -72,6 +72,8 @@ _SERVICE_DEPENDENT_FILES = {
 _DB_DEPENDENT_FILES = {
     "tests/db/test_namespace_migration.py",
     "tests/db/test_agent_type_is_system_migration.py",
+    "tests/db/test_tenant_secret_encryption_schema.py",
+    "tests/db/test_secret_no_plaintext_db.py",
 }
 
 # Individual tests (within otherwise-runnable files) that require PostgreSQL
@@ -207,7 +209,24 @@ async def _isolate_module_database(test_engine):
     and would otherwise leak into every later module, making population-wide
     assertions order-dependent. Truncate everything except the root tenant at
     module teardown so each module starts from the same baseline.
+
+    The root-tenant id and platform-settings values are short-TTL singletons
+    cached in-process. Because this fixture re-creates the root tenant with a
+    new id between modules, a stale cached id would make the workspace-membership
+    gate reject every request. Invalidate both caches before each module and
+    after the reset.
     """
+    import app.services.tenancy.platform_settings_service as _settings_module
+    import app.services.tenancy.root_tenant as _root_module
+    from app.services.tenancy.root_tenant import invalidate_root_tenant_cache
+
+    # Tests can resolve the root tenant through different sessions (the
+    # middleware's session vs the overridden request session). The 30s
+    # in-process cache would then compare ids from two databases. Disable it
+    # for the test session only.
+    _root_module._ROOT_TENANT_CACHE_TTL = 0.0
+    _settings_module._service = None
+    invalidate_root_tenant_cache()
     yield
     from app.db.models.tenant import Tenant
     from app.db.session import Base
@@ -235,6 +254,9 @@ async def _isolate_module_database(test_engine):
         if existing is None:
             session.add(Tenant(name="Root", slug="root", is_system_tenant=True))
             await session.commit()
+
+    _settings_module._service = None
+    invalidate_root_tenant_cache()
 
 
 @pytest_asyncio.fixture

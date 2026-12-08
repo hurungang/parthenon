@@ -18,9 +18,15 @@ Questions are validated against per-type rules:
 - Choice: non-empty criteria_options dict (option key → description).
 - Score: non-empty ordered criteria_options list (rubric legend).
 - Noul: no criteria allowed (rejected if present).
-- Questions are OPTIONAL: a tool with no manual questions derives them
-  1:1 from its output data type at execution time (see
-  ``derive_questions_from_output_type``); manual questions win as override.
+- Questions define the answer shape: every save materialises a persisted
+  **contract** (``decision_contract.build_contract_from_questions``) that the
+  description, the authoring preview and execution all read. A tool is READY
+  when it has an input data type and a non-empty contract
+  (``_validate_readiness``) — disabled drafts may keep missing pieces.
+- The former ``output_data_type_id`` is RETIRED as a configuration surface:
+  it is accepted for legacy clients and seeds the contract when no questions
+  are supplied (preserving existing answer keys), but it never defines
+  readiness, execution or the description.
 - State preset maps FROM THE INPUT ONLY: each mapping is
   ``state_key → input property``. The legacy ``agent_data`` source is
   retired — payloads carrying it are rejected by the schema with a clear
@@ -31,9 +37,6 @@ Questions are validated against per-type rules:
   type field name resolves 1:1 automatically (asks the user NOTHING);
   keys with no same-named input property are reported as ``unmatched`` so
   the UI can ask the user to map them explicitly.
-- A tool is READY only when both its input and output data types are set;
-  enabling a non-ready tool is rejected with an actionable error
-  (``_validate_readiness``) — disabled drafts may keep missing types.
 """
 from __future__ import annotations
 
@@ -58,6 +61,12 @@ from app.schemas.decision_tools import (
     DecisionToolQuestionCreate,
     DecisionToolUpdate,
     StatePresetMapping,
+)
+from app.services.system_one.decision_contract import (
+    build_contract_from_fields,
+    build_contract_from_questions,
+    contract_fields,
+    input_signature,
 )
 from app.services.system_one.decision_model_availability_service import (
     DecisionModelCatalogueError,
@@ -107,15 +116,18 @@ def unavailable_tool_message(tool_name: str) -> str:
 
 
 def is_decision_tool_ready(tool: DecisionTool) -> bool:
-    """A tool is READY when both its input and output data types are set.
+    """A tool is READY when it has an input data type and an answer contract.
 
-    Product-owner rule: a decision tool must be READY before it can be
-    enabled/used — otherwise its LLM function schema is empty (input) and
-    its results are untyped (output).
+    The returned shape is the persisted ``contract`` (derived from the tool's
+    questions on save). Legacy rows that predate the contract still count as
+    ready when they reference a (now retired) output data type.
     """
     return (
         tool.input_data_type_id is not None
-        and tool.output_data_type_id is not None
+        and (
+            bool(contract_fields(tool.contract))
+            or tool.output_data_type_id is not None
+        )
     )
 
 
@@ -123,21 +135,22 @@ def _validate_readiness(
     name: str,
     enabled: bool,
     input_data_type_id: uuid.UUID | None,
-    output_data_type_id: uuid.UUID | None,
+    has_contract: bool,
+    legacy_output_type: bool = False,
 ) -> None:
-    """Reject enabling a tool whose input/output contracts are incomplete.
+    """Reject enabling a tool whose input or answer contract is missing.
 
-    Disabled tools may keep missing types (drafts), but ``enabled=True``
-    with a NULL ``input_data_type_id`` and/or ``output_data_type_id`` is
-    rejected with an actionable message naming the missing piece(s).
+    Disabled tools may keep missing pieces (drafts), but ``enabled=True`` with
+    no input data type and/or no answer contract is rejected with an actionable
+    message naming the missing piece(s).
     """
     if not enabled:
         return
     missing: list[str] = []
     if input_data_type_id is None:
         missing.append("input data type")
-    if output_data_type_id is None:
-        missing.append("output data type")
+    if not has_contract and not legacy_output_type:
+        missing.append("answer contract (add at least one question)")
     if missing:
         raise DecisionToolValidationError(
             [
@@ -445,9 +458,11 @@ async def _child_data_type_rows(
 def generate_tool_description(tool: DecisionTool) -> str:
     """Auto-generate the tool description from the definition.
 
-    Derived from the tool's purpose, name/tenant context, typed questions,
-    and the referenced input/output data types. Stored on the entity and
-    exposed to skills, agents, and MCP clients.
+    Derived from the tool's purpose, the referenced input data type, and the
+    answer contract (persisted from the questions). The returned shape is
+    always described from the contract — the retired output data type is never
+    surfaced. Stored on the entity and exposed to skills, agents, and MCP
+    clients.
     """
     lines: list[str] = []
     title = f"Decision tool '{tool.name}'"
@@ -461,25 +476,28 @@ def generate_tool_description(tool: DecisionTool) -> str:
         )
 
     input_line = describe_data_type(tool.input_data_type, "input")
-    output_line = describe_data_type(tool.output_data_type, "output")
-    if input_line or output_line:
+    if input_line:
         lines.append("")
-        if input_line:
-            lines.append(input_line)
-        if output_line:
-            lines.append(output_line)
+        lines.append(input_line)
 
     questions = sorted(tool.questions, key=lambda q: q.ordering)
     derived = False
-    if not questions and tool.output_data_type is not None:
-        # No manual questions: the effective question set is derived from
-        # the output data type — surface it in the description too.
-        questions = derive_questions_from_output_type(None, tool)
-        derived = True
+    if not questions:
+        # No manual questions: the effective question set is the saved
+        # contract (legacy rows: their retired output data type).
+        from app.services.system_one.decision_contract import (
+            questions_from_contract,
+        )
+
+        questions = questions_from_contract(tool.contract)
+        derived = bool(questions)
+        if not questions and tool.output_data_type is not None:
+            questions = derive_questions_from_output_type(None, tool)
+            derived = True
     if questions:
         lines.append("")
         lines.append(
-            "Questions (auto-derived from the output data type):"
+            "Questions (from the saved contract):"
             if derived
             else "Questions:"
         )
@@ -585,9 +603,8 @@ class DecisionToolService:
         self,
         db: AsyncSession,
         tenant_id: uuid.UUID | None,
-        status: str | None = None,
     ) -> list[DecisionTool]:
-        """List decision tools within the caller's tenant, filterable by status."""
+        """List decision tools within the caller's tenant."""
         query = (
             select(DecisionTool)
             .where(DecisionTool.tenant_id == tenant_id)
@@ -597,8 +614,6 @@ class DecisionToolService:
             )
             .order_by(DecisionTool.name)
         )
-        if status:
-            query = query.where(DecisionTool.status == status)
         result = await db.execute(query)
         return list(result.scalars().all())
 
@@ -621,20 +636,30 @@ class DecisionToolService:
         await self._validate_model_selection(
             db, payload.decision_model_availability_id, tenant_id
         )
+        questions = self._build_questions(
+            _coerce_question_payloads(payload.questions)
+        )
+        contract = self._materialize_contract(questions, output_type)
         _validate_readiness(
             payload.name,
             payload.enabled,
             payload.input_data_type_id,
-            payload.output_data_type_id,
+            bool(contract_fields(contract)),
+            legacy_output_type=payload.output_data_type_id is not None,
         )
         tool = DecisionTool(
             tenant_id=tenant_id,
             name=payload.name,
             purpose=payload.purpose,
             input_data_type_id=payload.input_data_type_id,
+            # Legacy reference kept for audit/compatibility only.
             output_data_type_id=payload.output_data_type_id,
             input_data_type=input_type,
             output_data_type=output_type,
+            contract=contract,
+            input_signature=input_signature(
+                input_type.fields if input_type is not None else None
+            ),
             state_preset=(
                 {k: v.model_dump() for k, v in payload.state_preset.items()}
                 if payload.state_preset
@@ -644,24 +669,22 @@ class DecisionToolService:
             confirm_threshold=payload.confirm_threshold,
             provider_model=payload.provider_model,
             decision_model_availability_id=payload.decision_model_availability_id,
-            status=payload.status,
             enabled=payload.enabled,
         )
         # Assign the question list directly — avoids a lazy-load of the
         # (empty) relationship in a sync context after flush. Coerce in
         # case callers pass raw dicts.
-        tool.questions = self._build_questions(
-            _coerce_question_payloads(payload.questions)
-        )
+        tool.questions = questions
         tool.description = generate_tool_description(tool)
         db.add(tool)
         await db.flush()
         await db.refresh(tool, ["questions"])
         logger.info(
-            "Created decision tool '%s' (tenant=%s, id=%s)",
+            "Created decision tool '%s' (tenant=%s, id=%s, contract_fields=%d)",
             tool.name,
             tenant_id,
             tool.id,
+            len(contract_fields(contract)),
         )
         return tool
 
@@ -699,10 +722,6 @@ class DecisionToolService:
         input_id = data.get("input_data_type_id", tool.input_data_type_id)
         output_id = data.get("output_data_type_id", tool.output_data_type_id)
         effective_enabled = data.get("enabled", tool.enabled)
-        # Readiness gate: enabling (or staying enabled) without both data
-        # types is rejected; clearing types while enabled hits the same
-        # check (disable first). Disabling-first-then-clear passes.
-        _validate_readiness(tool.name, effective_enabled, input_id, output_id)
         await self._validate_model_selection(
             db,
             data.get(
@@ -720,6 +739,31 @@ class DecisionToolService:
             tool.input_data_type = input_type
             tool.output_data_type = output_type
 
+        if questions_payload is not None:
+            await db.execute(
+                delete(DecisionToolQuestion).where(
+                    DecisionToolQuestion.decision_tool_id == tool.id
+                )
+            )
+            questions = self._build_questions(questions_payload)
+        else:
+            questions = list(tool.questions)
+
+        # Answer contract: questions are the authoring source of truth. When
+        # none are authored, a (legacy) output data type seeds the shape so
+        # pre-change tools keep their answer keys.
+        contract = self._materialize_contract(questions, output_type)
+        # Readiness gate: enabling (or staying enabled) without an input data
+        # type and a non-empty contract is rejected; clearing them while
+        # enabled hits the same check (disable first).
+        _validate_readiness(
+            tool.name,
+            effective_enabled,
+            input_id,
+            bool(contract_fields(contract)),
+            legacy_output_type=output_id is not None,
+        )
+
         state_preset = data.get("state_preset")
         if state_preset is not None or "input_data_type_id" in data:
             preset = state_preset if state_preset is not None else tool.state_preset
@@ -730,13 +774,12 @@ class DecisionToolService:
             setattr(tool, field, value)
 
         if questions_payload is not None:
-            await db.execute(
-                delete(DecisionToolQuestion).where(
-                    DecisionToolQuestion.decision_tool_id == tool.id
-                )
-            )
-            tool.questions = self._build_questions(questions_payload)
+            tool.questions = questions
 
+        tool.contract = contract
+        tool.input_signature = input_signature(
+            input_type.fields if input_type is not None else None
+        )
         tool.description = generate_tool_description(tool)
         await db.flush()
         # Refresh scalar columns (updated_at has an onupdate server default)
@@ -745,6 +788,66 @@ class DecisionToolService:
         await db.refresh(tool)
         await db.refresh(tool, ["questions"])
         return tool
+
+    async def refresh_descriptions_for_data_type(
+        self,
+        db: AsyncSession,
+        data_type_id: uuid.UUID,
+    ) -> int:
+        """Regenerate stored descriptions of tools referencing a data type.
+
+        Decision tools only consume a data type as their INPUT; the retired
+        output reference is still refreshed for audit. Called by the data-type
+        write path so a tool never advertises a stale field list.
+        """
+        result = await db.execute(
+            select(DecisionTool)
+            .where(
+                (DecisionTool.input_data_type_id == data_type_id)
+                | (DecisionTool.output_data_type_id == data_type_id)
+            )
+            .options(selectinload(DecisionTool.questions))
+        )
+        tools = list(result.scalars().all())
+        for tool in tools:
+            # Re-read the (possibly just-mutated) type so the description
+            # reflects the write that triggered this refresh. The INPUT
+            # SIGNATURE is deliberately NOT recaptured: keeping the old
+            # snapshot is what surfaces the drift warning to the author.
+            tool.input_data_type = await self._load_data_type(
+                db, tool.input_data_type_id
+            )
+            tool.output_data_type = await self._load_data_type(
+                db, tool.output_data_type_id
+            )
+            tool.description = generate_tool_description(tool)
+        if tools:
+            await db.flush()
+        return len(tools)
+
+    @staticmethod
+    async def _load_data_type(
+        db: AsyncSession, data_type_id: uuid.UUID | None
+    ) -> AgentDataType | None:
+        if data_type_id is None:
+            return None
+        return await db.get(AgentDataType, data_type_id)
+
+    @staticmethod
+    def _materialize_contract(
+        questions: list[DecisionToolQuestion],
+        legacy_output_type: AgentDataType | None,
+    ) -> dict[str, Any]:
+        """Derive the persisted answer contract.
+
+        Manual questions win; otherwise a (legacy) output data type seeds the
+        shape; otherwise the contract is empty.
+        """
+        if questions:
+            return build_contract_from_questions(questions)
+        if legacy_output_type is not None:
+            return build_contract_from_fields(legacy_output_type.fields)
+        return {"version": 1, "fields": []}
 
     async def delete(
         self, db: AsyncSession, tool_id: uuid.UUID, tenant_id: uuid.UUID | None

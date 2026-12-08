@@ -1,4 +1,6 @@
+import i18n from 'i18next'
 import apiClient from '../../../api/apiClient'
+import { identityKindOf } from '../../../utils/agentIdentityUtils'
 import { dataTypeToInputSchema } from './EquipmentSlots'
 import type { ResourcePickerItem } from './ResourcePickerDialog'
 import type { UseAgentDraftCompositionResult } from '../../../hooks/useAgentDraftComposition'
@@ -169,11 +171,18 @@ export const SLOT_PICKER_CONFIGS: Record<AgentEquipmentSlotId, SlotPickerConfig>
       return data
     },
     toItems: (identities) =>
-      identities.map((identity) => ({
-        id: identity.id,
-        label: identity.name,
-        sublabel: identity.realm_username ?? identity.realm_name,
-      })),
+      // Deprovisioned identities are no longer selectable for new bindings;
+      // each remaining option names its kind.
+      identities
+        .filter((identity) => identity.status !== 'deprovisioned')
+        .map((identity) => ({
+          id: identity.id,
+          label: identity.name,
+          sublabel:
+            identityKindOf(identity) === 'built_in'
+              ? i18n.t('agents.types.identityKindBuiltIn')
+              : identity.realm_username ?? identity.realm_name,
+        })),
     multi: false,
     getSelectedIds: (draft) => (draft.identityId ? [draft.identityId] : []),
     apply: (draftApi, ids) => draftApi.setIdentity(firstId(ids)),

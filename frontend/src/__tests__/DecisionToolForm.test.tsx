@@ -44,14 +44,25 @@ const BASE_TOOL = {
   purpose: 'Approve loans',
   description: 'generated',
   input_data_type_id: 'dt-1',
-  output_data_type_id: 'dt-1',
+  output_data_type_id: null,
   input_data_type: null,
   output_data_type: null,
+  contract: {
+    version: 1,
+    fields: [
+      {
+        key: 'approve',
+        type: 'choice' as const,
+        required: true,
+        options: [{ key: 'yes', description: 'approve' }],
+      },
+    ],
+  },
+  input_drift: null,
   state_preset: { amount: { source: 'input', key: 'amount' } },
   act_threshold: 0.9,
   confirm_threshold: 0.7,
   provider_model: 'jev-latest',
-  status: 'active' as const,
   enabled: true,
   is_system: false,
   created_at: '2026-01-01T00:00:00Z',
@@ -144,6 +155,7 @@ describe('DecisionToolForm', () => {
 
   it('renders the auto-generated description preview with questions, state, and thresholds', async () => {
     await renderForm({ editing: BASE_TOOL })
+    await expandDescription()
     await screen.findByText(/^Decision tool 'approve-loan'/)
     const preview = screen
       .getByText(/^Decision tool 'approve-loan'/)
@@ -151,27 +163,42 @@ describe('DecisionToolForm', () => {
     expect(preview).toContain('`approve` (choice)')
     expect(preview).toContain('State fields sent to the model: amount.')
     expect(preview).toContain('act >= 0.9, confirm >= 0.7')
-    expect(screen.getByText('decision____approve-loan')).toBeInTheDocument()
+    // The decision____ wire prefix is an internal detail — the dialog shows
+    // the slug only.
+    expect(screen.queryByText('decision____approve-loan')).not.toBeInTheDocument()
+  })
+
+  it('collapses the generated description by default and expands on demand', async () => {
+    await renderForm({ editing: BASE_TOOL })
+    await waitReady()
+    // Summary is visible; the generated text is not until expanded.
+    expect(screen.getByText('decisionTools.generatedDescription')).toBeVisible()
+    expect(screen.getByText(/^Decision tool 'approve-loan'/)).not.toBeVisible()
+    await expandDescription()
+    expect(screen.getByText(/^Decision tool 'approve-loan'/)).toBeVisible()
   })
 
   it('updates the description preview live as fields change', async () => {
     await renderForm()
     fireEvent.change(label(/^decisionTools\.name/), { target: { value: 'my-tool' } })
     fireEvent.change(label(/^decisionTools\.purpose/), { target: { value: 'My purpose' } })
+    await expandDescription()
     const preview = await screen.findByText(/^Decision tool 'my-tool'/)
     expect(preview.textContent).toContain('My purpose')
   })
 
-  it('validates thresholds order client-side', async () => {
+  it('saves the act/confirm thresholds selected on the outcome slider', async () => {
     await renderForm()
     await fillMinimumValid()
-    fireEvent.change(label(/^decisionTools\.actThreshold/), { target: { value: '0.4' } })
-    fireEvent.change(label(/^decisionTools\.confirmThreshold/), {
-      target: { value: '0.8' },
-    })
+    // The slider structurally prevents confirm > act, so a valid payload is
+    // always produced; the defaults are 60% / 20%.
     fireEvent.click(screen.getByRole('button', { name: 'app.save' }))
-    expect(await screen.findByText('decisionTools.validation.thresholdsOrder'))
-    expect(apiMock.createDecisionTool).not.toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(apiMock.createDecisionTool).toHaveBeenCalledTimes(1)
+    })
+    const payload = apiMock.createDecisionTool.mock.calls[0][0]
+    expect(payload.act_threshold).toBe(0.6)
+    expect(payload.confirm_threshold).toBe(0.2)
   })
 
   it('validates choice questions require options and rejects duplicate question keys', async () => {
@@ -225,8 +252,8 @@ describe('DecisionToolForm', () => {
     expect(payload.questions[0].criteria_options).toEqual({ yes: 'approve' })
     // No explicit mappings authored — state auto-matches (empty preset).
     expect(payload.state_preset).toBeNull()
-    expect(payload.act_threshold).toBe(0.9)
-    expect(payload.confirm_threshold).toBe(0.7)
+    expect(payload.act_threshold).toBe(0.6)
+    expect(payload.confirm_threshold).toBe(0.2)
   })
 
   it('calls updateDecisionTool when editing', async () => {
@@ -282,7 +309,29 @@ describe('DecisionToolForm', () => {
 
   /** The state-preset section is an ADVANCED accordion, collapsed by
       default — expand it before interacting with mapping controls. */
+  /** Advanced options (outcome thresholds, state preset) are collapsed by
+      default inside the "Advanced Options" accordion — expand it before
+      interacting with the controls it contains. */
+  async function expandAdvancedOptions() {
+    const summary = screen
+      .getByText('decisionTools.advancedOptions')
+      .closest('.MuiAccordionSummary-root')
+    if (summary?.getAttribute('aria-expanded') !== 'true') {
+      fireEvent.click(summary!)
+    }
+  }
+
+  async function expandDescription() {
+    const summary = screen
+      .getByText('decisionTools.generatedDescription')
+      .closest('.MuiAccordionSummary-root')
+    if (summary?.getAttribute('aria-expanded') !== 'true') {
+      fireEvent.click(summary!)
+    }
+  }
+
   async function expandStatePreset() {
+    await expandAdvancedOptions()
     const heading = screen.getByText('decisionTools.statePreset')
     const summary = heading.closest('.MuiAccordionSummary-root')
     if (summary?.getAttribute('aria-expanded') !== 'true') {
@@ -307,7 +356,7 @@ describe('DecisionToolForm', () => {
 
   // ── Round 2 ─────────────────────────────────────────────────────────────
 
-  it('renders fields in the fixed order: name, purpose, input type, output type, questions, state mapping', async () => {
+  it('renders fields in the fixed order: name, enabled/model, purpose, input type, questions, contract, description, advanced', async () => {
     await renderForm()
     await waitReady()
     // MUI portals the dialog to document.body — query there, not in container.
@@ -320,19 +369,27 @@ describe('DecisionToolForm', () => {
       return Array.from(dialog.querySelectorAll('*')).indexOf(el!)
     }
     const name = orderOf('decisionTools.name')
+    const enabled = orderOf('decisionTools.enabled')
+    const model = orderOf('decisionTools.modelSelection')
     const purpose = orderOf('decisionTools.purpose')
     const inputType = orderOf('decisionTools.inputDataType')
-    const outputType = orderOf('decisionTools.outputDataType')
+    const contract = orderOf('decisionTools.contractTitle')
     const questions = orderOf('decisionTools.questionsTitle')
-    const statePreset = orderOf('decisionTools.statePreset')
-    expect(name).toBeLessThan(purpose)
+    const description = orderOf('decisionTools.generatedDescription')
+    const advanced = orderOf('decisionTools.advancedOptions')
+    // Operational switches sit directly under the slug…
+    expect(name).toBeLessThan(enabled)
+    expect(enabled).toBeLessThan(model)
+    expect(model).toBeLessThan(purpose)
     expect(purpose).toBeLessThan(inputType)
-    expect(inputType).toBeLessThan(outputType)
-    expect(outputType).toBeLessThan(questions)
-    expect(questions).toBeLessThan(statePreset)
+    expect(inputType).toBeLessThan(questions)
+    expect(questions).toBeLessThan(contract)
+    // …the description and advanced sections come last.
+    expect(contract).toBeLessThan(description)
+    expect(description).toBeLessThan(advanced)
   })
 
-  it('selects input/output data types and opens read-only View dialogs', async () => {
+  it('selects the input data type, has NO output selector, and opens the read-only View dialog', async () => {
     await renderForm()
     await waitReady()
     // Select the input data type from the dropdown.
@@ -340,10 +397,13 @@ describe('DecisionToolForm', () => {
     fireEvent.mouseDown(inputSelect, { button: 0 })
     fireEvent.click(await screen.findByRole('option', { name: /Loan Application/ }))
 
-    // View button now enabled; opens the read-only dialog in-form.
+    // The retired output data type selector is gone; only the input one
+    // (and its single View action) remains.
+    expect(screen.queryByLabelText(/^decisionTools\.outputDataType/)).toBeNull()
     const viewButtons = screen.getAllByRole('button', {
       name: 'decisionTools.viewDataType',
     })
+    expect(viewButtons).toHaveLength(1)
     expect(viewButtons[0]).toBeEnabled()
     fireEvent.click(viewButtons[0])
     expect(
@@ -487,7 +547,7 @@ describe('DecisionToolForm', () => {
     const payload = apiMock.createDecisionTool.mock.calls[0][0]
     expect(payload.enabled).toBe(false)
     expect(payload.input_data_type_id).toBeNull()
-    expect(payload.output_data_type_id).toBeNull()
+    expect(payload.output_data_type_id).toBeUndefined()
   })
 
   it('drops legacy agent_data state rows on load (dropped on next save)', async () => {
@@ -555,7 +615,6 @@ describe('DecisionToolForm', () => {
       expect(apiMock.generateDecisionToolDraft).toHaveBeenCalledWith({
         description: 'Loan decisions',
         input_data_type_id: null,
-        output_data_type_id: null,
         existing_questions: null,
       })
     })
@@ -587,6 +646,94 @@ describe('DecisionToolForm', () => {
     })
     // dialog stays open (error via PermissionDeniedAlert)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+  // ── Advanced options / help popups ──────────────────────────────────────
+
+  it('hides confidence thresholds inside a collapsed Advanced Options accordion by default', async () => {
+    await renderForm()
+    await waitReady()
+    // The summary is present; its contents are collapsed.
+    expect(screen.getByText('decisionTools.advancedOptions')).toBeInTheDocument()
+    expect(screen.getByText('decisionTools.outcomeThresholds')).not.toBeVisible()
+
+    await expandAdvancedOptions()
+    expect(screen.getByText('decisionTools.outcomeThresholds')).toBeVisible()
+    // Confidence axis label + three outcome bands on one range selector.
+    expect(screen.getByText('decisionTools.confidenceAxis')).toBeVisible()
+    expect(screen.getByText('decisionTools.outcomeThresholdsHint')).toBeVisible()
+    const sliders = screen.getAllByRole('slider')
+    expect(sliders).toHaveLength(2)
+    expect(
+      screen.getByRole('slider', { name: 'decisionTools.confirmThreshold' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('slider', { name: 'decisionTools.actThreshold' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('decisionTools.outcomeEscalate')).toBeVisible()
+    expect(screen.getByText('decisionTools.outcomeConfirm')).toBeVisible()
+    expect(screen.getByText('decisionTools.outcomeAct')).toBeVisible()
+    // Guidance on what the outcome is for.
+    expect(screen.getByText('decisionTools.outcomeConsumerHint')).toBeVisible()
+  })
+
+  it('explains the Enabled switch with inline help and no separate status flag', async () => {
+    await renderForm()
+    await waitReady()
+    // Enabled is a core setting: visible without opening the accordion.
+    expect(
+      screen.getByRole('button', { name: 'decisionTools.help.enabled' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('decisionTools.enabledOffHint')).toBeInTheDocument()
+
+    await expandAdvancedOptions()
+    expect(
+      screen.getByRole('button', { name: 'decisionTools.help.thresholds' }),
+    ).toBeInTheDocument()
+  })
+
+  // ── Output contract (replaces the retired output data type) ─────────────
+
+  it('previews the output contract derived from the questions', async () => {
+    await renderForm()
+    await waitReady()
+    await fillMinimumValid()
+    // The live preview lists the returned field with its type and options.
+    const contractHeading = screen.getByText('decisionTools.contractTitle')
+    expect(contractHeading).toBeInTheDocument()
+    expect(screen.getByText('approve')).toBeInTheDocument()
+    expect(screen.getByText('yes')).toBeInTheDocument()
+  })
+
+  it('flags unsaved contract changes when the questions differ from the saved contract', async () => {
+    await renderForm({ editing: BASE_TOOL })
+    await waitReady()
+    // Add a second question → the preview no longer matches the saved contract.
+    fireEvent.click(screen.getByRole('button', { name: 'decisionTools.addQuestion' }))
+    const keyInputs = screen.getAllByLabelText(/^decisionTools\.questionKey/)
+    fireEvent.change(keyInputs[keyInputs.length - 1], {
+      target: { value: 'confidence' },
+    })
+    // change type to noul so no criteria are required
+    const typeSelects = screen.getAllByLabelText(/^decisionTools\.questionType/)
+    fireEvent.mouseDown(typeSelects[typeSelects.length - 1], { button: 0 })
+    fireEvent.click(await screen.findByRole('option', {
+      name: 'decisionTools.questionTypes.noul',
+    }))
+    expect(
+      await screen.findByText('decisionTools.contractUnsaved'),
+    ).toBeInTheDocument()
+  })
+
+  it('warns when the input data type drifted since the contract was saved', async () => {
+    const drifted = {
+      ...BASE_TOOL,
+      input_drift: { changed: true, added: ['tier'], removed: [], type_changed: [] },
+    }
+    await renderForm({ editing: drifted })
+    await waitReady()
+    expect(
+      await screen.findByText(/decisionTools\.inputDrift\.message/),
+    ).toBeInTheDocument()
   })
 })
 

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
 import {
   MarkdownRenderer,
-  normalizeMarkdownTables,
 } from '../components/common/MarkdownRenderer'
+import { normalizeMarkdownTables } from '../utils/markdown'
 
 describe('MarkdownRenderer — GFM table normalization', () => {
   it('renders a confirmation preview table that omitted the delimiter row', () => {

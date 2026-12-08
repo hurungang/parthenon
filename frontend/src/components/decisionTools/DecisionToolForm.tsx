@@ -14,7 +14,6 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
-  FormControlLabel,
   IconButton,
   MenuItem,
   Paper,
@@ -32,6 +31,7 @@ import {
 import AddIcon from '@mui/icons-material/Add'
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
 import DeleteIcon from '@mui/icons-material/Delete'
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import OpenInNewIcon from '@mui/icons-material/OpenInNew'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
@@ -47,9 +47,9 @@ import type {
   DecisionTool,
   DecisionToolCreate,
   DecisionToolQuestion,
-  DecisionToolStatus,
 } from '../../api/decisionToolsApi'
 import { DecisionToolQuestionEditor } from './DecisionToolQuestionEditor'
+import { OutcomeThresholdSlider } from './OutcomeThresholdSlider'
 import { getSystemOneStatus, listEnabledDecisionModels } from '../../api/systemOneApi'
 import type { DecisionEnabledModel, SystemOneStatus } from '../../api/systemOneApi'
 import { useDataTypes } from '../../hooks/useDataTypes'
@@ -59,12 +59,16 @@ import {
   resolveStateMapping,
 } from '../../utils/decisionStatePaths'
 import type { StateMappingRow } from '../../utils/decisionStatePaths'
+import {
+  buildContractFields,
+  contractDiffers,
+  savedContractFields,
+} from '../../utils/decisionContract'
 
 interface FormState {
   name: string
   purpose: string
   input_data_type_id: string
-  output_data_type_id: string
   /** Explicit mappings only (state_key → input property). 1:1 keys need
       no row — they auto-match from the input data type. */
   state_preset: StateMappingRow[]
@@ -72,7 +76,6 @@ interface FormState {
   confirm_threshold: number
   /** Selected enabled decision model (replaces the legacy provider_model). */
   decision_model_availability_id: string
-  status: DecisionToolStatus
   enabled: boolean
   questions: DecisionToolQuestion[]
 }
@@ -90,14 +93,12 @@ const EMPTY_FORM = (): FormState => ({
   name: '',
   purpose: '',
   input_data_type_id: '',
-  output_data_type_id: '',
   state_preset: [],
-  act_threshold: 0.9,
-  confirm_threshold: 0.7,
+  act_threshold: 0.6,
+  confirm_threshold: 0.2,
   decision_model_availability_id: '',
-  status: 'active',
-  // New tools start as DISABLED drafts: enabling requires input+output
-  // data types (pre-validated inline), so drafts save cleanly by default.
+  // New tools start as DISABLED drafts: enabling requires an input data type
+  // AND at least one question (the answer contract), so drafts save cleanly.
   enabled: false,
   questions: [],
 })
@@ -107,7 +108,6 @@ function formFromTool(tool: DecisionTool): FormState {
     name: tool.name,
     purpose: tool.purpose ?? '',
     input_data_type_id: tool.input_data_type_id ?? '',
-    output_data_type_id: tool.output_data_type_id ?? '',
     // Legacy agent_data mappings (retired source) are dropped here —
     // they disappear on the next save.
     state_preset: Object.entries(tool.state_preset ?? {})
@@ -120,10 +120,20 @@ function formFromTool(tool: DecisionTool): FormState {
     confirm_threshold: tool.confirm_threshold,
     decision_model_availability_id:
       tool.decision_model_availability_id ?? '',
-    status: tool.status,
     enabled: tool.enabled,
     questions: tool.questions.map((q) => ({ ...q })),
   }
+}
+
+/** Small info affordance: an info icon with an explanatory tooltip. */
+function HelpTip({ text, label }: { text: string; label: string }) {
+  return (
+    <Tooltip title={text} arrow>
+      <IconButton size="small" aria-label={label} sx={{ ml: 0.25, p: 0.25 }}>
+        <InfoOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
+      </IconButton>
+    </Tooltip>
+  )
 }
 
 /** Read-only viewer for a referenced data type's field definitions. */
@@ -198,6 +208,7 @@ export function DecisionToolForm({
   const [form, setForm] = useState<FormState>(EMPTY_FORM())
   const [formError, setFormError] = useState<string | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [descriptionOpen, setDescriptionOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [statusInfo, setStatusInfo] = useState<SystemOneStatus | null>(null)
@@ -248,6 +259,9 @@ export function DecisionToolForm({
       clearDialogError()
       setFormError(null)
       setForm(editing ? formFromTool(editing) : EMPTY_FORM())
+      // Progressive disclosure: both collapsible sections start closed.
+      setAdvancedOpen(false)
+      setDescriptionOpen(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing])
@@ -290,10 +304,27 @@ export function DecisionToolForm({
     [placeholders, form.state_preset, inputFieldNames],
   )
 
-  /** Enabling requires both data types — pre-validated inline instead of a
-      raw 422: the Save button is disabled with an explanatory hint. */
+  /** The live answer contract derived from the questions on the form. */
+  const contractPreview = useMemo(
+    () => buildContractFields(form.questions),
+    [form.questions],
+  )
+  const savedContract = useMemo(
+    () => savedContractFields(editing?.contract),
+    [editing],
+  )
+  const contractChanged = useMemo(
+    () => Boolean(editing) && contractDiffers(contractPreview, savedContract),
+    [editing, contractPreview, savedContract],
+  )
+  /** Input drift reported by the server (field added/removed/type changed). */
+  const inputDrift = editing?.input_drift ?? null
+
+  /** Enabling requires an input data type AND at least one question (the
+      answer contract) — pre-validated inline instead of a raw 422. */
   const readinessBlocked =
-    form.enabled && (!form.input_data_type_id || !form.output_data_type_id)
+    form.enabled &&
+    (!form.input_data_type_id || form.questions.filter((q) => q.question_key.trim()).length === 0)
 
   /** Client-side preview mirroring the server's generate_tool_description. */
   const descriptionPreview = useMemo(() => {
@@ -305,15 +336,11 @@ export function DecisionToolForm({
         : `${title}: evaluates predefined questions against a constructed state and returns structured typed answers with confidence.`,
     )
     const inputType = dataTypeList.find((d) => d.id === form.input_data_type_id)
-    const outputType = dataTypeList.find((d) => d.id === form.output_data_type_id)
     if (inputType) {
       lines.push(
         '',
         `Input data type: ${inputType.name} (${inputType.slug}). Fields: ${inputType.fields.map((f) => f.name).join(', ')}.`,
       )
-    }
-    if (outputType) {
-      lines.push(`Output data type: ${outputType.name} (${outputType.slug}).`)
     }
     const questions = form.questions.filter((q) => q.question_key.trim())
     if (questions.length > 0) {
@@ -353,8 +380,8 @@ export function DecisionToolForm({
     if (!/^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/.test(form.name.trim()))
       return t('decisionTools.validation.nameFormat')
     if (!form.purpose.trim()) return t('decisionTools.validation.purposeRequired')
-    // Questions are optional: with none authored they are auto-derived from
-    // the output data type at execution time (override wins).
+    // Questions ARE the answer contract: a tool with none has no returned
+    // shape to save as a ready tool (drafts may stay empty).
     const keys = form.questions.map((q) => q.question_key.trim())
     if (keys.some((k) => !k)) return t('decisionTools.validation.questionKeyRequired')
     const dup = keys.find((k, i) => keys.indexOf(k) !== i)
@@ -433,13 +460,11 @@ export function DecisionToolForm({
       name: form.name.trim(),
       purpose: form.purpose.trim(),
       input_data_type_id: form.input_data_type_id || null,
-      output_data_type_id: form.output_data_type_id || null,
       state_preset: Object.keys(state_preset).length > 0 ? state_preset : null,
       act_threshold: form.act_threshold,
       confirm_threshold: form.confirm_threshold,
       decision_model_availability_id:
         form.decision_model_availability_id || null,
-      status: form.status,
       enabled: form.enabled,
       questions,
     }
@@ -457,7 +482,6 @@ export function DecisionToolForm({
       const draft = await generateDecisionToolDraft({
         description: form.purpose.trim(),
         input_data_type_id: form.input_data_type_id || null,
-        output_data_type_id: form.output_data_type_id || null,
         existing_questions: editing ? form.questions : null,
       })
       setForm((f) => {
@@ -510,65 +534,49 @@ export function DecisionToolForm({
     }
   }
 
-  const openTypeViewer = (id: string, role: 'input' | 'output') => {
+  const openTypeViewer = (id: string) => {
     const dataType = dataTypeList.find((d) => d.id === id)
     if (!dataType) return
     setViewingType({
       type: dataType,
-      title: t(
-        role === 'input'
-          ? 'decisionTools.inputDataTypeView'
-          : 'decisionTools.outputDataTypeView',
-      ),
+      title: t('decisionTools.inputDataTypeView'),
     })
   }
 
-  const renderDataTypeSelector = (role: 'input' | 'output') => {
-    const value =
-      role === 'input' ? form.input_data_type_id : form.output_data_type_id
-    const label =
-      role === 'input'
-        ? t('decisionTools.inputDataType')
-        : t('decisionTools.outputDataType')
-    return (
-      <Stack direction="row" spacing={1} alignItems="center" width="100%">
-        <TextField
-          select
-          label={label}
-          value={value}
-          onChange={(e) =>
-            setForm((f) => ({
-              ...f,
-              [role === 'input' ? 'input_data_type_id' : 'output_data_type_id']:
-                e.target.value,
-            }))
-          }
-          fullWidth
-          margin="normal"
-          helperText={t('decisionTools.dataTypeHint')}
-        >
-          <MenuItem value="">{t('decisionTools.noDataType')}</MenuItem>
-          {dataTypeList.map((d) => (
-            <MenuItem key={d.id} value={d.id}>
-              {d.name} ({d.slug})
-            </MenuItem>
-          ))}
-        </TextField>
-        <Tooltip title={t('decisionTools.viewDataType')}>
-          <span>
-            <IconButton
-              size="small"
-              disabled={!value}
-              onClick={() => openTypeViewer(value, role)}
-              aria-label={t('decisionTools.viewDataType')}
-            >
-              <VisibilityIcon fontSize="small" />
-            </IconButton>
-          </span>
-        </Tooltip>
-      </Stack>
-    )
-  }
+  const renderInputTypeSelector = () => (
+    <Stack direction="row" spacing={1} alignItems="center" width="100%">
+      <TextField
+        select
+        label={t('decisionTools.inputDataType')}
+        value={form.input_data_type_id}
+        onChange={(e) =>
+          setForm((f) => ({ ...f, input_data_type_id: e.target.value }))
+        }
+        fullWidth
+        margin="normal"
+        helperText={t('decisionTools.dataTypeHint')}
+      >
+        <MenuItem value="">{t('decisionTools.noDataType')}</MenuItem>
+        {dataTypeList.map((d) => (
+          <MenuItem key={d.id} value={d.id}>
+            {d.name} ({d.slug})
+          </MenuItem>
+        ))}
+      </TextField>
+      <Tooltip title={t('decisionTools.viewDataType')}>
+        <span>
+          <IconButton
+            size="small"
+            disabled={!form.input_data_type_id}
+            onClick={() => openTypeViewer(form.input_data_type_id)}
+            aria-label={t('decisionTools.viewDataType')}
+          >
+            <VisibilityIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+    </Stack>
+  )
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
@@ -642,6 +650,102 @@ export function DecisionToolForm({
           required
           helperText={t('decisionTools.nameHint')}
         />
+        {/* Operational state + model — core settings, kept out of the
+            advanced accordion. */}
+        <Paper variant="outlined" sx={{ p: 1.5, mt: 1.5 }}>
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={{ xs: 1, sm: 2 }}
+            alignItems={{ xs: 'flex-start', sm: 'center' }}
+          >
+            <Stack direction="row" alignItems="center" spacing={0.5}>
+              <Switch
+                checked={form.enabled}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, enabled: e.target.checked }))
+                }
+              />
+              <Typography variant="body2">{t('decisionTools.enabled')}</Typography>
+              <HelpTip
+                text={t('decisionTools.enabledHint')}
+                label={t('decisionTools.help.enabled')}
+              />
+            </Stack>
+            <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+              {form.enabled
+                ? t('decisionTools.enabledOnHint')
+                : t('decisionTools.enabledOffHint')}
+            </Typography>
+          </Stack>
+
+          <TextField
+            select
+            size="small"
+            fullWidth
+            margin="normal"
+            label={t('decisionTools.modelSelection')}
+            value={form.decision_model_availability_id}
+            onChange={(e) =>
+              setForm((f) => ({
+                ...f,
+                decision_model_availability_id: e.target.value,
+              }))
+            }
+            helperText={
+              <Stack direction="row" alignItems="center" spacing={0.5}>
+                <span>{t('decisionTools.modelSelectionHint')}</span>
+                <HelpTip
+                  text={t('decisionTools.modelSelectionHelp')}
+                  label={t('decisionTools.help.modelSelection')}
+                />
+              </Stack>
+            }
+          >
+            {/* Placeholder: never render a silently blank select (create
+                mode / legacy tools without an availability selection). */}
+            <MenuItem value="">{t('decisionTools.modelNone')}</MenuItem>
+            {enabledModels.map((m) => (
+              <MenuItem key={m.availability_id} value={m.availability_id}>
+                {m.model_name} — {m.provider_display_name}
+              </MenuItem>
+            ))}
+            {/* FIX-20261014-004500: a stored selection that is no longer in
+                the enabled list (vendor cascade / manual disable) must be
+                visible as a disabled, clearly-hinted option instead of the
+                select silently rendering empty. Validation still blocks the
+                save (modelUnavailable) so the user must re-select. */}
+            {form.decision_model_availability_id &&
+              !enabledModels.some(
+                (m) => m.availability_id === form.decision_model_availability_id,
+              ) && (
+                <MenuItem
+                  value={form.decision_model_availability_id}
+                  disabled
+                >
+                  {editing?.model_name || form.decision_model_availability_id}
+                  {editing?.provider_display_name
+                    ? ` — ${editing.provider_display_name}`
+                    : ''}
+                  {' — '}
+                  {t('decisionTools.modelUnavailableOption')}
+                </MenuItem>
+              )}
+          </TextField>
+        </Paper>
+
+        {/* Input drift: the referenced data type changed since the contract
+            was saved — ask the author to review and save again. */}
+        {inputDrift?.changed && (
+          <Alert severity="warning" sx={{ mt: 1 }}>
+            {t('decisionTools.inputDrift.message')}
+            {inputDrift.added.length > 0 &&
+              ` ${t('decisionTools.inputDrift.added')}: ${inputDrift.added.join(', ')}.`}
+            {inputDrift.removed.length > 0 &&
+              ` ${t('decisionTools.inputDrift.removed')}: ${inputDrift.removed.join(', ')}.`}
+            {inputDrift.type_changed.length > 0 &&
+              ` ${t('decisionTools.inputDrift.typeChanged')}: ${inputDrift.type_changed.join(', ')}.`}
+          </Alert>
+        )}
         <TextField
           label={t('decisionTools.purpose')}
           value={form.purpose}
@@ -654,9 +758,9 @@ export function DecisionToolForm({
           helperText={t('decisionTools.purposeHint')}
         />
 
-        {/* Input / output data type selectors (with read-only viewers) */}
-        {renderDataTypeSelector('input')}
-        {renderDataTypeSelector('output')}
+        {/* Input data type selector (with read-only viewer). The returned
+            shape is the answer contract, not a data type. */}
+        {renderInputTypeSelector()}
 
         {/* AI-assisted draft generation */}
         <Box mt={1}>
@@ -671,15 +775,14 @@ export function DecisionToolForm({
           </Button>
         </Box>
 
-        {/* Questions builder — optional: auto-derived from the output data
-            type when no manual questions are authored (override wins). */}
+        {/* Questions builder — the questions ARE the answer contract. */}
         <Divider sx={{ my: 2 }} />
         <Typography variant="subtitle1" fontWeight={600}>
           {t('decisionTools.questionsTitle')}
         </Typography>
         {form.questions.length === 0 && (
           <Alert severity="info" sx={{ mt: 1 }}>
-            {t('decisionTools.questionsAutoGenerated')}
+            {t('decisionTools.questionsRequired')}
           </Alert>
         )}
         {form.questions.map((q, idx) => (
@@ -702,6 +805,86 @@ export function DecisionToolForm({
           {t('decisionTools.addQuestion')}
         </Button>
 
+        {/* Output contract preview — exactly what the tool returns, derived
+            live from the questions and compared with the saved contract. */}
+        <Divider sx={{ my: 2 }} />
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Typography variant="subtitle1" fontWeight={600}>
+            {t('decisionTools.contractTitle')}
+          </Typography>
+          {contractChanged && (
+            <Chip
+              size="small"
+              color="warning"
+              label={t('decisionTools.contractUnsaved')}
+            />
+          )}
+        </Stack>
+        <Typography variant="caption" color="text.secondary" display="block">
+          {t('decisionTools.contractHint')}
+        </Typography>
+        {contractPreview.length === 0 ? (
+          <Alert severity="info" sx={{ mt: 1 }}>
+            {t('decisionTools.contractEmpty')}
+          </Alert>
+        ) : (
+          <Table size="small" sx={{ mt: 1 }}>
+            <TableHead>
+              <TableRow>
+                <TableCell>{t('decisionTools.fieldName')}</TableCell>
+                <TableCell>{t('decisionTools.fieldType')}</TableCell>
+                <TableCell>{t('decisionTools.required')}</TableCell>
+                <TableCell>{t('decisionTools.contractConstraints')}</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {contractPreview.map((field) => (
+                <TableRow key={field.key}>
+                  <TableCell>
+                    <code>{field.key}</code>
+                  </TableCell>
+                  <TableCell>{field.type}</TableCell>
+                  <TableCell>
+                    {field.required ? t('app.yes') : t('app.no')}
+                  </TableCell>
+                  <TableCell>
+                    {field.type === 'choice' && field.options?.length
+                      ? field.options.join(', ')
+                      : field.type === 'score' && field.rubric?.length
+                        ? field.rubric.join(' · ')
+                        : '—'}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+
+        {/* Generated description — collapsed by default; this is the text
+            skills, agents and MCP clients actually see. */}
+        <Divider sx={{ my: 2 }} />
+        <Accordion
+          expanded={descriptionOpen}
+          onChange={(_, next) => setDescriptionOpen(next)}
+        >
+          <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Typography variant="subtitle1" fontWeight={600}>
+                {t('decisionTools.generatedDescription')}
+              </Typography>
+              <HelpTip
+                text={t('decisionTools.generatedDescriptionHint')}
+                label={t('decisionTools.help.generatedDescription')}
+              />
+            </Stack>
+          </AccordionSummary>
+          <AccordionDetails>
+            <Paper variant="outlined" sx={{ p: 1.5, whiteSpace: 'pre-wrap' }}>
+              <Typography variant="body2">{descriptionPreview}</Typography>
+            </Paper>
+          </AccordionDetails>
+        </Accordion>
+
         {/* Guided state preset mapper — ADVANCED: state is auto-generated
             from the input data type by default; advanced mapping optional. */}
         <Divider sx={{ my: 2 }} />
@@ -712,15 +895,70 @@ export function DecisionToolForm({
           <AccordionSummary expandIcon={<ExpandMoreIcon />}>
             <Stack direction="row" spacing={1} alignItems="center">
               <Typography variant="subtitle1" fontWeight={600}>
-                {t('decisionTools.statePreset')}
+                {t('decisionTools.advancedOptions')}
               </Typography>
-              <Chip size="small" label={t('decisionTools.advanced')} />
+              <HelpTip
+                text={t('decisionTools.advancedOptionsHint')}
+                label={t('decisionTools.help.advancedOptions')}
+              />
             </Stack>
           </AccordionSummary>
           <AccordionDetails>
-        <Typography variant="caption" color="text.secondary">
-          {t('decisionTools.statePresetHint')}
-        </Typography>
+            {/* Outcome thresholds — a 0–100% confidence band selector. The
+                three coloured spans ARE the possible values of the result's
+                `outcome` field. */}
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Stack direction="row" alignItems="center" spacing={0.5}>
+                <Typography variant="subtitle2" fontWeight={600}>
+                  {t('decisionTools.outcomeThresholds')}
+                </Typography>
+                <HelpTip
+                  text={t('decisionTools.thresholdsHelp')}
+                  label={t('decisionTools.help.thresholds')}
+                />
+              </Stack>
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                display="block"
+                mb={1}
+              >
+                {t('decisionTools.outcomeThresholdsHint')}
+              </Typography>
+              <OutcomeThresholdSlider
+                confirmThreshold={form.confirm_threshold}
+                actThreshold={form.act_threshold}
+                onChange={(confirmThreshold, actThreshold) =>
+                  setForm((f) => ({
+                    ...f,
+                    confirm_threshold: confirmThreshold,
+                    act_threshold: actThreshold,
+                  }))
+                }
+              />
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                display="block"
+                mt={1.5}
+              >
+                {t('decisionTools.outcomeConsumerHint')}
+              </Typography>
+            </Paper>
+
+            <Divider sx={{ my: 2 }} />
+            <Stack direction="row" alignItems="center" spacing={0.5}>
+              <Typography variant="subtitle2" fontWeight={600}>
+                {t('decisionTools.statePreset')}
+              </Typography>
+              <HelpTip
+                text={t('decisionTools.statePresetHelp')}
+                label={t('decisionTools.help.statePreset')}
+              />
+            </Stack>
+            <Typography variant="caption" color="text.secondary">
+              {t('decisionTools.statePresetHint')}
+            </Typography>
         {!inputDataType ? (
           <Alert severity="info" sx={{ mt: 1 }}>
             {t('decisionTools.selectInputTypeFirst')}
@@ -866,129 +1104,6 @@ export function DecisionToolForm({
           </AccordionDetails>
         </Accordion>
 
-        {/* Thresholds + flags */}
-        <Divider sx={{ my: 2 }} />
-        <Typography variant="subtitle1" fontWeight={600}>
-          {t('decisionTools.thresholds')}
-        </Typography>
-        <Stack direction="row" spacing={2} mt={1} flexWrap="wrap">
-          <TextField
-            label={t('decisionTools.actThreshold')}
-            type="number"
-            inputProps={{ min: 0, max: 1, step: 0.05 }}
-            value={form.act_threshold}
-            sx={{ width: 180 }}
-            onChange={(e) =>
-              setForm((f) => ({
-                ...f,
-                act_threshold: Number(e.target.value),
-              }))
-            }
-          />
-          <TextField
-            label={t('decisionTools.confirmThreshold')}
-            type="number"
-            inputProps={{ min: 0, max: 1, step: 0.05 }}
-            value={form.confirm_threshold}
-            sx={{ width: 200 }}
-            onChange={(e) =>
-              setForm((f) => ({
-                ...f,
-                confirm_threshold: Number(e.target.value),
-              }))
-            }
-          />
-          <TextField
-            select
-            label={t('decisionTools.modelSelection')}
-            value={form.decision_model_availability_id}
-            sx={{ minWidth: 260 }}
-            onChange={(e) =>
-              setForm((f) => ({
-                ...f,
-                decision_model_availability_id: e.target.value,
-              }))
-            }
-            helperText={t('decisionTools.modelSelectionHint')}
-          >
-            {/* Placeholder: never render a silently blank select (create
-                mode / legacy tools without an availability selection). */}
-            <MenuItem value="">{t('decisionTools.modelNone')}</MenuItem>
-            {enabledModels.map((m) => (
-              <MenuItem key={m.availability_id} value={m.availability_id}>
-                {m.model_name} — {m.provider_display_name}
-              </MenuItem>
-            ))}
-            {/* FIX-20261014-004500: a stored selection that is no longer in
-                the enabled list (vendor cascade / manual disable) must be
-                visible as a disabled, clearly-hinted option instead of the
-                select silently rendering empty. Validation still blocks the
-                save (modelUnavailable) so the user must re-select. */}
-            {form.decision_model_availability_id &&
-              !enabledModels.some(
-                (m) => m.availability_id === form.decision_model_availability_id,
-              ) && (
-                <MenuItem
-                  value={form.decision_model_availability_id}
-                  disabled
-                >
-                  {editing?.model_name || form.decision_model_availability_id}
-                  {editing?.provider_display_name
-                    ? ` — ${editing.provider_display_name}`
-                    : ''}
-                  {' — '}
-                  {t('decisionTools.modelUnavailableOption')}
-                </MenuItem>
-              )}
-          </TextField>
-          <TextField
-            select
-            label={t('decisionTools.status')}
-            value={form.status}
-            sx={{ width: 150 }}
-            onChange={(e) =>
-              setForm((f) => ({
-                ...f,
-                status: e.target.value as DecisionToolStatus,
-              }))
-            }
-          >
-            <MenuItem value="draft">draft</MenuItem>
-            <MenuItem value="active">active</MenuItem>
-            <MenuItem value="disabled">disabled</MenuItem>
-          </TextField>
-          <FormControlLabel
-            control={
-              <Switch
-                checked={form.enabled}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, enabled: e.target.checked }))
-                }
-              />
-            }
-            label={t('decisionTools.enabled')}
-          />
-        </Stack>
-        <Typography variant="caption" color="text.secondary">
-          {t('decisionTools.thresholdsHint')}
-        </Typography>
-
-        {/* Generated description preview */}
-        <Divider sx={{ my: 2 }} />
-        <Typography variant="subtitle1" fontWeight={600}>
-          {t('decisionTools.generatedDescription')}
-        </Typography>
-        <Typography variant="caption" color="text.secondary">
-          {t('decisionTools.generatedDescriptionHint')}
-        </Typography>
-        <Paper variant="outlined" sx={{ p: 1.5, mt: 1, whiteSpace: 'pre-wrap' }}>
-          <Typography variant="body2">{descriptionPreview}</Typography>
-        </Paper>
-        <Chip
-          size="small"
-          sx={{ mt: 1 }}
-          label={`decision____${form.name || '…'}`}
-        />
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{t('app.cancel')}</Button>

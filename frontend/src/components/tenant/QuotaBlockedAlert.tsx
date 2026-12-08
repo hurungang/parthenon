@@ -23,6 +23,7 @@ const QUOTA_TYPE_KEY: Record<string, string> = {
   users: 'tenant.quota.quotaType.users',
   agent_types: 'tenant.quota.quotaType.agentTypes',
   monthly_executions: 'tenant.quota.quotaType.monthlyExecutions',
+  builtin_agent_identities: 'tenant.quota.quotaType.builtinAgentIdentities',
 }
 
 export default function QuotaBlockedAlert({

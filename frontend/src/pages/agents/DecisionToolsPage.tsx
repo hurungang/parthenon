@@ -33,7 +33,6 @@ import {
   deleteDecisionTool,
 } from '../../api/decisionToolsApi'
 import type { DecisionTool } from '../../api/decisionToolsApi'
-import { DECISION_SERVER_SLUG, buildToolName } from '../../utils/toolNaming'
 
 /**
  * Decision Tools admin page — list and author tenant-scoped decision tools.
@@ -127,7 +126,7 @@ export function DecisionToolsPage() {
                 <TableCell sx={{ width: 200 }}>
                   {t('decisionTools.modelSelection')}
                 </TableCell>
-                <TableCell sx={{ width: 100 }}>{t('decisionTools.status')}</TableCell>
+                <TableCell sx={{ width: 120 }}>{t('decisionTools.state')}</TableCell>
                 <TableCell
                   sx={{
                     width: 110,
@@ -145,7 +144,9 @@ export function DecisionToolsPage() {
               {(tools ?? []).map((tool) => (
                 <TableRow key={tool.id}>
                   <TableCell>
-                    <Tooltip title={buildToolName(DECISION_SERVER_SLUG, tool.name)}>
+                    {/* Show the tool's slug exactly as authored in the dialog;
+                        the decision____ wire prefix stays an internal detail. */}
+                    <Tooltip title={tool.name}>
                       <Typography
                         variant="body2"
                         sx={{
@@ -155,7 +156,7 @@ export function DecisionToolsPage() {
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {buildToolName(DECISION_SERVER_SLUG, tool.name)}
+                        {tool.name}
                       </Typography>
                     </Tooltip>
                   </TableCell>
@@ -235,13 +236,13 @@ export function DecisionToolsPage() {
                       </Tooltip>
                     ) : tool.enabled ? (
                       <Chip
-                        label={t('decisionTools.statusActive')}
+                        label={t('decisionTools.stateEnabled')}
                         size="small"
                         color="success"
                       />
                     ) : (
                       <Chip
-                        label={t('decisionTools.status')}
+                        label={t('decisionTools.stateDisabled')}
                         size="small"
                         color="default"
                       />

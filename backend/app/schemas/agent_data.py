@@ -13,6 +13,7 @@ class AgentDataResponse(BaseModel):
     id: uuid.UUID
     agent_type_id: uuid.UUID | None
     session_id: uuid.UUID | None
+    conversation_session_id: uuid.UUID | None = None
     data_name: str
     data_value: object
     data_type: str

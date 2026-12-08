@@ -52,6 +52,19 @@ E2E:      N passed / M total  (N%)
 ```
 If any failures, show the failing test names and suggest debugging steps.
 
+## Housekeeping after real-backend E2E
+
+Real-backend specs create `e2e-*` / `probe-*` / `dbg-*` workspaces that are not
+self-deleted. After such a run, clean them up (dry run first, then apply):
+
+```bash
+python scripts/cleanup-test-data.py
+python scripts/cleanup-test-data.py --apply
+```
+
+Leftover workspaces appear as duplicate `control-center-assistant` agent types
+and test identities when multi-tenancy is off.
+
 ## Frontend Test Report (if vitest fails to output)
 
 If vitest produces no visible output, run with JSON reporter:

@@ -17,8 +17,32 @@ Update this file whenever a new service is added or a variable is changed or rem
 | `REDIS_URL` | Redis connection string for cache and pub/sub | ✓ |
 | `PERMISSION_ENGINE_MODE` | Permission Engine operating mode: `audit` (log decisions, never reject) or `enforce` (reject unauthorized requests with HTTP 403). Defaults to `audit` on first deploy. Switch to `enforce` only after audit-mode verification — see [operational-runbooks.md](operational-runbooks.md) §1. | |
 | `PERMISSION_ENGINE_SEED_ADMIN_EMAIL` | OIDC email address to assign the built-in `platform_admin` role during the one-time role-seeding step. Consumed only by the seed script; not used by the running application. Remove after seeding is complete. | |
-| `CREDENTIAL_VAULT_KEY` | AES-256 key used by the Certificate Authority to encrypt the CA private key at rest and to seal agent identity tokens. Must be set before the Platform API first starts. Changing this key after certificates have been issued requires re-generating the CA and re-issuing all agent instance certificates. | ✓ |
+| `CREDENTIAL_VAULT_KEY` | The operator-held **external master key (KEK)**. It wraps and unwraps every per-tenant data key and remains the key that seals the CA private key and agent identity tokens, so it is now the root of all secret protection. Must be set before the Platform API first starts, and in production the shipped development placeholder or any weak value is refused at startup. **Never replace its value directly** — un-rotated replacement makes every protected value unreadable; change it only through the master-key rotation procedure (see [operational-runbooks.md](operational-runbooks.md) §13). | ✓ |
 | `CA_PRIVATE_KEY_ENCRYPTED` | Optional. Pre-encrypted CA private key PEM (encrypted with `CREDENTIAL_VAULT_KEY`). When set, the Platform API loads this key on startup instead of generating a new CA. Use to persist the CA across container restarts without storing the plaintext key. If absent, a new 4096-bit RSA CA is generated and logged on first startup. | ✓ |
+
+> **Licence limits are not environment variables.** The built-in agent identity cap is licence data (`tenant_licenses.max_builtin_agent_identities`, resolved against the per-tier plan defaults in `license_tier_defaults`), and the tier plan defaults themselves are editable platform data. There is no environment override for either — do not search for a quota or tier variable.
+
+---
+
+## External Key & Secret Protection (Control Center)
+
+All variables below are **Control Center only**. Agent Runtime and Communication Hub carry no key variable and hold no key material — a key variable appearing on either service is a boundary violation, not a configuration option.
+
+| Variable | Description | Secret | Default |
+|----------|-------------|--------|---------|
+| `ENVIRONMENT` | Selects the production key-safety rule. `production` refuses an absent, placeholder, or weak master key at startup; non-production boots with an explicit warning. Must be correct in every environment before the new build serves traffic. | | Development mode |
+| `CREDENTIAL_VAULT_KEY_ID` | Non-secret identifier naming the **active** master-key generation. Recorded in envelopes and key records so an operator can tell which key produced a value. Required in production (rotation and incident triage depend on it). | | A single primary identifier |
+| `CREDENTIAL_VAULT_KEY_PREVIOUS` | The immediately previous master key, used **only** to unwrap and re-wrap data keys during a master-key rotation; never used for normal encrypt/decrypt. | ✓ | Unset |
+| `CREDENTIAL_VAULT_KEY_PREVIOUS_ID` | Non-secret identifier of the previous master-key generation. Must match the generation already recorded on the wrapped data keys so the re-wrap run can select and unwrap them; when unset it assumes the `<CREDENTIAL_VAULT_KEY_ID>-previous` convention. | | Derived from the active identifier |
+| `SECRET_ROTATION_BATCH_SIZE` | Records processed per batch during data-key re-encryption and data-key re-wrap. Affects throughput and transaction size only — never correctness or resumability. | | A conservative built-in batch size (200) |
+| `SECRET_BACKFILL_BATCH_SIZE` | Records processed per batch during legacy/plaintext conversion. Same semantics as the rotation batch size. | | A conservative built-in batch size (200) |
+
+Key-custody requirements (in words, no value prescribed):
+
+- The master key must be a full-length, high-entropy, machine-generated value; a human-memorable phrase, a truncated key, or a published default is rejected in production.
+- Supply it through the deployment secret store (Kubernetes Secret or the Compose operator-held environment file) — never in the database, a backup, a container image, a committed values file, a repository file, or a log.
+- The **identical** key, key identifier, and (during rotation) previous-key value must be present on **every Control Center replica**. A replica with a different key fails every unwrap it serves and presents as an intermittent, load-balancer-dependent outage.
+- Keep the key identifier recorded alongside every database backup and retain retired key material for as long as a backup may be restored.
 
 ---
 

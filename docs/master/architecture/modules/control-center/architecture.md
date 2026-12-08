@@ -50,7 +50,9 @@ flowchart LR
 | **Certificate authority** | Issues and renews agent-instance and service certificates for Agent Runtime and Communication Hub | [Certificate Management](../../security/certificate-management.md) |
 | **Authentication & tenant context** | Tenant resolution plus the three-tier auth pipeline, with JWT validation bound to the resolved tenant | this page |
 | **Permission resolution** | Role permissions intersected with agent-type visibility, resolved identically from certificate, API key, or user token | [API Key Security](../../security/api-key-security.md) |
-| **Token health & refresh** | On-demand token refresh and token-health signal for identities and sessions | [Token Refresh](../token-refresh.md) |
+| **Token health & refresh** | On-demand token refresh and token-health signal for identities and sessions; built-in (token-free) identities are not applicable | [Token Refresh](../token-refresh.md) |
+| **Credential vault & key custody** | Sole crypto holder: tenant- and record-bound envelopes, wrapped tenant data keys, rotation, protection audit, startup key validation | this page, *Credential Vault & Key Custody* |
+| **Licensing & tier defaults** | Per-tier default limit sets, licence seeding on tenant creation, and effective-limit resolution (override → tier default) | [Multi-Tenancy](../multi-tenancy.md) |
 | **Internal data plane** | Certificate-gated routers with per-caller allowlists for Communication Hub and Agent Runtime | this page, *Core Platform Services* |
 
 ## Module Pages
@@ -128,6 +130,69 @@ flowchart LR
     TOPO --> DB
     TERM --> CH
     CTX --> CH
+```
+
+## Credential Vault, Key Custody & Rotation
+
+Every credential-bearing location — MCP OAuth client secrets and session credentials, model and decision-provider API keys, identity-provider client secrets, identity tokens, notification channel properties — is stored as a **tenant- and record-bound envelope**. Control Center is the only component that holds key material or performs crypto; Agent Runtime and Communication Hub never decrypt. The vault interface keeps its existing call shape for every consumer (MCP proxy, tool sync, OAuth refresh, model binding, config and identity services, token refresh, permission resolution, notifications, certificate authority, API routers); what changed is that tenant scope is mandatory and resolves from the request or the signed internal tenant context.
+
+| Service | Responsibility |
+|---|---|
+| **Key & envelope service** | Loads the operator-held root key at startup with its generation identifier, unwraps the calling tenant's data key, encrypts/decrypts with an authenticated binding, and owns the envelope contract (format version · tenant · key generation) |
+| **Tenant key store** | Per-tenant **wrapped** data keys with lifecycle state and generation, plus a platform scope for rows with no tenant assignment; the root key never enters the database |
+| **Rotation & backfill** | Root-key rotation re-wraps tenant data keys without touching data; tenant data-key rotation re-encrypts that tenant's envelopes in resumable batches; legacy-format values upgrade on read/write |
+| **Protection audit** | Classifies every secret-bearing value as protected, legacy-format, or plaintext-suspect and scans address fields for embedded credentials — counts and locations only, never a value |
+| **API response layer** | Every secret-bearing response converges on the configured / not-configured indicator; a newly supplied or rotated secret is never echoed |
+
+```mermaid
+flowchart TB
+    KEK["Operator-held root key<br/>outside the database"]
+    subgraph CC["Control Center"]
+        KS["Key & envelope service<br/>unwrap · encrypt · decrypt"]
+        TKS[("Tenant key store<br/>wrapped data keys")]
+        ROT["Rotation & backfill"]
+        AUD["Protection audit"]
+        CON["Call-time consumers<br/>MCP proxy · model · tokens · channels"]
+        API["API response layer<br/>configured indicators"]
+    end
+    SEC[("Secret-bearing tables<br/>envelopes only")]
+    AR["Agent Runtime<br/>no keys"]
+    CH["Communication Hub<br/>no keys"]
+    TGT["External systems<br/>MCP · model · IdP · channel"]
+
+    KEK -->|"startup validation + load"| KS
+    KS <-->|"wrap / unwrap"| TKS
+    ROT -->|"re-wrap · re-encrypt"| KS
+    AUD -->|"classify in place"| SEC
+    KS <-->|"envelope read / write"| SEC
+    SEC -->|"indicator only"| API
+    CON -->|"decrypt at call time"| KS
+    CON -->|"resolved credential, one call"| TGT
+    AR -->|"tool call · no credential"| CH
+    CH -->|"signed internal call"| CON
+```
+
+### Startup Key Validation
+
+Before serving traffic, Control Center validates the external root key: an absent, known-placeholder, or insufficient-strength key is a **hard refusal to boot in production** with an actionable message, and an explicit warning elsewhere. A key-store or root-key load failure is a startup failure, not a degraded mode — secrets are never served unprotected to compensate.
+
+### Tenant-Scoped Key Resolution & Adoption
+
+Tenant scope is mandatory on every vault call and resolves from the resolved request or the signed internal tenant context; no caller can encrypt or decrypt outside a tenant scope. When a tenant is created and legacy rows are adopted, adopted secrets are **re-protected for the adopting tenant** with a new key generation and authenticated binding, so adopted integrations keep working and become tenant-bound instead of carrying an old binding forward. An unwrap failure — or a binding mismatch from another tenant, field, or record — fails closed with an attributable error and a recorded security event; there is no fallback to another tenant's key, and a mixed estate (legacy-format rows still readable) is a normal, non-erroring state.
+
+## Licensing & Tier Defaults
+
+Plan limits are data, not constants. Each commercial tier (free / team / enterprise) carries one editable default set covering the four governed dimensions — users, agent types, monthly executions, and built-in agent identities — with a built-in fallback when a tier row is missing. Resolution is **tenant licence override → tier default**. Provisioning seeds a new tenant with an explicit, editable licence derived from its tier, so no tenant starts unlicensed; editing a tier default affects tenants created afterwards and any dimension a licence does not override, and never rewrites an explicit tenant value. Licence history keeps supersede semantics (a new licence deactivates the previous active row), and every limit is enforced only here.
+
+```mermaid
+flowchart LR
+    ADM["Platform console<br/>edit defaults + overrides"] --> TD[("Tier default limit sets<br/>free · team · enterprise")]
+    TD --> PROV["Tenant provisioning<br/>seeds licence from tier"]
+    PROV --> LIC[("Tenant licence<br/>explicit override")]
+    ADM --> LIC
+    LIC --> RES["Effective-limit resolution<br/>override → tier default"]
+    TD --> RES
+    RES --> Q["Quota gates<br/>users · agent types · built-in identities · executions"]
 ```
 
 ## Data Management and Observability
@@ -224,14 +289,14 @@ flowchart TD
 
 - Full CRUD for identity provider configurations in the `identity_provider_configs` table
 - Validates OIDC Discovery endpoints (issuer reachability, `.well-known/openid-configuration` fetch)
-- Encrypts client secrets at rest
+- Stores client secrets as tenant-bound protected envelopes; reads decrypt through the credential vault, and the configuration response exposes only a configured indicator
 - Supports provider type enumeration: `user` and `agent`
-- Each provider entry: issuer URL, client ID, encrypted client secret, scopes, claims mapping
+- Each provider entry: issuer URL, client ID, protected client secret, scopes, claims mapping
 - Replaces the legacy static `config/identity.yaml` approach; DB is the source of truth
 
 ## System Config API — Identity Provider Endpoints
 
-JWT-protected endpoints for managing identity provider configurations, super admin settings, and OIDC connectivity testing. All provider configuration is stored in the database and loaded at startup by the OIDC Provider Registry. Client secrets are encrypted at rest via AES-256-GCM.
+JWT-protected endpoints for managing identity provider configurations, super admin settings, and OIDC connectivity testing. All provider configuration is stored in the database and loaded at startup by the OIDC Provider Registry. Client secrets are stored as tenant-bound protected envelopes and never returned.
 
 ## API Key Management Service
 

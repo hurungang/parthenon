@@ -7,10 +7,10 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.credential_vault import get_vault
 from app.core.ssl_context import get_ssl_context
 from app.db.models.mcp_hub import McpServer, McpSession, McpSessionAuthType, McpTool
 from app.services.mcp.oauth_refresh import OAuthRefreshService
+from app.services.mcp.oauth_secret import decrypt_session_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,13 @@ class McpProxyEngine:
         )
 
         # Prepare headers with decrypted credentials (or passthrough JWT)
-        headers = self._build_auth_headers(mcp_session, agent_jwt=agent_jwt, user_jwt=user_jwt)
+        headers = await self._build_auth_headers(
+            mcp_session,
+            db,
+            tenant_id=tool.server.tenant_id,
+            agent_jwt=agent_jwt,
+            user_jwt=user_jwt,
+        )
         
         # Add MCP session ID to headers
         logger.debug(
@@ -221,12 +227,24 @@ class McpProxyEngine:
             raise McpProxyError(f"No active session found for server {server_id}")
         return session
 
-    def _build_auth_headers(self, session: McpSession, agent_jwt: str | None = None, user_jwt: str | None = None) -> dict[str, str]:
+    async def _build_auth_headers(
+        self,
+        session: McpSession,
+        db: AsyncSession,
+        tenant_id: Any = None,
+        agent_jwt: str | None = None,
+        user_jwt: str | None = None,
+    ) -> dict[str, str]:
         """Build auth headers by decrypting session credentials.
         
         For passthrough sessions, injects agent_jwt directly as Bearer token
         without touching encrypted_credentials. Also forwards user_jwt as
         X-User-Identity header for dual-identity passthrough.
+
+        Non-passthrough credentials are decrypted through the tenant-bound
+        façade bound to ``(owning server tenant, mcp_sessions,
+        encrypted_credentials, session.id)`` — legacy single-key values stay
+        readable during rollout.
         """
         headers: dict[str, str] = {"Content-Type": "application/json"}
 
@@ -249,8 +267,12 @@ class McpProxyEngine:
             return headers
 
         try:
-            vault = get_vault()
-            creds_json = vault.decrypt(session.encrypted_credentials)
+            creds_json = await decrypt_session_credentials(
+                session.id,
+                session.encrypted_credentials,
+                tenant_id,
+                db,
+            )
             creds: dict[str, Any] = json.loads(creds_json)
         except Exception as exc:
             logger.error("Failed to decrypt credentials for session %s", session.id)

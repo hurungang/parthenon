@@ -271,3 +271,41 @@ Every result surface renders from the **envelope + declared result type**; one r
 - `e2e/tests/unified-io-contract.spec.ts` — data type editor, contract form, conversational exception, structured launch, envelope rendering, failure envelope
 - `e2e/tests/unified-io-contract.real-backend.spec.ts` — unmocked canonical definition round-trip against the real database
 - Regression: `e2e/tests/data-types-crud.spec.ts`, `e2e/tests/agent-outputs-query.spec.ts`, `e2e/tests/typed-execution-flow.spec.ts`, `e2e/tests/results.spec.ts`
+
+---
+
+## Agent-Type Write Path — Decision Tools & Identity Kind (2026-12)
+
+Two changes add cases to the agent-type create/update surface. Neither changes the execution loop; both change
+what a save accepts and what an edit invalidates.
+
+### decision-tool-contract
+
+- A skill-bound decision tool resolves into the authored plan as `decision____<name>` with its generated
+  description, and into the topology as a decision-tool node.
+- A `tool_call` step naming a real decision tool is preserved by plan authoring; a fabricated tool name degrades
+  to a generic processing step instead of being dropped silently.
+- Creating, editing or deleting a decision tool stamps `config_changed_at` on every agent that reaches it
+  (skill binding, role grant, SOP step); editing a data type the tool consumes stamps through the tool. A ready
+  optimized plan and its compiled scripts stop being served after stamping.
+- Unrelated agent types are not stamped.
+
+**Test files (verified present):** `backend/tests/unit/services/test_plan_generation_service.py`,
+`backend/tests/unit/services/test_config_change_service.py`, `backend/tests/integration/test_decision_tool_full_journey.py`.
+
+### builtin-agent-identities
+
+- The identity picker offers both identity kinds and shows the kind; a deprovisioned identity is absent/disabled
+  and cannot be newly bound.
+- Saving an agent type with a built-in identity bound to a role/skill that reaches a per-identity-credential
+  server is refused with a structured banner naming the server, the requirement and the remedies; no agent type
+  row is written and the banner clears on identity change.
+- Binding a provider-backed identity with the same configuration saves normally; the assistant-managed write
+  path returns the same structured refusal.
+
+Full identity coverage lives in [`agent-identity-test-plan.md`](agent-identity-test-plan.md).
+
+**Test files (verified present):** `backend/tests/services/test_credential_requirement_guard.py`,
+`backend/tests/api/test_agent_type_bindings_api.py`,
+`backend/tests/integration/test_agent_type_rest_create_guardrails.py`,
+`frontend/src/__tests__/AgentTypeForm.test.tsx`, `frontend/src/__tests__/AgentTypeSaveErrorAlert.test.tsx`.

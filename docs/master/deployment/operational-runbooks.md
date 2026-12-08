@@ -380,3 +380,35 @@ Use this runbook whenever conversational work was in flight during a restart, cr
 - No sustained `Activity upsert failed`, `Activity hydration failed`, or resume-relay 401/502 lines in `communication-hub.log` (a 401 means the internal allowlist or signed tenant headers regressed).
 - `CONVERSATION_TURN_CHECKPOINT_MAX_BYTES` is the same value on Control Center and Communication Hub.
 - On a multi-instance AR fleet, scale to two instances and verify a pause created on one can be answered while the other serves the resume.
+
+## 13. Tenant Secret Protection — Provision, Validate, Rotate, Audit
+
+Use this runbook for the external master key and tenant-bound secret envelopes. All commands run against Control Center with the production key loaded; they print counts, locations and key generations only — never a secret value.
+
+### Provision and validate
+
+1. Store the master key and its identifier in the deployment secret store, projected identically to every Control Center replica, and set `ENVIRONMENT=production`.
+2. Start Control Center and confirm the startup key validation passed (no placeholder warning, no refusal). A refusal is the intended fail-closed signal, not an outage to work around.
+3. Confirm the data-plane boundary: Agent Runtime and Communication Hub manifests carry no key variable and hold no key material.
+4. Run `secrets-rotation-status` to confirm exactly one active data key per tenant scope plus one platform scope, with no duplicate active keys.
+
+### Audit and backfill
+
+1. Run `secrets-audit` (read-only) and classify every registered location as envelope / legacy / plaintext-suspect / hashed / unreadable. It also flags credential-bearing base addresses.
+2. Run `secrets-backfill --dry-run` and confirm the classification matches the audit and no stored value changed.
+3. Run `secrets-backfill` for real. It is resumable and idempotent, commits per batch, and supports a batch size, a location filter, and a resume cursor; tune the default with `SECRET_BACKFILL_BATCH_SIZE`. Normal traffic continues during the run.
+4. Repeat until a fresh `secrets-audit` reports every location protected and exits successfully.
+
+### Rotation (no maintenance window)
+
+1. Populate the previous-key slot and identifier on **all** replicas and restart them **before** starting a re-wrap, so no replica can read only one generation.
+2. Run `secrets-rotate-kek` (dry-run first) for a master-key re-wrap, or `secrets-rotate-tenant` with a tenant scope for a data-key rotation; both support resume and are interruptible.
+3. Reads keep succeeding throughout — rotation never requires a maintenance window. Confirm with `secrets-rotation-status` and by re-running the functional canaries (MCP tool call, model call, OIDC sign-in, token refresh, notification delivery).
+4. Rotation runs are audited as `secret_rotation` events naming the operation, scope, key versions and counts only.
+5. Retire the previous-key variable only after the run completes and all replicas have been restarted on the new generation.
+
+### Incident guidance
+
+- Sustained unwrap/AAD failures after a deploy: check key configuration and replica consistency first; per-tenant clusters point at key scope or a restore mismatch.
+- Key loss is unrecoverable by design — restore from custody before any other action; never substitute a placeholder or disable validation.
+- See [rollback-change-specific.md](rollback-change-specific.md) Change-Specific Rollback: Tenant Secret Encryption for the phase-dependent rollback path.

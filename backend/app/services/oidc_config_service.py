@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.credential_vault import get_vault
+from app.core.secret_registry import build_secret_context
 from app.core.ssl_context import get_ssl_context
 from app.db.models.identity_provider_config import IdentityProviderConfig
 from app.db.models.identity_provider_config_audit import IdentityProviderConfigAudit
@@ -26,6 +27,16 @@ logger = logging.getLogger(__name__)
 
 _VALID_SCOPES = {"user", "agent"}
 _VALID_PROVIDER_TYPES = {"oidc_generic", "keycloak", "azure_entraid"}
+
+
+def _client_secret_context(config_id: uuid.UUID, tenant_id: uuid.UUID | None):
+    """AAD context for ``identity_provider_configs.encrypted_client_secret``."""
+    return build_secret_context(
+        "identity_provider_configs",
+        "encrypted_client_secret",
+        config_id,
+        tenant_id,
+    )
 
 
 class OIDCConfigError(Exception):
@@ -242,12 +253,17 @@ class OIDCConfigService:
         await _validate_oidc_discovery(issuer_url)
 
         # Encrypt client secret
+        config_id = uuid.uuid4()
         encrypted_secret: Optional[str] = None
         if client_secret:
-            encrypted_secret = get_vault().encrypt(client_secret)
+            encrypted_secret = await get_vault().encrypt_scoped(
+                client_secret,
+                _client_secret_context(config_id, tenant_id),
+                db,
+            )
 
         config = IdentityProviderConfig(
-            id=uuid.uuid4(),
+            id=config_id,
             tenant_id=tenant_id,
             provider_scope=provider_scope,
             provider_type=provider_type,
@@ -366,7 +382,11 @@ class OIDCConfigService:
             config.client_id = client_id
         if client_secret is not None:
             changed.append("encrypted_client_secret")
-            config.encrypted_client_secret = get_vault().encrypt(client_secret)
+            config.encrypted_client_secret = await get_vault().encrypt_scoped(
+                client_secret,
+                _client_secret_context(config.id, config.tenant_id),
+                db,
+            )
         if scope == "agent":
             # Agent scope never uses ui_client_id — ignore any value passed.
             pass
@@ -622,20 +642,39 @@ class OIDCConfigService:
 
     @staticmethod
     def mask_secret(value: Optional[str]) -> Optional[str]:
-        """Return a masked version of an encrypted secret for listing.
+        """Deprecated: return the configured indicator value only.
 
-        For display: shows the last 4 characters of the base64 encoding.
+        Credential responses no longer echo any part of the stored ciphertext
+        (the last characters of a ciphertext are still secret material). Call
+        sites should use :func:`app.core.api_masking.configured_indicator`.
+        Kept as a compatibility shim that never discloses ciphertext.
         """
         if not value:
             return None
-        return f"****{value[-4:]}" if len(value) > 4 else "****"
+        return "****"
 
     @staticmethod
-    def decrypt_secret(encrypted: Optional[str]) -> Optional[str]:
-        """Decrypt an encrypted client secret. Returns ``None`` if input is ``None``."""
+    async def decrypt_secret(
+        encrypted: Optional[str],
+        *,
+        record_id: uuid.UUID,
+        tenant_id: uuid.UUID | None,
+        db: AsyncSession,
+    ) -> Optional[str]:
+        """Decrypt a stored client secret for its owning provider record.
+
+        Control Center only: the context is bound to
+        ``(tenant/platform, identity_provider_configs, encrypted_client_secret,
+        record id)``. Returns ``None`` for an empty value. The plaintext must
+        never be returned to an API caller.
+        """
         if not encrypted:
             return None
-        return get_vault().decrypt(encrypted)
+        return await get_vault().decrypt_scoped(
+            encrypted,
+            _client_secret_context(record_id, tenant_id),
+            db,
+        )
 
 
 # ── Module-level helpers ───────────────────────────────────────────────────
@@ -821,16 +860,18 @@ def _config_diff_fields(
     _old: Optional[IdentityProviderConfig],
     new: IdentityProviderConfig,
 ) -> dict:
-    """Build a snapshot of the config fields (masking sensitive values)."""
+    """Build a snapshot of the config fields (no secret material).
+
+    The client secret is represented only as a configured indicator — never
+    a masked ciphertext fragment, which is still credential material.
+    """
     return {
         "provider_scope": new.provider_scope,
         "provider_type": new.provider_type,
         "display_name": new.display_name,
         "issuer_url": new.issuer_url,
         "client_id": new.client_id,
-        "encrypted_client_secret": OIDCConfigService.mask_secret(
-            new.encrypted_client_secret
-        ),
+        "client_secret_configured": bool(new.encrypted_client_secret),
         "scopes": new.scopes,
         "claim_mappings": new.claim_mappings,
         "is_enabled": new.is_enabled,

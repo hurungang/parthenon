@@ -70,7 +70,7 @@ The Agent Session Queue dispatches the session to the Agent Runtime. Before any 
 
 1. Validates that the agent identity is explicitly assigned to the agent role (queries `agent_role_identities`).
 2. Calls the Agent Permission Manager to evaluate the role's SOP and Skill assignments and resolve the complete allowed tool set.
-3. Calls the Model Config Service to resolve the provider endpoint and encrypted credentials matching the agent type's `model_id` via the `enabled_models` lookup.
+3. Calls the Model Config Service to resolve the provider endpoint and the call-scoped credential material matching the agent type's `model_id` via the `enabled_models` lookup. Decryption happens inside Control Center; nothing is stored in Agent Runtime.
 4. Receives the run's **resolved I/O contract** as a read-only snapshot: the declared result type, the input contract and the output contract from the data type registry, all resolved in Control Center. The snapshot is not re-resolved mid-run, so a data type edited during execution is evaluated consistently for that run.
 
 Structured input is validated against the input contract **before** dispatch — invalid input is rejected with field-level errors and no run starts.

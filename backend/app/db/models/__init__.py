@@ -68,7 +68,6 @@ from app.db.models.decision_tools import (  # noqa: F401
     DecisionQuestionType,
     DecisionTool,
     DecisionToolQuestion,
-    DecisionToolStatus,
 )
 from app.db.models.agent_api_key import (  # noqa: F401
     AgentApiKey,
@@ -174,9 +173,20 @@ from app.db.models.tenant_license import (  # noqa: F401
     LicenseTier,
     TenantLicense,
 )
+from app.db.models.license_tier_default import LicenseTierDefault  # noqa: F401
 from app.db.models.tenant_quota_usage import (  # noqa: F401
     QuotaType,
     TenantQuotaUsage,
+)
+from app.db.models.tenant_data_key import (  # noqa: F401
+    TenantDataKey,
+    TenantDataKeyScope,
+    TenantDataKeyStatus,
+)
+from app.db.models.key_rotation_run import (  # noqa: F401
+    KeyRotationRun,
+    KeyRotationScope,
+    KeyRotationStatus,
 )
 
 # Software 3.0 Agent Framework — script registry and compiled execution models

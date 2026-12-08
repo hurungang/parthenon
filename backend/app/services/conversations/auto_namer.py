@@ -106,6 +106,7 @@ class SessionAutoNamer:
                 model_config=model_config,
                 messages=prompt_messages,
                 max_tokens=32,
+                db=db,
             )
 
             raw_title = ModelBindingLayer.extract_text(response, model_config.provider_type).strip()

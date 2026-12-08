@@ -1,4 +1,4 @@
-"""Tenant Quota Service — effective limits + the three quota checks.
+"""Tenant Quota Service — effective limits + the governed quota checks.
 
 Resolves the limits a tenant is governed by (active license, else the
 free-tier defaults owned by :class:`TenantLicensingService`) and
@@ -6,6 +6,9 @@ evaluates:
 
 - **users** — live count of ACTIVE memberships (never counter rows);
 - **agent_types** — live count of tenant agent-type records;
+- **builtin_agent_identities** — live count of tenant ``built_in`` agent
+  identities across ALL statuses (retirement keeps the slot, deletion
+  releases it — never counter rows);
 - **monthly_executions** — maintained via ``TenantQuotaUsage``: one
   calendar-month bucket per tenant, get-or-created and incremented once
   per ACCEPTED execution at the Control Center enforcement point.  A new
@@ -34,7 +37,7 @@ from typing import Literal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models.agents import AgentType
+from app.db.models.agents import AgentIdentity, AgentIdentityKind, AgentType
 from app.db.models.tenant_audit_event import (
     TenantAuditActorType,
     TenantAuditEventType,
@@ -57,7 +60,19 @@ from app.services.tenancy.tenant_audit_service import TenantAuditService
 
 logger = logging.getLogger(__name__)
 
-QuotaTypeLiteralAlias = Literal["users", "agent_types", "monthly_executions"]
+QuotaTypeLiteralAlias = Literal[
+    "users", "agent_types", "monthly_executions", "builtin_agent_identities"
+]
+
+#: Upgrade-path message specific to the built-in identity dimension: raises
+#: the entitlement AND points at the provider route (connecting the tenant's
+#: own identity provider unlocks provider-backed identities without raising
+#: the built-in cap).
+BUILTIN_IDENTITY_UPGRADE_PATH = (
+    "Upgrade your plan (contact your platform administrator) to raise this "
+    "limit, or connect your organization's own identity provider and use "
+    "provider-backed agent identities instead of built-in ones."
+)
 
 
 class QuotaExceededError(Exception):
@@ -92,7 +107,7 @@ def _current_period_start() -> date:
 
 
 class TenantQuotaService:
-    """Evaluates the three quotas against a tenant's effective limits."""
+    """Evaluates the governed quotas against a tenant's effective limits."""
 
     def __init__(
         self,
@@ -125,6 +140,25 @@ class TenantQuotaService:
         )
         return int(result.scalar() or 0)
 
+    async def count_builtin_identities(
+        self, db: AsyncSession, tenant_id: uuid.UUID
+    ) -> int:
+        """Live count of the tenant's ``built_in`` agent identities.
+
+        Counts ALL statuses: retirement retains the slot (the row is still a
+        built-in identity), while deletion removes the row and thus releases
+        the slot immediately — no counter maintenance.
+        """
+        result = await db.execute(
+            select(func.count())
+            .select_from(AgentIdentity)
+            .where(
+                AgentIdentity.tenant_id == tenant_id,
+                AgentIdentity.identity_kind == AgentIdentityKind.built_in,
+            )
+        )
+        return int(result.scalar() or 0)
+
     async def get_monthly_executions(
         self, db: AsyncSession, tenant_id: uuid.UUID
     ) -> int:
@@ -142,9 +176,13 @@ class TenantQuotaService:
             "max_users": limits.max_users,
             "max_agent_types": limits.max_agent_types,
             "monthly_agent_executions": limits.monthly_agent_executions,
+            "max_builtin_agent_identities": limits.max_builtin_agent_identities,
             "users": await self.count_active_users(db, tenant_id),
             "agent_types": await self.count_agent_types(db, tenant_id),
             "executions_this_month": await self.get_monthly_executions(db, tenant_id),
+            "builtin_agent_identities": await self.count_builtin_identities(
+                db, tenant_id
+            ),
         }
 
     # ── Checks (structured result — never raise) ─────────────────────────────
@@ -203,6 +241,33 @@ class TenantQuotaService:
             allowed=True, used=used, limit=limits.monthly_agent_executions
         )
 
+    async def check_builtin_agent_identities(
+        self, db: AsyncSession, tenant_id: uuid.UUID
+    ) -> QuotaCheckResult:
+        """Built-in identity quota: live count vs ``max_builtin_agent_identities``.
+
+        Inert (allowed) with the tenancy switch off. Reaching the limit
+        refuses creation with a built-in-specific upgrade path that also
+        names connecting the tenant's own identity provider.
+        """
+        if not await self._tenancy_enabled(db):
+            return QuotaCheckResult(allowed=True, used=0, limit=0)
+        limits = await self._licensing.get_effective_limits(db, tenant_id)
+        used = await self.count_builtin_identities(db, tenant_id)
+        limit = limits.max_builtin_agent_identities
+        if used >= limit:
+            return QuotaCheckResult(
+                allowed=False, used=used, limit=limit,
+                payload=self._payload(
+                    limits,
+                    "builtin_agent_identities",
+                    used,
+                    limit,
+                    upgrade_path=BUILTIN_IDENTITY_UPGRADE_PATH,
+                ),
+            )
+        return QuotaCheckResult(allowed=True, used=used, limit=limit)
+
     # ── Enforcement gates (raise QuotaExceededError on refusal) ──────────────
 
     async def ensure_users(self, db: AsyncSession, tenant_id: uuid.UUID) -> None:
@@ -217,6 +282,13 @@ class TenantQuotaService:
 
     async def ensure_executions(self, db: AsyncSession, tenant_id: uuid.UUID) -> None:
         result = await self.check_executions(db, tenant_id)
+        if not result.allowed:
+            await self._refuse(db, tenant_id, result)
+
+    async def ensure_builtin_agent_identities(
+        self, db: AsyncSession, tenant_id: uuid.UUID
+    ) -> None:
+        result = await self.check_builtin_agent_identities(db, tenant_id)
         if not result.allowed:
             await self._refuse(db, tenant_id, result)
 
@@ -308,13 +380,18 @@ class TenantQuotaService:
         quota_type: QuotaTypeLiteralAlias,
         used: int,
         limit: int,
+        *,
+        upgrade_path: str | None = None,
     ) -> QuotaBlockedPayload:
-        return QuotaBlockedPayload(
-            quota_type=quota_type,
-            tier=limits.tier.value,
-            limit=limit,
-            used=used,
-        )
+        kwargs: dict[str, object] = {
+            "quota_type": quota_type,
+            "tier": limits.tier.value,
+            "limit": limit,
+            "used": used,
+        }
+        if upgrade_path is not None:
+            kwargs["upgrade_path"] = upgrade_path
+        return QuotaBlockedPayload(**kwargs)  # type: ignore[arg-type]
 
 
 # ── Singleton ────────────────────────────────────────────────────────────────

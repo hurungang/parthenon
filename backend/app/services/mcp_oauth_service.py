@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import ssl
+import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 from uuid import UUID
@@ -24,6 +25,12 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.mcp_oauth import OAuthDiscoveryResult
+from app.core.log_redaction import redact_text
+from app.services.mcp.oauth_secret import (
+    encrypt_session_credentials,
+    protect_session_oauth_client_secret,
+    resolve_server_oauth_client_secret,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -397,7 +404,8 @@ async def register_dynamic_client(
             return (client_id, data.get("client_secret"))
 
         raise ValueError(
-            f"Dynamic client registration failed (HTTP {response.status_code}): {response.text}"
+            f"Dynamic client registration failed (HTTP {response.status_code}): "
+            f"{redact_text(response.text)}"
         )
 
 
@@ -455,11 +463,15 @@ async def initiate_oauth_flow(
             logger.debug(
                 "Using pre-configured oauth_config for server %s", server_id
             )
+            # The confidential secret lives in the protected column; a
+            # not-yet-backfilled row still carries it in the blob (read-only
+            # fallback). Never copy it back into the stored blob here.
+            client_secret = await resolve_server_oauth_client_secret(server, db)
             discovery_result = OAuthDiscoveryResult(
                 authorization_url=auth_url,
                 token_url=server.oauth_config.get("token_url", ""),
                 client_id=client_id,
-                client_secret=server.oauth_config.get("client_secret"),
+                client_secret=client_secret,
                 scope=server.oauth_config.get("scope"),
                 redirect_uri=server.oauth_config.get("redirect_uri", redirect_uri),
                 registration_endpoint=server.oauth_config.get("registration_endpoint"),
@@ -755,8 +767,11 @@ async def handle_oauth_callback(
     """
     import json
     from fastapi import HTTPException
-    from app.db.models.mcp_hub import McpSession, McpSessionAuthType
-    from app.core.credential_vault import get_vault
+    from app.db.models.mcp_hub import (
+        CredentialRequirement,
+        McpSession,
+        McpSessionAuthType,
+    )
 
     # ── 1. Validate state ──────────────────────────────────────────────────────
     state_data = mcp_oauth_states.get(state)
@@ -819,18 +834,24 @@ async def handle_oauth_callback(
                     "OAuth token exchange failed for server %s: HTTP %s — %s",
                     server_id_str,
                     response.status_code,
-                    response.text,
+                    redact_text(response.text),
                 )
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Token exchange failed: {response.text}",
+                    detail=f"Token exchange failed: {redact_text(response.text)}",
                 )
             tokens: dict = response.json()
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("OAuth token exchange error for server %s: %s", server_id_str, exc)
-        raise HTTPException(status_code=400, detail=f"Token exchange failed: {exc}")
+        logger.error(
+            "OAuth token exchange error for server %s: %s",
+            server_id_str,
+            redact_text(str(exc)),
+        )
+        raise HTTPException(
+            status_code=400, detail=f"Token exchange failed: {redact_text(str(exc))}"
+        )
 
     # Extract access token from response for immediate use
     access_token = tokens.get("access_token")
@@ -838,14 +859,74 @@ async def handle_oauth_callback(
         logger.error("OAuth token response missing access_token for server %s", server_id_str)
         raise HTTPException(status_code=400, detail="Token response missing access_token")
 
-    # ── 3. Encrypt credentials ─────────────────────────────────────────────────
-    vault = get_vault()
+    # ── 3. Resolve the server + target session BEFORE encrypting ───────────────
+    # The protection AAD binds each envelope to the owning row id, so the
+    # session id must be known before encryption (explicit id for a new row;
+    # the existing id for in-place re-authentication).
+    from app.db.models.mcp_hub import McpServer
+    from sqlalchemy import select
+
+    server_result = await db.execute(
+        select(McpServer).where(McpServer.id == UUID(server_id_str))
+    )
+    server = server_result.scalar_one_or_none()
+    if not server:
+        logger.warning("Server %s not found for OAuth callback — creating session without MCP init", server_id_str)
+
+    # Use user-provided name from state, or generate a default name
+    state_data = mcp_oauth_states.get(state, {})
+    user_provided_name = state_data.get("session_name")
+    user_provided_desc = state_data.get("session_description")
+    reauth_session_id_str = state_data.get("reauth_session_id")
+
+    # Re-authentication lookup: update an EXISTING session row in place. The
+    # tool-call reader resolves sessions by fixed IDs (role assignments in
+    # ``agent_role_mcp_sessions`` and the ``is_default`` flag), so creating a
+    # duplicate row leaves the stale, expired token in use even after a
+    # successful re-auth (FIX: re-auth token mismatch). The lookup joins the
+    # tenant-scoped McpServer parent so the choke point constrains it to the
+    # request's tenant — cross-tenant session IDs resolve to None here.
+    existing_session: McpSession | None = None
+    if reauth_session_id_str and server:
+        try:
+            reauth_id = UUID(reauth_session_id_str)
+        except (ValueError, TypeError):
+            reauth_id = None
+        if reauth_id:
+            existing_result = await db.execute(
+                select(McpSession)
+                .join(McpServer, McpServer.id == McpSession.server_id)
+                .where(
+                    McpSession.id == reauth_id,
+                    McpSession.server_id == UUID(server_id_str),
+                )
+            )
+            existing_session = existing_result.scalar_one_or_none()
+            if existing_session is None:
+                logger.warning(
+                    "Re-auth session %s not found for server %s — creating a new session",
+                    reauth_session_id_str, server_id_str,
+                )
+
+    target_session_id = (
+        existing_session.id if existing_session is not None else uuid.uuid4()
+    )
+    tenant_id = server.tenant_id if server else None
+
+    # ── 4. Encrypt credentials + protect the client secret ─────────────────────
     credentials_json = json.dumps({
         "access_token": access_token,
         "refresh_token": tokens.get("refresh_token"),
         "expires_in": tokens.get("expires_in"),
     })
-    encrypted_creds = vault.encrypt(credentials_json)
+    encrypted_creds = await encrypt_session_credentials(
+        target_session_id, credentials_json, tenant_id, db
+    )
+    protected_client_secret: str | None = None
+    if client_secret:
+        protected_client_secret = await protect_session_oauth_client_secret(
+            target_session_id, client_secret, tenant_id, db
+        )
 
     # Calculate token expiry timestamps
     now = datetime.now(tz=timezone.utc)
@@ -866,93 +947,51 @@ async def handle_oauth_callback(
         except (ValueError, TypeError):
             logger.warning("Invalid refresh_expires_in value: %s", refresh_expires_in)
     
-    # Store OAuth metadata for token refresh (need token_url and client credentials)
+    # Non-secret OAuth metadata only (token endpoint + client identifier).
+    # The confidential client secret lives in the protected column.
     oauth_metadata = {
         "token_url": token_url,
         "client_id": client_id,
     }
-    if client_secret:
-        oauth_metadata["client_secret"] = client_secret
 
-    # ── 4. Get server to initialize MCP session ────────────────────────────────
-    from app.db.models.mcp_hub import McpServer
-    from sqlalchemy import select
-    
-    server_result = await db.execute(select(McpServer).where(McpServer.id == UUID(server_id_str)))
-    server = server_result.scalar_one_or_none()
-    if not server:
-        logger.warning("Server %s not found for OAuth callback — creating session without MCP init", server_id_str)
-
-    # ── 5. Initialize MCP session with server and get session ID ───────────────
-    # Use user-provided name from state, or generate a default name
-    state_data = mcp_oauth_states.get(state, {})
-    user_provided_name = state_data.get("session_name")
-    user_provided_desc = state_data.get("session_description")
-    reauth_session_id_str = state_data.get("reauth_session_id")
-
-    # ── 5a. Re-authentication of an EXISTING session ───────────────────────────
-    # When the flow was started for a specific session, update THAT row in
-    # place.  The tool-call reader resolves sessions by fixed IDs (role
-    # assignments in ``agent_role_mcp_sessions`` and the ``is_default``
-    # flag), so creating a duplicate row leaves the stale, expired token
-    # in use even after a successful re-auth (FIX: re-auth token mismatch).
-    # The lookup joins the tenant-scoped McpServer parent so the choke
-    # point constrains it to the request's tenant — cross-tenant session
-    # IDs resolve to None here.
-    if reauth_session_id_str and server:
+    # ── 5. Update the existing row (re-auth) or create a new session ───────────
+    if existing_session is not None:
+        existing_session.encrypted_credentials = encrypted_creds
+        existing_session.oauth_expires_at = oauth_expires_at
+        existing_session.oauth_refresh_expires_at = oauth_refresh_expires_at
+        existing_session.oauth_metadata = oauth_metadata
+        if protected_client_secret is not None:
+            existing_session.encrypted_oauth_client_secret = protected_client_secret
+        existing_session.is_active = True
         try:
-            reauth_id = UUID(reauth_session_id_str)
-        except (ValueError, TypeError):
-            reauth_id = None
-        if reauth_id:
-            existing_result = await db.execute(
-                select(McpSession)
-                .join(McpServer, McpServer.id == McpSession.server_id)
-                .where(
-                    McpSession.id == reauth_id,
-                    McpSession.server_id == UUID(server_id_str),
-                )
+            existing_session.requires_reauth = False
+            existing_session.last_refresh_error = None
+        except Exception:
+            pass
+        try:
+            await db.flush()
+        except Exception as exc:
+            logger.error(
+                "Failed to update MCP session %s during re-auth: %s",
+                existing_session.id, exc,
             )
-            existing_session = existing_result.scalar_one_or_none()
-            if existing_session is not None:
-                existing_session.encrypted_credentials = encrypted_creds
-                existing_session.oauth_expires_at = oauth_expires_at
-                existing_session.oauth_refresh_expires_at = oauth_refresh_expires_at
-                existing_session.oauth_metadata = oauth_metadata
-                existing_session.is_active = True
-                try:
-                    existing_session.requires_reauth = False
-                    existing_session.last_refresh_error = None
-                except Exception:
-                    pass
-                try:
-                    await db.flush()
-                except Exception as exc:
-                    logger.error(
-                        "Failed to update MCP session %s during re-auth: %s",
-                        reauth_id, exc,
-                    )
-                    raise HTTPException(status_code=500, detail="Failed to update MCP session")
-                mcp_session_id = await _initialize_mcp_session(server.base_url, access_token)
-                # Re-initialize produced a fresh upstream MCP session ID
-                existing_session.identity_binding = {"mcp_session_id": mcp_session_id}
-                await db.flush()
-                await _sync_tools_best_effort(server, db, str(existing_session.id), server_id_str)
-                mcp_oauth_states.pop(state, None)
-                logger.info(
-                    "Re-authenticated existing MCP session %s for server %s (tokens updated in place)",
-                    existing_session.id, server_id_str,
-                )
-                return {
-                    "success": True,
-                    "session_id": str(existing_session.id),
-                    "message": "OAuth re-authentication successful",
-                    "tools_synced": {"added": 0, "updated": 0, "deactivated": 0},
-                }
-            logger.warning(
-                "Re-auth session %s not found for server %s — creating a new session",
-                reauth_session_id_str, server_id_str,
-            )
+            raise HTTPException(status_code=500, detail="Failed to update MCP session")
+        mcp_session_id = await _initialize_mcp_session(server.base_url, access_token)
+        # Re-initialize produced a fresh upstream MCP session ID
+        existing_session.identity_binding = {"mcp_session_id": mcp_session_id}
+        await db.flush()
+        await _sync_tools_best_effort(server, db, str(existing_session.id), server_id_str)
+        mcp_oauth_states.pop(state, None)
+        logger.info(
+            "Re-authenticated existing MCP session %s for server %s (tokens updated in place)",
+            existing_session.id, server_id_str,
+        )
+        return {
+            "success": True,
+            "session_id": str(existing_session.id),
+            "message": "OAuth re-authentication successful",
+            "tools_synced": {"added": 0, "updated": 0, "deactivated": 0},
+        }
 
     session_name = user_provided_name or f"OAuth Session {datetime.now(tz=timezone.utc).strftime('%Y-%m-%d %H:%M')}"
     session_description = user_provided_desc or "Created via OAuth flow"
@@ -971,11 +1010,18 @@ async def handle_oauth_callback(
     
     # ── 6. Create database session record ──────────────────────────────────────
     session = McpSession(
+        id=target_session_id,
         server_id=UUID(server_id_str),
         name=session_name,
         description=session_description,
         auth_type=McpSessionAuthType.oauth2,
+        # OAuth2 tokens are stored on the session and refreshed by the
+        # platform, so the credential is platform-held (it does not belong to
+        # the executing agent identity). A specific tool that needs the
+        # identity's own credential carries its own override.
+        credential_requirement=CredentialRequirement.platform_held,
         encrypted_credentials=encrypted_creds,
+        encrypted_oauth_client_secret=protected_client_secret,
         oauth_expires_at=oauth_expires_at,
         oauth_refresh_expires_at=oauth_refresh_expires_at,
         oauth_metadata=oauth_metadata,

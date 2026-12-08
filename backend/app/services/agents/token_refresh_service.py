@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.credential_vault import get_vault
+from app.core.secret_registry import build_secret_context
 from app.core.ssl_context import get_ssl_context
 from app.db.models.agent_security import TokenRefreshOutcome
 from app.db.models.agents import AgentIdentity, AgentIdentityStatus, AgentTokenStatus
@@ -30,6 +31,11 @@ logger = logging.getLogger(__name__)
 
 # How far in advance to refresh tokens (5 minutes)
 REFRESH_WINDOW_SECONDS = 300
+
+
+def _token_context(identity_id: uuid.UUID, tenant_id: uuid.UUID | None, column: str):
+    """AAD context for an agent_identities token column bound to the row."""
+    return build_secret_context("agent_identities", column, identity_id, tenant_id)
 
 
 def _now_utc() -> datetime:
@@ -131,7 +137,16 @@ async def _resolve_agent_refresh_config(
         client_secret: str | None = None
         if config.encrypted_client_secret:
             try:
-                client_secret = get_vault().decrypt(config.encrypted_client_secret)
+                client_secret = await get_vault().decrypt_scoped(
+                    config.encrypted_client_secret,
+                    build_secret_context(
+                        "identity_provider_configs",
+                        "encrypted_client_secret",
+                        config.id,
+                        config.tenant_id,
+                    ),
+                    db,
+                )
             except Exception:
                 logger.warning("Failed to decrypt agent provider client_secret; proceeding without")
         return token_url, client_id, client_secret
@@ -181,7 +196,11 @@ class TokenRefreshService:
 
         vault = get_vault()
         try:
-            refresh_token_plain = vault.decrypt(identity.refresh_token)
+            refresh_token_plain = await vault.decrypt_scoped(
+                identity.refresh_token,
+                _token_context(identity.id, identity.tenant_id, "refresh_token"),
+                db,
+            )
         except Exception as exc:
             raise TokenRefreshError(
                 f"Failed to decrypt refresh token for identity {identity_id}: {exc}"
@@ -232,9 +251,17 @@ class TokenRefreshService:
         expires_in: int = int(token_data.get("expires_in", 300))
         refresh_token_expires_at = _parse_refresh_token_expires_at(token_data)
 
-        identity.access_token = vault.encrypt(new_access_token)
+        identity.access_token = await vault.encrypt_scoped(
+            new_access_token,
+            _token_context(identity.id, identity.tenant_id, "access_token"),
+            db,
+        )
         if new_refresh_token:
-            identity.refresh_token = vault.encrypt(new_refresh_token)
+            identity.refresh_token = await vault.encrypt_scoped(
+                new_refresh_token,
+                _token_context(identity.id, identity.tenant_id, "refresh_token"),
+                db,
+            )
         identity.token_expires_at = datetime.fromtimestamp(
             datetime.now(timezone.utc).timestamp() + expires_in, tz=timezone.utc
         )

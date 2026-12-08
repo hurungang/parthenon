@@ -159,7 +159,9 @@ export function AgentDataPage() {
                       </TableCell>
                       <TableCell>
                         <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>
-                          {record.session_id?.slice(0, 12) ?? '—'}
+                          {record.session_id?.slice(0, 12)
+                            ?? record.conversation_session_id?.slice(0, 12)
+                            ?? '—'}
                         </Typography>
                       </TableCell>
                       <TableCell>

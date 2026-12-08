@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.agent_security import TokenRefreshOutcome
 from app.db.models.agents import (
     AgentIdentity,
+    AgentIdentityKind,
     AgentIdentityStatus,
     AgentIdentityType,
     AgentJob,
@@ -34,6 +35,7 @@ from app.services.token_health import (
     classify_session_health,
     compute_identity_state,
     compute_session_state,
+    is_token_bearing_identity,
     log_session_refresh,
     persist_identity_health_state,
     persist_session_health_state,
@@ -349,6 +351,20 @@ async def _seed_session(db_session, *, oauth_expires_at=None, oauth_refresh_expi
     return session
 
 
+async def _seed_builtin_identity(db_session, *, name="builtin-identity"):
+    """Seed a token-free ``built_in`` identity (no token fields at all)."""
+    identity = AgentIdentity(
+        id=uuid.uuid4(),
+        name=name,
+        identity_kind=AgentIdentityKind.built_in,
+        identity_type=AgentIdentityType.realm_user,
+        status=AgentIdentityStatus.active,
+    )
+    db_session.add(identity)
+    await db_session.flush()
+    return identity
+
+
 class TestPersistence:
     async def test_identity_success_propagates(self, db_session):
         identity = await _seed_identity(
@@ -652,3 +668,80 @@ class TestPreflightAutoRefresh:
 
         assert result.verdict == "blocked"
         assert "boom" in result.blocked[0]
+
+
+# ── Built-in identity exclusion (builtin-agent-identities, Phase 4) ───────────
+
+
+class TestBuiltInIdentityExclusion:
+    """A built_in identity is not applicable — never classified, listed,
+    preflighted or audited, and never persisted as ``unknown``."""
+
+    def test_predicate_and_classifier(self):
+        builtin = AgentIdentity(
+            id=uuid.uuid4(),
+            name="b",
+            identity_kind=AgentIdentityKind.built_in,
+            identity_type=AgentIdentityType.realm_user,
+        )
+        assert is_token_bearing_identity(builtin) is False
+        assert (
+            classify_identity_health(
+                token_expires_at=None,
+                refresh_token_expires_at=None,
+                token_status=None,
+                last_token_refresh_outcome=None,
+                identity_kind=AgentIdentityKind.built_in,
+                now=NOW,
+            )
+            is None
+        )
+
+    def test_provider_backed_predicate_true(self):
+        provider = AgentIdentity(
+            id=uuid.uuid4(),
+            name="p",
+            identity_kind=AgentIdentityKind.provider_backed,
+            identity_type=AgentIdentityType.realm_user,
+        )
+        assert is_token_bearing_identity(provider) is True
+
+    async def test_compute_and_persist_never_write_unknown(self, db_session):
+        identity = await _seed_builtin_identity(db_session)
+        assert compute_identity_state(identity) is None
+        state = persist_identity_health_state(
+            identity, refresh_outcome=TokenRefreshOutcome.success
+        )
+        await db_session.flush()
+        assert state is None
+        assert identity.token_health_state is None
+
+    async def test_identity_listing_skips_builtin(self, db_session):
+        await _seed_identity(db_session, name="provider", token_expires_at=NOW + timedelta(days=30))
+        await _seed_builtin_identity(db_session)
+        targets = await TokenHealthService(db_session).list_identity_states()
+        assert [target.name for target in targets] == ["provider"]
+
+    async def test_preflight_builtin_empty_targets_proceed_zero_audit_rows(
+        self, db_session
+    ):
+        from sqlalchemy import select
+
+        from app.db.models.token_health import TokenHealthCheck
+
+        identity = await _seed_builtin_identity(db_session)
+        agent_type, _ = await TestPreflight()._seed_agent_type(db_session, identity)
+        result = await TokenHealthService(db_session).run_preflight(agent_type.id)
+        assert result.verdict == "proceed"
+        assert result.targets == []
+        assert result.blocked == []
+        rows = (await db_session.execute(select(TokenHealthCheck))).scalars().all()
+        assert rows == []
+
+    async def test_preflight_expired_provider_still_blocked(self, db_session):
+        identity = await _seed_identity(db_session, token_expires_at=NOW - timedelta(hours=1))
+        agent_type, _ = await TestPreflight()._seed_agent_type(db_session, identity)
+        result = await TokenHealthService(db_session).run_preflight(agent_type.id)
+        assert result.verdict == "blocked"
+        assert len(result.targets) == 1
+

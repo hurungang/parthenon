@@ -20,7 +20,9 @@ from datetime import datetime, timezone
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.log_redaction import redact_text
 from app.core.credential_vault import get_vault
+from app.core.secret_registry import build_secret_context
 from app.db.models.agent_api_key import AgentApiKey, ApiKeyStatus, ApiKeyUsageAction, ApiKeyUsageLog
 from app.db.models.agents import AgentIdentity, AgentRole
 from app.services.agents.permission_manager import get_shared_permission_manager
@@ -168,9 +170,18 @@ async def resolve_identity_token(
 
     vault = get_vault()
     try:
-        return vault.decrypt(identity.access_token)
+        return await vault.decrypt_scoped(
+            identity.access_token,
+            build_secret_context(
+                "agent_identities",
+                "access_token",
+                identity.id,
+                identity.tenant_id,
+            ),
+            db,
+        )
     except Exception as exc:
-        logger.error("Failed to decrypt access token for identity %s: %s", identity.id, exc)
+        logger.error("Failed to decrypt access token for identity %s: %s", identity.id, redact_text(str(exc)))
         raise ValueError(f"Token decryption failed: {exc}")
 
 

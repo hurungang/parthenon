@@ -32,6 +32,16 @@ There is no "Run with optimization" run mode: a normal Run always executes the a
 | Consumption | `AgentRuntimeLoader` injects the plan into the running agent's system context; graceful degradation when absent |
 | Contracts in plans | Authored plans record each step's declared input/output contract and each hand-off's declared result type inside the existing `plan_steps` JSON; older plans without them still load and resolve at read time (no new entity or column) |
 
+**Plan context includes decision tools.** `_resolve_graph` resolves each skill's non-MCP bindings through `resolve_virtual_tool_id` (tenant-scoped) and adds `decision____<name>` with the generated description to the plan tool list, so the authoring prompt, the step-type hard rule and the topology can reference decision tools.
+
+**Decision-tool edits expire plans.** Creating, editing or deleting a decision tool stamps `config_changed_at` on every agent that reaches it — directly bound skill, role grant, or SOP step (direct or role-bound). Editing a data type that a decision tool consumes does the same through the tool. Stamping flips plan staleness and stops serving an optimized plan; regeneration stays explicit.
+
+| Write path | Fan-out |
+|---|---|
+| Decision-tool create/update/delete | `agent_ids_for_decision_tool` |
+| Data-type update | `agent_ids_for_data_type` (now reaches decision-tool consumers) |
+| Skill update | `agent_ids_for_skill` extended to include SOP-step reachability |
+
 ---
 
 ## Optimize action and gate
@@ -197,7 +207,7 @@ Tenant setting `optimizer_model_id` (session tenant; root when tenancy is off). 
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `PlanGenerationService` / `_invoke_llm` / `_enforce_step_types` / `_parse_plan_steps` | class / methods | Explicit base-plan authoring with the authoring model; step typing; preserved last success | `backend/app/services/agents/plan_generation_service.py` |
+| `PlanGenerationService` / `_invoke_llm` / `_enforce_step_types` / `_parse_plan_steps` / `_resolve_graph` | class / methods | Explicit base-plan authoring with the authoring model; step typing; preserved last success; decision tools resolved through their virtual id into the plan tool list | `backend/app/services/agents/plan_generation_service.py` |
 | `TopologyBuilderService` | class | Binding-filtered graph → deterministic topology | `backend/app/services/agents/topology_builder_service.py` |
 | `AgentRuntimeLoader` | class | Injects the saved plan into the agent's context | `backend/app/services/agents/runtime_loader.py` |
 | `AuthoringModelState` / `AuthoringModel` / `AuthoringModelNotConfigured` | types / exception | Authoring-model state, resolution and reason codes | `backend/app/services/agents/workflow_generation_settings.py` |
@@ -205,6 +215,7 @@ Tenant setting `optimizer_model_id` (session tenant; root when tenancy is off). 
 | `get_workflow_generation_model_id` / `set_workflow_generation_model_id` / `adopt_legacy_app_yaml_value` | functions | Tenant setting read/write and one-time legacy adoption | `backend/app/services/agents/workflow_generation_settings.py` |
 | `OptimizedPlanService` / `mark_requires_fix` / `_append_feedback_entry` / `add_feedback` / `retire_optimized_plan` | class / methods | Plan persistence, requires-fix marking, feedback sources, retire; persists already-validated steps including normalised contracts and per-hand-off declared types | `backend/app/services/agents/optimized_plan_service.py` |
 | `ScriptRegistryService.record_fallback` / `_flag_optimized_plan_for_fallback` / `_resolve_optimized_artifact_plan` / `get_fresh_optimized_plan` | methods | Fallback attribution and serving predicate | `backend/app/services/script_registry/service.py` |
+| `AgentConfigChangeService.agent_ids_for_decision_tool` / `agent_ids_for_skill` / `agent_ids_for_data_type` / `mark_decision_tool_changed` | methods | Plan-expiry fan-out for decision-tool and data-type edits (skill, role-grant and SOP-step reachability) | `backend/app/services/agents/config_change_service.py` |
 | `OPTIMIZE_AND_VERIFY_SLUG` / `OPTIMIZE_AND_VERIFY_COMMAND` / `build_command_mission` / `get_command_prompt` / `COMMAND_MAX_ITERATIONS` / `COMMAND_TOKEN_BUDGET` / `MAX_SCRIPT_ATTEMPTS` | constants / functions | Command mission and bounds | `backend/app/services/agents/command_prompts.py` |
 | `OptimizationGate` / `get_optimization_gate` / `count_successful_executions` | dataclass / functions | Gate composition and execution count | `backend/app/services/agents/session_service.py` |
 | `_recent_normal_jobs` / `_select_reference_job` / `_tool_calls_from_entries` / `_build_reference_transcript` / `_optimized_plan_result` | functions | Reference selection, replay transcript, plan result projection | `backend/app/api/v1/internal/optimization_tools.py` |

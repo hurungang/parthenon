@@ -569,21 +569,14 @@ class DataTypeService:
                 DecisionTool.id,
                 DecisionTool.name,
                 DecisionTool.input_data_type_id,
-                DecisionTool.output_data_type_id,
-            ).where(
-                or_(
-                    DecisionTool.input_data_type_id.in_(ids),
-                    DecisionTool.output_data_type_id.in_(ids),
-                )
-            )
+            ).where(DecisionTool.input_data_type_id.in_(ids))
         )
         seen_decisions: set[tuple[uuid.UUID, uuid.UUID]] = set()
-        for tool_id, tool_name, input_id, output_id in decision_rows.fetchall():
+        for tool_id, tool_name, input_id in decision_rows.fetchall():
             consumer = {"id": str(tool_id), "name": tool_name}
-            for data_type_id in (input_id, output_id):
-                if data_type_id in usage and (data_type_id, tool_id) not in seen_decisions:
-                    seen_decisions.add((data_type_id, tool_id))
-                    usage[data_type_id]["decision_tools"].append(consumer)
+            if input_id in usage and (input_id, tool_id) not in seen_decisions:
+                seen_decisions.add((input_id, tool_id))
+                usage[input_id]["decision_tools"].append(consumer)
 
         for entry in usage.values():
             entry["total_dependents"] = (
@@ -762,13 +755,12 @@ class DataTypeService:
     async def _get_referencing_decision_tools(
         self, db: AsyncSession, id: uuid.UUID
     ) -> list[dict[str, Any]]:
-        """Decision tools whose input/output contract references this type."""
+        """Decision tools whose INPUT contract references this type."""
         from app.db.models.decision_tools import DecisionTool
 
         result = await db.execute(
             select(DecisionTool.id, DecisionTool.name).where(
-                (DecisionTool.input_data_type_id == id)
-                | (DecisionTool.output_data_type_id == id)
+                DecisionTool.input_data_type_id == id
             )
         )
         return [{"id": str(row[0]), "name": row[1]} for row in result.fetchall()]

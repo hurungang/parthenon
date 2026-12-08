@@ -30,6 +30,7 @@ def _make_identity(
 ) -> MagicMock:
     identity = MagicMock(spec=AgentIdentity)
     identity.id = identity_id or uuid.uuid4()
+    identity.tenant_id = None
     identity.status = status
     identity.access_token = access_token
     identity.refresh_token = refresh_token
@@ -78,8 +79,8 @@ async def test_refresh_token_updates_encrypted_tokens():
     mock_http_response.json.return_value = fake_token_response
 
     mock_vault = MagicMock()
-    mock_vault.decrypt.return_value = "plain-refresh-token"
-    mock_vault.encrypt.side_effect = lambda s: f"enc:{s}"
+    mock_vault.decrypt_scoped = AsyncMock(return_value="plain-refresh-token")
+    mock_vault.encrypt_scoped = AsyncMock(side_effect=lambda s, *a, **k: f"enc:{s}")
 
     with (
         patch(
@@ -124,8 +125,8 @@ async def test_refresh_token_rotates_refresh_token():
     }
 
     mock_vault = MagicMock()
-    mock_vault.decrypt.return_value = "plain-old-refresh"
-    mock_vault.encrypt.side_effect = lambda s: f"enc:{s}"
+    mock_vault.decrypt_scoped = AsyncMock(return_value="plain-old-refresh")
+    mock_vault.encrypt_scoped = AsyncMock(side_effect=lambda s, *a, **k: f"enc:{s}")
 
     with (
         patch("app.services.agents.token_refresh_service._resolve_agent_refresh_config", return_value=("http://localhost:8082/realms/ai_agents/protocol/openid-connect/token", "parthenon-api", None)),
@@ -160,7 +161,7 @@ async def test_refresh_token_marks_identity_suspended_when_refresh_token_expired
     mock_http_response.text = "Token is not active"
 
     mock_vault = MagicMock()
-    mock_vault.decrypt.return_value = "plain-expired-refresh"
+    mock_vault.decrypt_scoped = AsyncMock(return_value="plain-expired-refresh")
 
     with (
         patch("app.services.agents.token_refresh_service._resolve_agent_refresh_config", return_value=("http://localhost:8082/realms/ai_agents/protocol/openid-connect/token", "parthenon-api", None)),
@@ -303,8 +304,8 @@ async def test_refresh_token_commits_changes_to_database():
     }
 
     mock_vault = MagicMock()
-    mock_vault.decrypt.return_value = "plain-refresh-token"
-    mock_vault.encrypt.side_effect = lambda s: f"enc:{s}"
+    mock_vault.decrypt_scoped = AsyncMock(return_value="plain-refresh-token")
+    mock_vault.encrypt_scoped = AsyncMock(side_effect=lambda s, *a, **k: f"enc:{s}")
 
     with (
         patch("app.services.agents.token_refresh_service._resolve_agent_refresh_config", return_value=("http://localhost:8082/realms/ai_agents/protocol/openid-connect/token", "parthenon-api", None)),
@@ -359,8 +360,8 @@ async def test_refresh_expiring_soon_commits_all_refreshes():
     }
 
     mock_vault = MagicMock()
-    mock_vault.decrypt.return_value = "plain-refresh-token"
-    mock_vault.encrypt.side_effect = lambda s: f"enc:{s}"
+    mock_vault.decrypt_scoped = AsyncMock(return_value="plain-refresh-token")
+    mock_vault.encrypt_scoped = AsyncMock(side_effect=lambda s, *a, **k: f"enc:{s}")
 
     with (
         patch("app.services.agents.token_refresh_service._resolve_agent_refresh_config", return_value=("http://localhost:8082/realms/ai_agents/protocol/openid-connect/token", "parthenon-api", None)),

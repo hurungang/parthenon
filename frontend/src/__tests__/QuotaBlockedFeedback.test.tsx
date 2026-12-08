@@ -155,6 +155,32 @@ describe('QuotaBlockedAlert', () => {
     // The standard alert rendered (an error alert, not the quota one).
     expect(screen.getByRole('alert')).toBeDefined()
   })
+
+  it('renders the built-in identity quota type label', () => {
+    const builtinQuotaError = Object.assign(new Error('quota'), {
+      isAxiosError: true,
+      response: {
+        status: 403,
+        data: {
+          detail: {
+            code: 'quota_exhausted',
+            quota_type: 'builtin_agent_identities',
+            tier: 'free',
+            limit: 5,
+            used: 5,
+            upgrade_path:
+              'Upgrade your plan or connect your own identity provider to raise this limit',
+          },
+        },
+      },
+    })
+    render(<QuotaBlockedAlert error={builtinQuotaError} fallbackMessage="app.error" />)
+    const alert = screen.getByTestId('quota-blocked-alert')
+    expect(alert.textContent).toContain(
+      'tenant.quota.quotaType.builtinAgentIdentities',
+    )
+    expect(alert.textContent).toContain('5 / 5')
+  })
 })
 
 // ── MembersPage wiring (blocked invite surfaces the contract) ───────────────

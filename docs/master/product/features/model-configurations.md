@@ -40,7 +40,7 @@ Model Configuration creation is also available inline from the Agent Management 
 
 | Action | Description |
 |---|---|
-| **Create** | Select a provider type, give a display name, optionally set a base URL, enter an API key, and (optionally) fetch and enable specific models. The API key is encrypted before storage and never returned in read responses. |
+| **Create** | Select a provider type, give a display name, optionally set a base URL, enter an API key, and (optionally) fetch and enable specific models. The API key is protected before storage and never returned in read responses. |
 | **Read** | The list page shows every configuration, with a distinct colour-coded provider chip, a credentials-set indicator, and the enabled-model count. |
 | **Update** | All fields can be edited. Changing the `provider_type` from one vendor to another is allowed and persists. Leaving the API-key field at the placeholder does not overwrite the existing credential; providing a new value replaces it; clearing the field explicitly clears the credential. |
 | **Delete** | A configuration can be deleted only if no Agent Type currently references one of its enabled models. If any Agent Type still uses a model from the configuration, deletion is blocked with a clear error. After deletion, a configuration with the same display name and provider can be re-created. |
@@ -48,9 +48,10 @@ Model Configuration creation is also available inline from the Agent Management 
 
 ## Credential Security
 
-- API keys are encrypted at rest. The raw key is never persisted in plain text.
-- Credential-derived fields in API responses are limited to a credential-presence indicator only. The encrypted blob is never returned.
-- The Agent Runtime receives a decrypted key at call time through the Control Center. The runtime never holds raw API keys at rest, consistent with the top-priority architecture rule that agents cannot hold sensitive credentials.
+- API keys are protected at rest as tenant secrets: unreadable without the platform protection key, and readable only for the owning tenant and record (see [Secret Protection](secret-protection.md)).
+- Credential-derived fields in responses are limited to a configured / not-configured indicator. The stored value is never returned, and a key supplied or replaced on save is never echoed back.
+- A base address may not carry embedded credentials; an address that does is rejected or stripped before storage, so no unprotected duplicate of the secret is created.
+- The Agent Runtime receives a key resolved at call time through the Control Center. The runtime never holds raw API keys at rest, consistent with the top-priority architecture rule that agents cannot hold sensitive credentials.
 
 ## Fetch Models
 
@@ -92,12 +93,12 @@ Rules for both:
 ## User Stories
 - As an **administrator**, I want to manage all LLM provider configurations in one place so that I can rotate credentials and add providers without changing agent definitions.
 - As an **agent designer**, I want to reference models by a simple ID string so that I don't need to know provider-specific endpoints or credentials.
-- As a **security administrator**, I want API keys encrypted at rest and never exposed in API responses so that credential exposure risk is minimized.
+- As a **security administrator**, I want API keys protected at rest and never exposed in API responses so that credential exposure risk is minimized.
 - As a **platform operator**, I want to see which models are available for each provider so that I can confirm the platform has access to required LLM capabilities.
 
 ## Acceptance Criteria
 - Administrators can create, read, update, and delete model configurations
-- API keys are encrypted before storage and never returned in read responses
+- API keys are protected at rest and never returned in read responses — only their configured state is shown
 - A configuration can only be deleted if no agent type references its models
 - Agent types reference models by ID alone; the correct provider is resolved at runtime
 - The Fetch Models capability returns available model IDs or fails gracefully

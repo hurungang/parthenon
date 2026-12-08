@@ -30,6 +30,12 @@ Troubleshooting quick patterns:
 - Routing/tool-call denials: search `communication-hub.log` for `tenant.denied` and `cross-tenant`
 - A single tenant locked out: search `control-center.log` for `tenant.oidc` plus the tenant slug/id
 
+### Quota Exhaustion Audit Event
+
+Quota exhaustion is a **tenant audit event**, not a fail-closed rejection and not an authentication failure. The refusal is written as a `quota_exhausted` tenant audit row carrying the structured quota detail: the quota dimension (`quota_type`, including `builtin_agent_identities` alongside users, agent types and monthly executions), the tenant's tier, the effective limit, and the usage at refusal time. The HTTP 403 returns the same detail plus the upgrade path, and the HTTP boundary logs `Quota gate refused …`.
+
+Identity lifecycle changes (create, retire, delete) are **application-log only** and are not written to the tenant audit table — the identity row itself, including `identity_kind`, is the durable record. Cross-tenant containment is unchanged by either: no new audit surface and no new bypass is introduced.
+
 ---
 
 ## OIDC Identity Log Events
@@ -94,6 +100,46 @@ All auth middleware events are in `backend/logs/control-center.log`. Search for 
 - Log only the first 8 characters of JWT tokens as a `token_hint` for correlation
 - Log claim key names for test login events but never claim values
 - Use `changed_fields[]` for config mutations — list field names only, never values
+
+---
+
+## Secret Protection Log Events
+
+Envelope encryption lives entirely in Control Center: it is the only service that holds key material or decrypts. Agent Runtime and Communication Hub never receive a key, a data key, or a stored envelope, so **none of these events exist in their logs** — an apparent key or decrypt event in `agent-runtime.log` or `communication-hub.log` is itself worth investigating.
+
+All events below are written to `backend/logs/control-center.log`. Protection failures and operator runs record what is available of: tenant identifier or `platform` scope, **location** (logical table and column name, never the value), key version, external key generation, outcome, and the typed error class. Rotation and backfill additionally record batch/processed/failed counts and whether the run was a dry run.
+
+| Message / event | Level | Key fields | When logged |
+|---|---|---|---|
+| `secret.key.validation_refused` | ERROR | `variable` (name only), `strength`, `environment` | Production startup refused: the master key is missing, a known placeholder, weak, or unloadable |
+| `secret.key.validation_warning` | WARNING | `variable`, `strength`, `environment` | Non-production startup continued with an unsafe key; the risk is explicit |
+| `Master-key rotation refused` / `Data-key rotation refused` | WARNING | scope, reason | A rotation command rejected the run (one-running-run rule, missing previous key, no resumable run) |
+| `Master-key rotation raised an unexpected error` / `Data-key rotation raised an unexpected error` | ERROR | scope, error class | The run aborted; read the persisted rotation-run record for the cursor and last error |
+| `Secret backfill failed for <location> record=<id> tenant=<id>` | ERROR | location, record id, tenant, typed error | One row could not be converted; the run continues and the failure is counted. Messages are redacted before logging |
+| `Secret backfill error for <location> record=<id> tenant=<id>` | ERROR | location, record id, tenant, error class | Unexpected per-row error (same isolation and redaction rules) |
+| `Adoption re-protection failed for <table.column> record=<id> tenant=<id>` | ERROR | location, record id, tenant, error class | A single adopted row could not be re-protected; tenant creation still completes and the row is retried by the next backfill |
+| `Failed to write secret_rotation audit event <scope>` | ERROR | scope | The rotation run completed but its audit record could not be persisted; investigate before relying on the audit trail |
+| `Failed to decrypt credentials` | ERROR | tenant, location, key version, error class | A stored credential could not be decrypted (for example during model listing); the value is never logged |
+
+The `secret_rotation` tenant audit event is the durable record of every rotation run: it names the scope, from/to key versions, counts, and the trigger actor, and contains no secret or key material.
+
+The secrets audit, backfill, and rotation commands print their summary to the operator's session rather than to the service log — capture it with the run record. It contains counts and locations only, never a value.
+
+Troubleshooting patterns: search `control-center.log` for `secret.key.validation`, `Secret backfill`, `Adoption re-protection`, `Failed to decrypt credentials`, `Master-key rotation`, `Data-key rotation`, and `secret_rotation`.
+
+### Sensitive Data Exclusions for Secret Protection
+
+**Never loggable, at any level, in any log, trace, audit record, or export:**
+
+- Plaintext secret values
+- The external master key (KEK) or any fragment of it
+- Wrapped or unwrapped data-key (DEK) bytes
+- Nonces
+- Ciphertext or envelope bytes
+- Authorization headers or tokens copied out of a provider error
+- Any field whose only content is a secret
+
+The log-redaction filter is attached to decrypt and OAuth failure paths precisely because provider error text can echo request content. A secret-shaped value appearing in any log, trace, audit record, or export is an incident in its own right — treat it as a leak, not a formatting bug. Labels and diagnostics may carry the tenant or platform scope, location name, key version, external key generation, and outcome only.
 
 ---
 

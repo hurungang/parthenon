@@ -12,11 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import require_permission, identity_has_permission
-from app.core.credential_vault import get_vault
 from app.core.resource_types import RT_INTEGRATION_MCP_HUB, RT_INTEGRATION_CONTROL_CENTER
 from app.schemas.errors import PermissionDeniedDetail, RequiredPermission
 from app.db.session import DbSession
-from app.db.models.mcp_hub import McpServer, McpSession, McpTool, ToolPermission, McpSessionAuthType, McpServerStatus
+from app.db.models.mcp_hub import McpServer, McpSession, McpTool, ToolPermission, CredentialRequirement, McpSessionAuthType, McpServerStatus
 from app.db.models.skills import Skill, SkillToolBinding
 from app.schemas.mcp_hub import (
     McpServerCreate,
@@ -26,6 +25,7 @@ from app.schemas.mcp_hub import (
     McpSessionRead,
     McpSessionUpdate,
     McpToolRead,
+    derive_credential_requirement,
     SyncResult,
     TestToolRequest,
     TestToolResponse,
@@ -36,6 +36,11 @@ from app.schemas.mcp_oauth import OAuthDiscoveryResult, OAuthInitiateRequest
 from app.schemas.skills import SkillRead
 from app.services.mcp.tool_sync import ToolSyncService
 from app.services.mcp.oauth_refresh import OAuthRefreshService
+from app.services.mcp.oauth_secret import (
+    encrypt_session_credentials,
+    protect_server_oauth_client_secret,
+    strip_client_secret,
+)
 from app.services.mcp_oauth_service import initiate_oauth_flow, handle_oauth_callback as _handle_oauth_callback, mcp_oauth_states as _mcp_oauth_states
 from app.services.mcp_session_test import test_mcp_session_connection
 from app.services.agents.tool_naming import build_tool_name
@@ -483,9 +488,9 @@ async def list_mcp_servers(
             # pagination; this must never remove a row in production.
             db_rows = [server for server in db_rows if not _is_cc_server(server)]
         for server in db_rows:
-            s_read = McpServerRead.model_validate(server)
-            s_read.session_count = len(server.sessions)
-            server_reads.append(s_read)
+            server_reads.append(
+                McpServerRead.from_model(server, session_count=len(server.sessions))
+            )
     return server_reads
 
 
@@ -494,7 +499,7 @@ async def create_mcp_server(
     body: McpServerCreate,
     db: DbSession,
     _: dict = Depends(require_permission(RT_INTEGRATION_MCP_HUB, "create")),
-) -> McpServer:
+) -> McpServerRead:
     # Reject reserved slugs — "system" (built-in system tools), "decision"
     # (user-defined decision tools) and "cc" (Control Center management
     # entity) are namespaces, not registerable servers.
@@ -519,14 +524,31 @@ async def create_mcp_server(
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail=f"MCP server slug '{body.slug}' already exists")
 
-    server = McpServer(**body.model_dump())
+    fields = body.model_dump(exclude={"oauth_client_secret", "oauth_config"})
+    oauth_secret = body.oauth_client_secret
+    oauth_config = body.oauth_config
+    if isinstance(oauth_config, dict):
+        # Backward compatibility: accept a legacy plaintext secret in the blob,
+        # then store it only in the protected column.
+        legacy_secret = oauth_config.get("client_secret")
+        if legacy_secret and not oauth_secret:
+            oauth_secret = legacy_secret
+        oauth_config = strip_client_secret(oauth_config)
+
+    server = McpServer(**fields)
+    server.oauth_config = oauth_config
     if tenant_id is not None:
         # Explicit stamping (defense in depth — the flush listener also stamps).
         server.tenant_id = tenant_id
     db.add(server)
     await db.flush()
+    if oauth_secret:
+        server.encrypted_oauth_client_secret = (
+            await protect_server_oauth_client_secret(server, oauth_secret, db)
+        )
+        await db.flush()
     await db.refresh(server)
-    return server
+    return McpServerRead.from_model(server)
 
 
 @McpServerRouter.get("/{server_id}", response_model=McpServerRead)
@@ -535,12 +557,12 @@ async def get_mcp_server(
     request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_INTEGRATION_MCP_HUB, "read")),
-) -> McpServer:
+) -> McpServerRead:
     server = await db.get(McpServer, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
     await _gate_cc_server(request, db, server)
-    return server
+    return McpServerRead.from_model(server)
 
 
 @McpServerRouter.put("/{server_id}", response_model=McpServerRead)
@@ -550,16 +572,27 @@ async def update_mcp_server(
     request: Request,
     db: DbSession,
     _: dict = Depends(require_permission(RT_INTEGRATION_MCP_HUB, "update")),
-) -> McpServer:
+) -> McpServerRead:
     server = await db.get(McpServer, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
     _reject_cc_mutation(server)
     await _gate_cc_server(request, db, server, mutation=True)
+    # Write-only secret handling: an explicit field wins; a legacy
+    # ``client_secret`` inside ``oauth_config`` is accepted, moved to the
+    # protected column, and stripped. Omission leaves the stored secret
+    # unchanged (never blank it).
+    new_fields = body.model_dump(exclude_unset=True)
+    oauth_secret = new_fields.pop("oauth_client_secret", None)
+    oauth_config = new_fields.get("oauth_config")
+    if isinstance(oauth_config, dict):
+        legacy_secret = oauth_config.get("client_secret")
+        if legacy_secret and not oauth_secret:
+            oauth_secret = legacy_secret
+        new_fields["oauth_config"] = strip_client_secret(oauth_config)
     # Enforce PER-TENANT slug uniqueness when the slug is being changed —
     # business identity is (tenant_id, slug), so a duplicate check is only
     # meaningful within the server's own tenant.
-    new_fields = body.model_dump(exclude_unset=True)
     if "slug" in new_fields and new_fields["slug"] != server.slug:
         from app.db.tenant_scoping import scope_for_session
 
@@ -578,9 +611,13 @@ async def update_mcp_server(
             )
     for field, value in new_fields.items():
         setattr(server, field, value)
+    if oauth_secret:
+        server.encrypted_oauth_client_secret = (
+            await protect_server_oauth_client_secret(server, oauth_secret, db)
+        )
     await db.flush()
     await db.refresh(server)
-    return server
+    return McpServerRead.from_model(server)
 
 
 @McpServerRouter.delete("/{server_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -793,6 +830,44 @@ async def list_mcp_sessions(
     return list(result.scalars().all())
 
 
+def _resolve_session_credential_requirement(
+    auth_type: McpSessionAuthType,
+    requested: CredentialRequirement | None,
+) -> CredentialRequirement:
+    """Resolve + validate the effective credential requirement for a session.
+
+    Omitted declarations derive from ``auth_type`` (so existing client payloads
+    keep working). Only ``passthrough`` forwards the executing identity's own
+    token; stored-credential sessions (including OAuth2) are platform-held.
+    """
+    requirement = requested or derive_credential_requirement(auth_type)
+    if (
+        auth_type == McpSessionAuthType.passthrough
+        and requirement is not CredentialRequirement.per_identity
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "Passthrough sessions forward the agent's own token and must "
+                "declare per-identity credentials."
+            ),
+        )
+    if (
+        requirement is CredentialRequirement.per_identity
+        and auth_type != McpSessionAuthType.passthrough
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"Session auth_type '{auth_type.value}' stores its credential "
+                "and is platform-held — credential_requirement cannot be "
+                "'per_identity'. Mark the specific tool with its per-identity "
+                "override instead."
+            ),
+        )
+    return requirement
+
+
 @McpSessionRouter.post(
     "/{server_id}/sessions",
     status_code=status.HTTP_201_CREATED,
@@ -817,12 +892,19 @@ async def create_mcp_session(
     existing_count = len(existing_count_result.scalars().all())
     is_first_session = existing_count == 0
 
+    credential_requirement = _resolve_session_credential_requirement(
+        body.auth_type, body.credential_requirement
+    )
+
     # Passthrough sessions: skip credential encryption, skip connection test, activate immediately
     if body.auth_type == McpSessionAuthType.passthrough:
-        session_data = body.model_dump(exclude={"credentials", "is_default"})
+        session_data = body.model_dump(
+            exclude={"credentials", "is_default", "credential_requirement"}
+        )
         session = McpSession(
             server_id=server_id,
             encrypted_credentials=None,
+            credential_requirement=credential_requirement,
             is_active=True,
             requires_reauth=False,
             is_default=is_first_session or (body.is_default is True),
@@ -839,21 +921,28 @@ async def create_mcp_session(
             "connection_test": {"success": True, "message": "Passthrough session — no credential test required"},
         }
 
-    # Encrypt credentials before storage
-    encrypted_creds = None
-    if body.credentials:
-        vault = get_vault()
-        encrypted_creds = vault.encrypt(json.dumps(body.credentials))
-
-    session_data = body.model_dump(exclude={"credentials", "is_default"})
+    session_data = body.model_dump(
+        exclude={"credentials", "is_default", "credential_requirement"}
+    )
     session = McpSession(
+        id=uuid.uuid4(),
         server_id=server_id,
-        encrypted_credentials=encrypted_creds,
+        encrypted_credentials=None,
+        credential_requirement=credential_requirement,
         is_active=True,  # Sessions are active by default
         requires_reauth=False,
         is_default=is_first_session or (body.is_default is True),
         **session_data,
     )
+    # Encrypt credentials through the scoped façade BEFORE persisting, bound
+    # to (owning server tenant, mcp_sessions.encrypted_credentials, row id).
+    if body.credentials:
+        session.encrypted_credentials = await encrypt_session_credentials(
+            session.id,
+            json.dumps(body.credentials),
+            server.tenant_id,
+            db,
+        )
     db.add(session)
     await db.flush()
     # Enforce at-most-one-default: clear other sessions if this one is default
@@ -863,7 +952,7 @@ async def create_mcp_session(
     
     # Test connection (informational only — does not affect is_active)
     logger.info("Testing connection for new session %s", session.id)
-    test_result = await test_mcp_session_connection(server, session)
+    test_result = await test_mcp_session_connection(server, session, db)
     
     logger.info(
         "Session %s connection test %s: %s",
@@ -914,17 +1003,35 @@ async def update_mcp_session(
     if not session:
         raise HTTPException(status_code=404, detail="MCP session not found")
 
-    update_data = body.model_dump(exclude_unset=True, exclude={"credentials", "is_default"})
+    update_data = body.model_dump(
+        exclude_unset=True, exclude={"credentials", "is_default", "credential_requirement"}
+    )
     for field, value in update_data.items():
         setattr(session, field, value)
+
+    # Effective credential declaration: an explicit value wins; a changed
+    # auth_type re-derives it; otherwise the stored declaration is unchanged.
+    effective_auth_type = body.auth_type or session.auth_type
+    if body.credential_requirement is not None:
+        session.credential_requirement = _resolve_session_credential_requirement(
+            effective_auth_type, body.credential_requirement
+        )
+    elif body.auth_type is not None:
+        session.credential_requirement = derive_credential_requirement(
+            effective_auth_type
+        )
 
     # Handle is_default enforcement separately
     if body.is_default is not None:
         session.is_default = body.is_default
 
     if body.credentials is not None:
-        vault = get_vault()
-        session.encrypted_credentials = vault.encrypt(json.dumps(body.credentials))
+        session.encrypted_credentials = await encrypt_session_credentials(
+            session.id,
+            json.dumps(body.credentials),
+            parent_server.tenant_id,
+            db,
+        )
 
     await db.flush()
 
@@ -1432,7 +1539,18 @@ async def test_mcp_tool(
                 )
         
         # Decrypt and use the agent's access token
-        agent_jwt = vault.decrypt(identity.access_token)
+        from app.core.secret_registry import build_secret_context
+
+        agent_jwt = await vault.decrypt_scoped(
+            identity.access_token,
+            build_secret_context(
+                "agent_identities",
+                "access_token",
+                identity.id,
+                identity.tenant_id,
+            ),
+            db,
+        )
         logger.info("Using agent identity %s (%s) token for passthrough tool test", identity.id, identity.realm_username)
     
     # Invoke the tool via proxy

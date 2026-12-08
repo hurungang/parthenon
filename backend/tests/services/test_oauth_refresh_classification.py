@@ -19,7 +19,9 @@ def _session(**overrides):
     """A McpSession-shaped object carrying the fields the refresh service reads."""
     s = MagicMock()
     s.id = "00000000-0000-0000-0000-000000000001"
+    s.server_id = "00000000-0000-0000-0000-000000000002"
     s.encrypted_credentials = "encrypted-blob"
+    s.encrypted_oauth_client_secret = None
     s.oauth_refresh_expires_at = datetime.now(tz=timezone.utc) + timedelta(days=30)
     s.oauth_metadata = {
         "token_url": "https://auth.example.com/token",
@@ -38,8 +40,10 @@ def _session(**overrides):
 
 def _vault():
     vault = MagicMock()
-    vault.decrypt.return_value = '{"refresh_token": "rt-1", "access_token": "at-1"}'
-    vault.encrypt.return_value = "re-encrypted"
+    vault.decrypt_scoped = AsyncMock(
+        return_value='{"refresh_token": "rt-1", "access_token": "at-1"}'
+    )
+    vault.encrypt_scoped = AsyncMock(return_value="re-encrypted")
     return vault
 
 
@@ -64,7 +68,7 @@ async def test_unrecoverable_refresh_sets_requires_reauth() -> None:
     client.__aexit__.return_value = False
     client.post = AsyncMock(return_value=resp)
 
-    with patch("app.services.mcp.oauth_refresh.get_vault", return_value=_vault()), patch(
+    with patch("app.core.credential_vault.get_vault", return_value=_vault()), patch(
         "app.services.mcp.oauth_refresh.httpx.AsyncClient", return_value=client
     ):
         result = await OAuthRefreshService().refresh_access_token(session, db)
@@ -87,7 +91,7 @@ async def test_transient_refresh_does_not_set_requires_reauth() -> None:
     client.__aexit__.return_value = False
     client.post = AsyncMock(return_value=resp)
 
-    with patch("app.services.mcp.oauth_refresh.get_vault", return_value=_vault()), patch(
+    with patch("app.core.credential_vault.get_vault", return_value=_vault()), patch(
         "app.services.mcp.oauth_refresh.httpx.AsyncClient", return_value=client
     ):
         result = await OAuthRefreshService().refresh_access_token(session, db)
@@ -116,7 +120,7 @@ async def test_successful_refresh_clears_requires_reauth() -> None:
     client.__aexit__.return_value = False
     client.post = AsyncMock(return_value=resp)
 
-    with patch("app.services.mcp.oauth_refresh.get_vault", return_value=_vault()), patch(
+    with patch("app.core.credential_vault.get_vault", return_value=_vault()), patch(
         "app.services.mcp.oauth_refresh.httpx.AsyncClient", return_value=client
     ):
         result = await OAuthRefreshService().refresh_access_token(session, db)

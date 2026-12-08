@@ -26,6 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.credential_vault import get_vault
+from app.core.log_redaction import redact_text
+from app.core.secret_registry import build_secret_context
 from app.core.ssl_context import get_ssl_context
 from app.db.models.agent_security import TokenRefreshLog, TokenRefreshOutcome
 from app.db.models.agents import AgentIdentity, AgentTokenStatus
@@ -41,6 +43,18 @@ _RETRY_DELAYS = [1, 5, 15]
 
 def _now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+#: AAD helpers for the three protected agent_identities token columns.
+AGENT_IDENTITIES_TABLE = "agent_identities"
+ACCESS_TOKEN_COLUMN = "access_token"
+REFRESH_TOKEN_COLUMN = "refresh_token"
+ENCRYPTED_REFRESH_TOKEN_COLUMN = "encrypted_refresh_token"
+
+
+def _token_context(identity_id: uuid.UUID, tenant_id: uuid.UUID | None, column: str):
+    """AAD context for an agent identity token column bound to the row."""
+    return build_secret_context(AGENT_IDENTITIES_TABLE, column, identity_id, tenant_id)
 
 
 # ── Exceptions ────────────────────────────────────────────────────────────────
@@ -141,7 +155,16 @@ async def _resolve_agent_refresh_config(
         client_secret: str | None = None
         if config.encrypted_client_secret:
             try:
-                client_secret = get_vault().decrypt(config.encrypted_client_secret)
+                client_secret = await get_vault().decrypt_scoped(
+                    config.encrypted_client_secret,
+                    build_secret_context(
+                        "identity_provider_configs",
+                        "encrypted_client_secret",
+                        config.id,
+                        config.tenant_id,
+                    ),
+                    db,
+                )
             except Exception:
                 logger.warning("Failed to decrypt agent provider client_secret; proceeding without")
         return token_url, client_id, client_secret
@@ -207,8 +230,13 @@ async def refresh_oauth_token(
         raise TokenRefreshError(f"AgentIdentity {identity_id} not found")
 
     # Prefer the dedicated encrypted_refresh_token field; fall back to legacy refresh_token
-    encrypted_rt = identity.encrypted_refresh_token or identity.refresh_token
-    if not encrypted_rt:
+    if identity.encrypted_refresh_token:
+        encrypted_rt = identity.encrypted_refresh_token
+        rt_column = ENCRYPTED_REFRESH_TOKEN_COLUMN
+    elif identity.refresh_token:
+        encrypted_rt = identity.refresh_token
+        rt_column = REFRESH_TOKEN_COLUMN
+    else:
         raise TokenRefreshError(
             f"AgentIdentity {identity_id} has no stored refresh token"
         )
@@ -222,7 +250,11 @@ async def refresh_oauth_token(
 
     vault = get_vault()
     try:
-        refresh_token_plain = vault.decrypt(encrypted_rt)
+        refresh_token_plain = await vault.decrypt_scoped(
+            encrypted_rt,
+            _token_context(identity.id, identity.tenant_id, rt_column),
+            db,
+        )
     except Exception as exc:
         raise TokenRefreshError(
             f"Failed to decrypt refresh token for identity {identity_id}: {exc}"
@@ -272,7 +304,10 @@ async def refresh_oauth_token(
                 continue
 
             if response.status_code != 200:
-                last_error = f"HTTP {response.status_code}: {response.text[:200]}"
+                last_error = (
+                    f"HTTP {response.status_code}: "
+                    f"{redact_text(response.text[:200])}"
+                )
                 outcome = TokenRefreshOutcome.failure
                 next_retry = (
                     _now_utc() + timedelta(seconds=_RETRY_DELAYS[attempt - 1])
@@ -385,7 +420,11 @@ async def store_refreshed_token(
         return
 
     vault = get_vault()
-    identity.access_token = vault.encrypt(access_token)
+    identity.access_token = await vault.encrypt_scoped(
+        access_token,
+        _token_context(identity.id, identity.tenant_id, ACCESS_TOKEN_COLUMN),
+        db,
+    )
     identity.token_expires_at = expires_at
     identity.last_token_refresh_at = _now_utc()
     identity.token_status = AgentTokenStatus.active
@@ -399,9 +438,18 @@ async def store_refreshed_token(
     persist_identity_health_state(identity, refresh_outcome=TokenRefreshOutcome.success)
 
     if new_refresh_token:
-        encrypted_rt = vault.encrypt(new_refresh_token)
-        identity.encrypted_refresh_token = encrypted_rt
-        identity.refresh_token = encrypted_rt  # Keep legacy field in sync
+        identity.refresh_token = await vault.encrypt_scoped(
+            new_refresh_token,
+            _token_context(identity.id, identity.tenant_id, REFRESH_TOKEN_COLUMN),
+            db,
+        )
+        identity.encrypted_refresh_token = await vault.encrypt_scoped(
+            new_refresh_token,
+            _token_context(
+                identity.id, identity.tenant_id, ENCRYPTED_REFRESH_TOKEN_COLUMN
+            ),
+            db,
+        )
 
     await db.flush()
 

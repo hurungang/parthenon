@@ -228,7 +228,7 @@
         <div class="advanced-panel open" id="oidc-user-advanced">
           <div style="font-weight:600;font-size:13px;margin-bottom:12px">Confidential Client (Backend)</div>
           <div class="form-group"><label>Client ID (Confidential)</label><input class="form-control" id="oidc-user-client-id" placeholder="parthenon-user-client"></div>
-          <div class="form-group"><label>Client Secret</label><div style="display:flex;gap:6px"><input type="password" class="form-control" id="oidc-user-secret" placeholder="(unchanged if left empty)" style="flex:1"><button class="btn btn-secondary btn-sm" onclick="oidcTogglePw('oidc-user-secret',this)">👁️</button></div></div>
+          <div class="form-group"><label style="display:flex;align-items:center;gap:8px">Client Secret <span class="config-badge not-configured" id="oidc-user-secret-chip">Not configured</span></label><div style="display:flex;gap:6px"><input type="password" class="form-control" id="oidc-user-secret" placeholder="•••••••• (unchanged if left empty)" style="flex:1"><button class="btn btn-secondary btn-sm" onclick="oidcTogglePw('oidc-user-secret',this)">👁️</button></div><div class="form-hint">Write-only: stored encrypted, never displayed or returned. Leave blank to keep the saved secret.</div></div>
           <div class="form-group"><label>Claims Mapping</label><textarea class="form-control" id="oidc-user-claims" rows="3" placeholder="email:email&#10;name:display_name&#10;groups:roles" style="font-family:monospace;font-size:12px"></textarea><div class="form-hint">Key:value pairs, one per line. Maps OIDC claims to Parthenon attributes.</div></div>
         </div>
       </div>
@@ -272,7 +272,7 @@
         <div class="advanced-panel" id="oidc-agent-advanced">
           <div style="font-weight:600;font-size:13px;margin-bottom:12px">Confidential Client</div>
           <div class="form-group"><label>Client ID (Confidential)</label><input class="form-control" id="oidc-agent-client-id" placeholder="parthenon-agent-client"></div>
-          <div class="form-group"><label>Client Secret</label><div style="display:flex;gap:6px"><input type="password" class="form-control" id="oidc-agent-secret" placeholder="(unchanged if left empty)" style="flex:1"><button class="btn btn-secondary btn-sm" onclick="oidcTogglePw('oidc-agent-secret',this)">👁️</button></div></div>
+          <div class="form-group"><label style="display:flex;align-items:center;gap:8px">Client Secret <span class="config-badge not-configured" id="oidc-agent-secret-chip">Not configured</span></label><div style="display:flex;gap:6px"><input type="password" class="form-control" id="oidc-agent-secret" placeholder="•••••••• (unchanged if left empty)" style="flex:1"><button class="btn btn-secondary btn-sm" onclick="oidcTogglePw('oidc-agent-secret',this)">👁️</button></div><div class="form-hint">Write-only: stored encrypted, never displayed or returned. Leave blank to keep the saved secret.</div></div>
           <div class="form-group"><label>Claims Mapping</label><textarea class="form-control" id="oidc-agent-claims" rows="3" placeholder="agent_name:client_name&#10;agent_type:agent_type&#10;permissions:roles" style="font-family:monospace;font-size:12px"></textarea></div>
         </div>
       </div>
@@ -1692,6 +1692,30 @@ function omSave() {
   document.getElementById('om-reminder').style.display = 'none';
   mcpToast('Optimizer model saved (one PUT) — subsequent optimization in this workspace uses ' + (v === 'inherit' ? 'the plan authoring model' : v) + '.', 'success');
 }
+</script>
+<script>
+/* ═══ encrypt-tenant-secrets: identity-provider secrets return a configured /
+   not-configured indicator only. The field is never prefilled, and saving
+   clears whatever was typed while the indicator stays configured. ═══ */
+(function(){
+  function mark(scope){
+    var chip = document.getElementById('oidc-' + scope + '-secret-chip');
+    var field = document.getElementById('oidc-' + scope + '-secret');
+    if (!chip) return;
+    var typed = !!(field && field.value.trim().length);
+    if (typed || chip.getAttribute('data-configured') === '1') {
+      chip.textContent = 'Configured ✓';
+      chip.className = 'config-badge configured';
+      chip.setAttribute('data-configured', '1');
+      if (field) field.value = '';
+    }
+  }
+  var orig = window.oidcSaveProvider;
+  window.oidcSaveProvider = function(scope){
+    if (typeof orig === 'function') orig(scope);
+    mark(scope === 'user' ? 'user' : 'agent');
+  };
+})();
 </script>
 <script src="../shared/page-init.js"></script>
 </body>

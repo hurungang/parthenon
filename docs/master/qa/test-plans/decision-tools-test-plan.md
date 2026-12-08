@@ -51,7 +51,7 @@ Decision tools consume data types as **read-only registry contracts**; the expan
 - Field mappings and generated descriptions resolve list markers and one-level child expansion from the registry rather than a stored copy.
 - Selection remains a read-only registry choice — no ad-hoc schema editing from the tool form; a cross-tenant data type is not offered.
 - Data-type deletion protection names decision tools as a dependent class, blocking the delete with a structured conflict.
-- A data-type edit is reflected in the decision-tool schema on next load without re-saving the tool.
+- A data-type edit is reflected in the decision-tool schema on next load. *(Superseded by `decision-tool-contract`: the tool now records an input signature and surfaces an input-drift warning that requires a re-save — see the next section. The consumed data type is input-only.)*
 
 **Test files (verified present):**
 - `backend/tests/integration/test_decision_tool_data_types.py` — AgentDataType references, deletion blocking, description derivation
@@ -71,6 +71,91 @@ Test files added (verified present):
 - `backend/tests/integration/test_system_tools_tenant_containment.py` — decision-tool strict `(tenant, name)` matching: data types with identical names in two tenants resolve within the calling tenant only; fail-closed scope miss
 
 E2E: N/A — backend-only change, no UI changes.
+
+## decision-tool-contract Update (2026-12)
+
+Decision tools consume a data type as **input only** and declare an **answer contract** as their returned
+shape. The former output-data-type selection is retired (accepted only as a legacy seed for tools authored
+without questions).
+
+**What to test:**
+- **Contract authoring** — saving materialises one contract field per question (key, type, required,
+  options/rubric) in the same order and keys; a tool authored only from a legacy output type derives its
+  contract from that type's fields with keys equal to the field names. Reads echo the contract and still return
+  the legacy reference; updates replace the contract atomically.
+- **Readiness** — an enabled tool with no questions and no legacy output type is rejected; the same draft is
+  allowed while disabled. Input type alone is insufficient.
+- **Execution** — a questions-only tool answers with keys equal to the question keys; a contract-only tool
+  synthesises questions from the contract, again keyed identically; no provider/engine change.
+- **Description** — the generated description contains the input type and the contract fields and never an
+  output-type line.
+- **Input drift** — an edited input data type makes the tool report drift naming the added/removed/type-changed
+  fields; re-saving recaptures the signature and clears it; a pre-migration row without a signature reports no
+  drift.
+- **Plan expiry fan-out** — creating, editing or deleting a decision tool stamps the plans of every agent that
+  reaches it: direct skill binding, role grant, SOP step (direct and role-bound). Deleting the tool stamps
+  before removal. Editing a data type a tool consumes stamps the consumers even though they do not reference the
+  type directly, and leaves unrelated agents untouched. Stamping invalidates a ready optimized plan and its
+  compiled scripts.
+- **Plan authoring visibility** — a skill-bound decision tool appears in the resolved plan graph as
+  `decision____<name>` with its generated description and as a topology node; a `tool_call` step naming a real
+  decision tool survives authoring while a fabricated name degrades to a generic processing step.
+- **Status removal** — no lifecycle status field remains in the editor, list or create/update payloads; the list
+  "State" column derives from `ready`/`enabled`; the status column and enum are dropped by the migration; the
+  list no longer accepts a status filter; the management tool schema has no status.
+- **Editor surface** — live contract preview with per-key type/options, no output data type selector, an
+  unsaved-contract-changes indicator, the input-drift alert, multi-line question instructions, a
+  no-questions readiness hint, Advanced Options collapsed by default (confidence thresholds hidden until
+  expanded), help popups for Enabled/Thresholds/State Preset/Model, a two-handle outcome slider with three
+  labelled bands and non-crossing handles, defaults confirm 20% / act 60%, the fixed field order, and the list
+  showing the authored slug without the `decision____` prefix.
+
+**Critical scenarios:**
+- **WHEN** a tool is created with manual questions **THEN** the persisted and returned contract has exactly one
+  entry per question, in order, with matching keys and types.
+- **WHEN** the input data type gains a field after the tool was saved **THEN** reading the tool reports drift
+  naming that field, and re-saving clears it; **THEN** every agent reaching the tool has a stale plan and no
+  servable optimized plan or compiled script remains.
+- **WHEN** an agent's plan is regenerated **THEN** the decision tool appears in the plan and topology as
+  `decision____<name>`.
+- **WHEN** the tool is run **THEN** answer keys are unchanged from the pre-change behaviour for the same
+  questions.
+
+**Test files (verified present):**
+- `backend/tests/unit/services/test_decision_contract.py` — contract derivation/materialisation, input signature
+  and drift, description composition.
+- `backend/tests/unit/services/test_config_change_service.py` — plan-expiry fan-out for skill/role/SOP reach and
+  the data-type path.
+- `backend/tests/unit/services/test_plan_generation_service.py` — decision-tool node/description in the resolved
+  graph, step-type hard rule.
+- `backend/tests/integration/test_decision_tool_full_journey.py` — authoring → contract → execution journey.
+- `backend/tests/integration/test_decision_tool_data_types.py` — input-only consumption and description
+  derivation.
+- `backend/tests/integration/test_decision_tool_management_end_to_end.py` — management-path create/list/get/update
+  journey with the statusless payload and unknown-model rejection.
+- `backend/tests/integration/test_system_one_decision_tools.py`,
+  `backend/tests/test_phase6_third_party_decision_parity.py` — CRUD, execution, MCP exposure and schema parity
+  regression.
+- `backend/tests/unit/test_decision_question_derivation.py`,
+  `backend/tests/unit/test_decision_state_mapping.py` — question derivation and state mapping regression.
+- `frontend/src/__tests__/DecisionToolForm.test.tsx` — no output selector, live contract preview, unsaved-contract
+  chip, drift warning, collapsed Advanced Options, slider defaults/labels, fixed field order.
+- `frontend/src/__tests__/DecisionToolQuestionEditor.test.tsx`,
+  `frontend/src/__tests__/DecisionToolsPage.test.tsx` — question editing and list identifier/state derivation.
+- `frontend/src/__tests__/OutcomeThresholdSlider.test.tsx` — two-handle slider, non-crossing handles, band ranges,
+  accessible values, defaults.
+- `frontend/src/__tests__/decisionContract.test.ts` — contract preview/drift helpers.
+- `e2e/tests/system-one-decision-tools.spec.ts` — authoring and execution journeys (mocked regression).
+
+**Manual verification:** airline `best-flight-strategy-picker` shows a single choice question and no output
+selector; adding a field to `best-flight-decision-input` surfaces the drift warning, and saving clears it while
+the booking agent's plan shows stale; regenerating the plan shows the decision tool in plan/topology; running the
+agent yields unchanged answer keys.
+
+**Coverage note:** the dropped `decision_tools.status` column / `decision_tool_status_enum` is a migration
+invariant (migration `e1f2a3b4c5d6`) with no dedicated `backend/tests/db/` assertion yet; the observable contract
+(no status field in editor, list payload, filter, or management schema) is covered by the frontend and
+management-path suites above. Verify the column drop via `information_schema` in the migration review.
 
 ## Related
 

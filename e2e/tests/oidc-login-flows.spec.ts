@@ -28,7 +28,7 @@ async function setupMocks(page: any, options: {
         body: JSON.stringify({
           id: 'new-id', provider_scope: 'user', provider_type: 'oidc_generic',
           display_name: 'New Provider', issuer_url: 'https://new.example.com',
-          client_id: 'client-id', encrypted_client_secret: 'enc',
+          client_id: 'client-id', has_client_secret: true,
           scopes: 'openid', is_enabled: true,
           created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
         }),
@@ -42,7 +42,7 @@ async function setupMocks(page: any, options: {
         items: hasOidcProvider ? [{
           id: '1', provider_scope: 'user', provider_type: 'oidc_generic',
           display_name: 'Enterprise SSO', issuer_url: 'https://login.example.com',
-          client_id: 'test-client', encrypted_client_secret: 'encrypted',
+          client_id: 'test-client', has_client_secret: true,
           scopes: 'openid profile email', claim_mappings: null, is_enabled: true,
           created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
         }] : [],

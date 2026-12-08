@@ -247,9 +247,30 @@ describe('AgentIdentityListPage — conditional action buttons', () => {
       created_at: '2026-01-01T00:00:00Z',
       updated_at: '2026-01-01T00:00:00Z',
     }
-    mockApiClient.get
-      .mockResolvedValueOnce({ data: [identityNoRefresh] })
-      .mockResolvedValueOnce({ data: { authorization_url: 'https://auth.example.com/authorize' } })
+    // The page also reads tenant usage for the quota strip; answer by URL so
+    // the reauth-url call is not consumed by the usage query.
+    mockApiClient.get.mockImplementation((url: string) => {
+      if (url === '/agents/identities') return Promise.resolve({ data: [identityNoRefresh] })
+      if (url === '/tenant/usage') {
+        return Promise.resolve({
+          data: {
+            tier: 'free',
+            max_users: 10,
+            max_agent_types: 5,
+            monthly_agent_executions: 100,
+            max_builtin_agent_identities: 5,
+            users: 1,
+            agent_types: 0,
+            executions_this_month: 0,
+            builtin_agent_identities: 0,
+          },
+        })
+      }
+      if (url.endsWith('/reauth-url')) {
+        return Promise.resolve({ data: { authorization_url: 'https://auth.example.com/authorize' } })
+      }
+      return Promise.resolve({ data: [] })
+    })
     const windowOpenSpy = vi.spyOn(window, 'open').mockReturnValue(null)
     const { AgentIdentityListPage } = await import('../pages/agents/AgentIdentityListPage')
     render(<AgentIdentityListPage />, { wrapper })
@@ -339,6 +360,131 @@ describe('AgentIdentityListPage — token status reflects refresh token', () => 
     const row = identityRow('Unrefreshable Bot')
     const labels = chipLabels(row)
     expect(labels.some((label) => /expired/i.test(label))).toBe(true)
+  })
+})
+
+// ── Built-in kind, quota strip and kind-aware actions (builtin-agent-identities) ─
+
+describe('AgentIdentityListPage — built-in identity surfaces', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const usage = {
+    tier: 'free',
+    max_users: 10,
+    max_agent_types: 5,
+    monthly_agent_executions: 100,
+    max_builtin_agent_identities: 5,
+    users: 1,
+    agent_types: 0,
+    executions_this_month: 0,
+    builtin_agent_identities: 1,
+  }
+
+  const builtinIdentity = {
+    id: 'id-builtin-1',
+    name: 'Eval Agent',
+    identity_kind: 'built_in',
+    realm_name: null,
+    realm_username: null,
+    status: 'active',
+    token_expires_at: null,
+    has_refresh_token: false,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  }
+
+  const providerIdentity = {
+    id: 'id-provider-1',
+    name: 'OAuth Agent',
+    identity_kind: 'provider_backed',
+    realm_name: 'ai_agents',
+    realm_username: 'oauth-agent',
+    status: 'active',
+    token_expires_at: '2099-01-01T00:00:00Z',
+    has_refresh_token: true,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  }
+
+  function mockListAndUsage(identities: unknown[], usageOverride = usage) {
+    mockApiClient.get.mockImplementation((url: string) => {
+      if (url === '/agents/identities') return Promise.resolve({ data: identities })
+      if (url === '/tenant/usage') return Promise.resolve({ data: usageOverride })
+      return Promise.resolve({ data: [] })
+    })
+  }
+
+  const rowFor = (name: string): HTMLElement => {
+    const row = screen.getByText(name).closest('tr')
+    if (!row) throw new Error(`row for ${name} not found`)
+    return row as HTMLElement
+  }
+
+  it('shows the kind chip (Built-in vs provider) per row', async () => {
+    mockListAndUsage([builtinIdentity, providerIdentity])
+    const { AgentIdentityListPage } = await import('../pages/agents/AgentIdentityListPage')
+    render(<AgentIdentityListPage />, { wrapper })
+    await waitFor(() => screen.getByText('Eval Agent'))
+
+    const builtInRow = rowFor('Eval Agent')
+    expect(builtInRow.textContent).toContain('agents.identities.kindBuiltIn')
+    const providerRow = rowFor('OAuth Agent')
+    expect(providerRow.textContent).toContain('agents.identities.kindProvider')
+  })
+
+  it('shows "not applicable" for a built-in row and no token chip', async () => {
+    mockListAndUsage([builtinIdentity])
+    const { AgentIdentityListPage } = await import('../pages/agents/AgentIdentityListPage')
+    render(<AgentIdentityListPage />, { wrapper })
+    await waitFor(() => screen.getByText('Eval Agent'))
+
+    const row = rowFor('Eval Agent')
+    expect(row.textContent).toContain('agents.identities.tokenNotApplicable')
+    // No token status chip (success/warning/error) on a built-in row.
+    const tokenChips = Array.from(row.querySelectorAll('.MuiChip-root')).map(
+      (c) => c.textContent ?? '',
+    )
+    expect(tokenChips.some((label) => /tokenActive|tokenExpired|tokenExpiringSoon/i.test(label))).toBe(
+      false,
+    )
+  })
+
+  it('renders the quota strip with used/limit from tenant usage', async () => {
+    mockListAndUsage([builtinIdentity])
+    const { AgentIdentityListPage } = await import('../pages/agents/AgentIdentityListPage')
+    render(<AgentIdentityListPage />, { wrapper })
+    await waitFor(() => {
+      expect(screen.getByText('agents.identities.quotaTitle')).toBeDefined()
+    })
+    expect(screen.getByText('agents.identities.quotaCounter')).toBeDefined()
+  })
+
+  it('shows the "limit reached" caption when used equals limit', async () => {
+    mockListAndUsage([builtinIdentity], { ...usage, builtin_agent_identities: 5 })
+    const { AgentIdentityListPage } = await import('../pages/agents/AgentIdentityListPage')
+    render(<AgentIdentityListPage />, { wrapper })
+    await waitFor(() => {
+      expect(screen.getByText('agents.identities.quotaLimitReached')).toBeDefined()
+    })
+  })
+
+  it('offers retire + assign-roles on a built-in row, refresh/re-auth on a provider row', async () => {
+    mockListAndUsage([builtinIdentity, providerIdentity])
+    const { AgentIdentityListPage } = await import('../pages/agents/AgentIdentityListPage')
+    render(<AgentIdentityListPage />, { wrapper })
+    await waitFor(() => screen.getByText('Eval Agent'))
+
+    // Built-in row: retire icon button present, no success (refresh) button.
+    const builtInRow = rowFor('Eval Agent')
+    expect(builtInRow.querySelector('.MuiIconButton-colorWarning')).not.toBeNull()
+    expect(builtInRow.querySelector('.MuiIconButton-colorSuccess')).toBeNull()
+
+    // Provider row: success (refresh) button present, no warning (retire) button.
+    const providerRow = rowFor('OAuth Agent')
+    expect(providerRow.querySelector('.MuiIconButton-colorSuccess')).not.toBeNull()
+    expect(providerRow.querySelector('.MuiIconButton-colorWarning')).toBeNull()
   })
 })
 
