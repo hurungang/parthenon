@@ -8,6 +8,30 @@ Notification Integration enables Parthenon agents, SOPs, and platform workflows 
 - **SOP Authors**: Define notification steps within agent workflows, targeting groups by slug
 - **Agent Runtime**: Executes SOPs and triggers notifications via the `send_notification` tool
 - **Support / Operations Teams**: Receive actionable alerts and updates through their preferred channels
+- **Platform Admins**: Configure and test the platform email integration that carries account-lifecycle mail; no tenant administrator owns or can change it
+
+## Platform Email Integration (Platform Lifecycle Mail)
+
+Email delivery has two distinct scopes. Tenant notification channels (below) serve agent, SOP and manual notifications and belong to a workspace. Alongside them, the platform holds **one platform-scoped email integration**, configured by platform admins in platform settings, which is the single authoritative sender for platform-level mail: account-verification messages at self-serve registration, password-reset mail, the password-changed notice, and the operator's own test send. The two scopes never substitute for one another.
+
+- **One integration, operator-owned.** A single integration is in force at a time, with one sender identity, chosen from the email families the platform already supports (an SMTP relay or an email API provider). It is configured once and used by every platform-level consumer.
+- **Not a notification channel.** Platform email is not tenant-owned, is never resolved from a tenant, and does not appear in any tenant's channel list or delivery log. Tenant administrators can neither see nor change it, and keep full authority over their own channels.
+- **Available in both tenancy modes.** Platform mail behaves identically with multi-tenancy on or off, because it depends on no tenant.
+- **Honest availability.** The integration reports one of four states a non-specialist can act on: **not configured**, **configured but not yet verified**, **working** (with the time of the last successful send), and **failing** (with the time and reason of the last failure). "Configured" is never presented as "working" — status only becomes working after a real send.
+- **Test send.** An operator can send a test message to an address of their choosing and is told plainly whether it sent or failed, with the provider's reason on failure; the outcome updates the integration's status and last-test time.
+- **Platform delivery record.** Every platform email attempt — verification, password reset, password-changed notice, or test — is recorded once with its consumer, recipient address, outcome, timestamp and failure reason, so support can answer "did it send, and why not?" without reading logs. A record never contains a credential, message body, link or token.
+- **Protected credential.** The integration's credential (relay password or API key) is a protected secret of the platform scope: unreadable at rest, bound to the platform settings record rather than to a tenant, never returned to any client, and shown only as configured (see [Secret Protection](secret-protection.md)).
+- **Honest degradation.** When the integration is not configured or failing, email-dependent steps say so plainly and identically to every visitor, never claiming a message was sent or an address verified; nothing else in the platform degrades.
+
+### Platform Email Acceptance Criteria
+
+- A platform admin can configure exactly one platform email integration, with a sender identity and the provider-required settings; missing or invalid input is rejected with a specific message and nothing is saved half-configured.
+- The integration surface shows its provider family, sender address, a credential configured indicator, and its current availability state; reopening it pre-populates every non-secret setting and preserves the stored credential when the credential field is left untouched.
+- A replaced or removed credential is never echoed back on any surface, and disabling or removing the integration returns it to **not configured**, after which a new integration can be configured from scratch.
+- A test send reports the true outcome and failure reason, and the status changes only after a real send.
+- Every configuration change, test send, disable and removal is recorded with actor, time and outcome; no record contains a credential value or fragment.
+- Tenant administrators and tenant users cannot see or change the integration; an attempt is refused with a clear permission message and reveals nothing about the configuration.
+- After saving, testing, disabling or removing from the integration dialog, the platform settings surface reflects the new state without a manual page reload.
 
 ## Notification Channels
 
@@ -49,6 +73,8 @@ Administrators manage the notification system through three dedicated admin page
 - **Recipient Groups** — Create, edit, and delete groups; assign/remove channels from a group; view channel count per group
 - **Notification Log** — Browse all delivery attempts with filtering by status, date, and group; click any row for full delivery detail
 
+Channels and recipient groups can also be created and adjusted conversationally through the [Control Center Assistant](control-center-assistant.md), at parity with these pages and under the same permissions and approval step. Delivery logs are read-only in conversation: they can be reported but never altered. Channel credentials follow the platform's protected-secret indicators — the assistant relays configured / not-configured and never displays a value.
+
 ## Delivery Audit
 
 Every channel delivery attempt is recorded as an immutable log entry with:
@@ -79,6 +105,7 @@ These triggers follow the same dispatch pattern as existing notification types a
 - Notifications are delivered to all channels assigned to the target group; a failure on one channel does not block others
 - Every delivery attempt is logged with source, status, and error detail
 - Delivery log is filterable and accessible from the admin UI
+- Notification channels and recipient groups can be created and changed conversationally at parity with the admin pages, with every change previewed and approved first; delivery logs remain read-only in conversation and channel credentials are only ever reported as configured
 
 ## Out of Scope
 - In-app (UI) notification banners or popups for end users

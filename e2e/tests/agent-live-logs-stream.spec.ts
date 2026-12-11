@@ -70,7 +70,7 @@ test.describe('Agent Live Logs Stream', () => {
     )
 
     await page.goto(`/agents/sessions/${SESSION_ID}`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await streamRequest
     await expect(page.getByText(/Live stream:/)).toBeVisible()

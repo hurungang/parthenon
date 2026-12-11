@@ -18,6 +18,7 @@ import { Visibility, VisibilityOff, ExpandMore, ExpandLess } from '@mui/icons-ma
 import { useTranslation } from 'react-i18next'
 import { useDialogErrorHandler } from '../../hooks/useDialogErrorHandler'
 import PermissionDeniedAlert from '../permissions/PermissionDeniedAlert'
+import { HelpPopover } from '../common/HelpPopover'
 import type { IdentityProviderConfigItem } from '../../api/systemConfigApi'
 import { OIDCTestConfigModal } from './OIDCTestConfigModal'
 import { OIDCTestLoginModal } from './OIDCTestLoginModal'
@@ -243,25 +244,46 @@ export function IdentityProviderConfigForm({
           sx={{ gridColumn: { xs: '1', sm: 'span 2' } }}
         />
 
-        <TextField
-          label={t('systemConfig.identityProviders.scopes')}
-          value={scopes}
-          disabled
-          helperText={t('systemConfig.identityProviders.scopesFixedHint')}
-          sx={{ gridColumn: { xs: '1', sm: 'span 2' } }}
-        />
+        <Box sx={{ gridColumn: { xs: '1', sm: 'span 2' } }} display="flex" alignItems="center" gap={1}>
+          <TextField
+            label={t('systemConfig.identityProviders.scopes')}
+            value={scopes}
+            disabled
+            fullWidth
+          />
+          <HelpPopover
+            ariaLabel={t('common.help')}
+            title={t('systemConfig.identityProviders.scopes')}
+            testId={`idp-${scope}-scopes-help`}
+          >
+            <Typography component="p" variant="body2">
+              {t('systemConfig.identityProviders.scopesFixedHint')}
+            </Typography>
+          </HelpPopover>
+        </Box>
       </Box>
 
       {scope === 'user' ? (
         <>
           {/* Public client — used by the browser sign-in (PKCE, no secret) */}
           <Box mt={2} p={2} border={1} borderColor="divider" borderRadius={1}>
-            <Typography variant="subtitle2" gutterBottom>
-              {t('systemConfig.identityProviders.publicClientSection')}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" display="block" mb={2}>
-              {t('systemConfig.identityProviders.publicClientHint')}
-            </Typography>
+            <Box display="flex" alignItems="center" gap={0.5} mb={2}>
+              <Typography variant="subtitle2">
+                {t('systemConfig.identityProviders.publicClientSection')}
+              </Typography>
+              <HelpPopover
+                ariaLabel={t('common.help')}
+                title={t('systemConfig.identityProviders.publicClientSection')}
+                testId="idp-public-client-help"
+              >
+                <Typography component="p" variant="body2">
+                  {t('systemConfig.identityProviders.publicClientHint')}
+                </Typography>
+                <Typography component="p" variant="body2">
+                  {t('systemConfig.identityProviders.uiClientIdHint')}
+                </Typography>
+              </HelpPopover>
+            </Box>
             <TextField
               label={t('systemConfig.identityProviders.uiClientId')}
               value={publicClientId}
@@ -275,7 +297,7 @@ export function IdentityProviderConfigForm({
               helperText={
                 publicClientIdError
                   ? t('systemConfig.identityProviders.uiClientIdRequired')
-                  : t('systemConfig.identityProviders.uiClientIdHint')
+                  : undefined
               }
               placeholder="parthenon-api-ui"
               fullWidth
@@ -284,19 +306,32 @@ export function IdentityProviderConfigForm({
 
           {/* Confidential client — used by backend services */}
           <Box mt={2} p={2} border={1} borderColor="divider" borderRadius={1}>
-            <Typography variant="subtitle2" gutterBottom>
-              {t('systemConfig.identityProviders.confidentialSection')}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" display="block" mb={2}>
-              {t('systemConfig.identityProviders.confidentialClientHint')}
-            </Typography>
+            <Box display="flex" alignItems="center" gap={0.5} mb={2}>
+              <Typography variant="subtitle2">
+                {t('systemConfig.identityProviders.confidentialSection')}
+              </Typography>
+              <HelpPopover
+                ariaLabel={t('common.help')}
+                title={t('systemConfig.identityProviders.confidentialSection')}
+                testId="idp-confidential-client-help"
+              >
+                <Typography component="p" variant="body2">
+                  {t('systemConfig.identityProviders.confidentialClientHint')}
+                </Typography>
+                <Typography component="p" variant="body2">
+                  {t('systemConfig.identityProviders.clientIdHint')}
+                </Typography>
+                <Typography component="p" variant="body2">
+                  {t('systemConfig.identityProviders.clientSecretHint')}
+                </Typography>
+              </HelpPopover>
+            </Box>
             <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={2}>
               <TextField
                 label={t('systemConfig.identityProviders.clientId')}
                 value={clientId}
                 onChange={(e) => setClientId(e.target.value)}
                 disabled={disabled}
-                helperText={t('systemConfig.identityProviders.clientIdHint')}
               />
               <TextField
                 label={t('systemConfig.identityProviders.clientSecret')}
@@ -305,7 +340,6 @@ export function IdentityProviderConfigForm({
                 disabled={disabled}
                 type={showSecret ? 'text' : 'password'}
                 placeholder={currentConfig?.has_client_secret ? '(configured)' : ''}
-                helperText={t('systemConfig.identityProviders.clientSecretHint')}
                 InputProps={{
                   endAdornment: (
                     <InputAdornment position="end">
@@ -322,12 +356,20 @@ export function IdentityProviderConfigForm({
       ) : (
         /* Agent scope: single client — ui_client_id is never used for agents */
         <Box mt={2} p={2} border={1} borderColor="divider" borderRadius={1}>
-          <Typography variant="subtitle2" gutterBottom>
-            {t('systemConfig.identityProviders.agentClientSection')}
-          </Typography>
-          <Typography variant="caption" color="text.secondary" display="block" mb={2}>
-            {t('systemConfig.identityProviders.agentClientHint')}
-          </Typography>
+          <Box display="flex" alignItems="center" gap={0.5} mb={2}>
+            <Typography variant="subtitle2">
+              {t('systemConfig.identityProviders.agentClientSection')}
+            </Typography>
+            <HelpPopover
+              ariaLabel={t('common.help')}
+              title={t('systemConfig.identityProviders.agentClientSection')}
+              testId="idp-agent-client-help"
+            >
+              <Typography component="p" variant="body2">
+                {t('systemConfig.identityProviders.agentClientHint')}
+              </Typography>
+            </HelpPopover>
+          </Box>
           <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={2}>
             <TextField
               label={t('systemConfig.identityProviders.clientIdAgent')}
@@ -358,13 +400,27 @@ export function IdentityProviderConfigForm({
 
       {/* Advanced options */}
       <Box mt={2}>
-        <Button
-          onClick={() => setAdvancedOpen(!advancedOpen)}
-          endIcon={advancedOpen ? <ExpandLess /> : <ExpandMore />}
-          size="small"
-        >
-          {t('systemConfig.identityProviders.advancedOptions')}
-        </Button>
+        <Box display="flex" alignItems="center" gap={1}>
+          <Button
+            onClick={() => setAdvancedOpen(!advancedOpen)}
+            endIcon={advancedOpen ? <ExpandLess /> : <ExpandMore />}
+            size="small"
+          >
+            {t('systemConfig.identityProviders.advancedOptions')}
+          </Button>
+          <HelpPopover
+            ariaLabel={t('common.help')}
+            title={t('systemConfig.identityProviders.claimsMapping')}
+            testId="idp-advanced-help"
+          >
+            <Typography component="p" variant="body2">
+              {t('systemConfig.identityProviders.claimsMappingHint')}
+            </Typography>
+            <Typography component="p" variant="body2">
+              {t('systemConfig.identityProviders.endpointsAutoDiscovered')}
+            </Typography>
+          </HelpPopover>
+        </Box>
         <Collapse in={advancedOpen}>
           <Box mt={1} p={2} bgcolor="grey.50" borderRadius={1}>
             <TextField
@@ -378,12 +434,8 @@ export function IdentityProviderConfigForm({
               size="small"
               fullWidth
               placeholder="email:email&#10;name:display_name"
-              helperText={t('systemConfig.identityProviders.claimsMappingHint')}
               sx={{ mb: 2 }}
             />
-            <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-              {t('systemConfig.identityProviders.advancedOptions')} (auto-discovered from issuer)
-            </Typography>
             <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={1}>
               <TextField size="small" label={t('systemConfig.identityProviders.authorizationEndpoint')} disabled fullWidth />
               <TextField size="small" label={t('systemConfig.identityProviders.tokenEndpoint')} disabled fullWidth />

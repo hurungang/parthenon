@@ -2,71 +2,71 @@
 
 ## Overview
 
-Implements self-service password reset and signed-in password change for **platform-issued accounts only** (email + bcrypt credential), on top of the existing platform-account auth tier, the existing notification-email dispatch, and a new credential-generation invalidation point. Reset links are single-use, short-lived, hashed at rest and never persisted in the delivery log; account existence is never revealed (federated-only addresses are the one documented exception). The work is sequenced schema → token core → generation enforcement → mail path → public endpoints → change endpoint → frontend → tests → docs.
+Implements self-service password reset and signed-in password change for **platform-issued accounts only** (email + bcrypt credential), on top of the existing platform-account auth tier, the platform email integration (`PlatformMailDispatcher` + `PlatformEmailDelivery`), and a new credential-generation invalidation point. Reset links are single-use, short-lived, hashed at rest and never persisted by the delivery record (which stores no body); account existence is never revealed (federated-only addresses are the one documented exception). The work is sequenced schema → token core → generation enforcement → mail path → public endpoints → change endpoint → frontend → tests → docs.
 
 ## Task Checklist
 
 ### Phase 1 — Data foundation
 
-- [ ] 1.1 — Add the `PasswordResetRequest` model with status/source enums
-- [ ] 1.2 — Export the new model from the models package
-- [ ] 1.3 — Add credential-generation and invalidation fields to `PlatformUser`
-- [ ] 1.4 — Extend `TenantAuditEventType` with the four password lifecycle events
-- [ ] 1.5 — Extend notification `SourceType` with `password_reset` and `password_changed`
-- [ ] 1.6 — Generate, review and apply the Alembic migration
+- [x] 1.1 — Add the `PasswordResetRequest` model with status/source enums
+- [x] 1.2 — Export the new model from the models package
+- [x] 1.3 — Add credential-generation and invalidation fields to `PlatformUser`
+- [x] 1.4 — Extend `TenantAuditEventType` with the four password lifecycle events
+- [x] 1.5 — ~~Extend notification `SourceType` with `password_reset` and `password_changed`~~ — **superseded by `platform-email-integration`**: password mail is carried by the platform-scoped `PlatformEmailDelivery` record (`consumer` vocabulary), the tenant `NotificationLog` source types stay unchanged.
+- [x] 1.6 — Generate, review and apply the Alembic migration
 
 ### Phase 2 — Reset token core
 
-- [ ] 2.1 — Implement reset-token issuing (keyed hash at rest, TTL, supersede older requests)
-- [ ] 2.2 — Implement reset-token resolution and single-use consumption
-- [ ] 2.3 — Implement credential replacement that reuses the existing password rules
-- [ ] 2.4 — Implement reset throttling (per source visible, per account silent)
+- [x] 2.1 — Implement reset-token issuing (keyed hash at rest, TTL, supersede older requests)
+- [x] 2.2 — Implement reset-token resolution and single-use consumption
+- [x] 2.3 — Implement credential replacement that reuses the existing password rules
+- [x] 2.4 — Implement reset throttling (per source visible, per account silent)
 
 ### Phase 3 — Credential generation enforcement
 
-- [ ] 3.1 — Stamp `credential_version` on platform-account tokens
-- [ ] 3.2 — Enforce the generation at Control Center token validation
-- [ ] 3.3 — Enforce the generation for token validation used by Communication Hub
+- [x] 3.1 — Stamp `credential_version` on platform-account tokens
+- [x] 3.2 — Enforce the generation at Control Center token validation
+- [x] 3.3 — Enforce the generation for token validation used by Communication Hub
 
-### Phase 4 — Account-lifecycle mail on the existing dispatch
+### Phase 4 — Account-lifecycle mail on the platform email integration
 
-- [ ] 4.1 — Designate the platform (root-tenant) account-lifecycle email channel via a platform setting
-- [ ] 4.2 — Add a direct channel send that records a redacted delivery body
-- [ ] 4.3 — Compose the reset-link and password-changed messages
-- [ ] 4.4 — Surface real delivery outcomes (sent / unavailable / failed)
-- [ ] 4.5 — Expose the email-availability capability probe
+- [x] 4.1 — ~~Designate the platform (root-tenant) account-lifecycle email channel via a platform setting~~ — **superseded — implemented via `PlatformMailDispatcher`**: no root-tenant channel designation, no platform setting key; mail rides the singleton platform email integration.
+- [x] 4.2 — ~~Add a direct channel send that records a redacted delivery body~~ — **superseded — implemented via `PlatformMailDispatcher`**: the platform-scoped `PlatformEmailDelivery` record stores no body at all.
+- [x] 4.3 — Compose the reset-link and password-changed messages
+- [x] 4.4 — Surface real delivery outcomes (sent / unavailable / failed)
+- [x] 4.5 — Expose the email-availability capability probe
 
 ### Phase 5 — Public reset endpoints
 
-- [ ] 5.1 — Add the non-enumerable reset request endpoint
-- [ ] 5.2 — Add the reset redemption endpoint
-- [ ] 5.3 — Allowlist the public paths and apply request limits
-- [ ] 5.4 — Record the reset request/completed/failed audit events
+- [x] 5.1 — Add the non-enumerable reset request endpoint
+- [x] 5.2 — Add the reset redemption endpoint
+- [x] 5.3 — Allowlist the public paths and apply request limits
+- [x] 5.4 — Record the reset request/completed/failed audit events
 
 ### Phase 6 — Authenticated change endpoint
 
-- [ ] 6.1 — Add the authenticated change-password endpoint with current-password verification
-- [ ] 6.2 — Keep the acting session signed in and record audit + notification
+- [x] 6.1 — Add the authenticated change-password endpoint with current-password verification
+- [x] 6.2 — Keep the acting session signed in and record audit + notification
 
 ### Phase 7 — Frontend surfaces
 
-- [ ] 7.1 — Add i18n keys for all new copy
-- [ ] 7.2 — Add the password-reset API client module
-- [ ] 7.3 — Build the forgot-password page and its confirmation state
-- [ ] 7.4 — Build the reset-password page with valid/expired/used states
-- [ ] 7.5 — Build the signed-in change-password page
-- [ ] 7.6 — Build the shared password-rules checklist and federated notice
-- [ ] 7.7 — Add the forgot-password entry point to the sign-in page
-- [ ] 7.8 — Register the new routes and the account menu entry
-- [ ] 7.9 — Handle local session teardown after reset and token replacement after change
+- [x] 7.1 — Add i18n keys for all new copy
+- [x] 7.2 — Add the password-reset API client module
+- [x] 7.3 — Build the forgot-password page and its confirmation state
+- [x] 7.4 — Build the reset-password page with valid/expired/used states
+- [x] 7.5 — Build the signed-in change-password page
+- [x] 7.6 — Build the shared password-rules checklist and federated notice
+- [x] 7.7 — Add the forgot-password entry point to the sign-in page
+- [x] 7.8 — Register the new routes and the account menu entry
+- [x] 7.9 — Handle local session teardown after reset and token replacement after change
 
 ### Phase 8 — Tests
 
-- [ ] 8.1 — Backend unit tests for token issuing, hashing, expiry and password rules
-- [ ] 8.2 — Backend API tests for non-enumerability, throttling and the federated exception
-- [ ] 8.3 — Backend API tests for single-use redemption and session invalidation
-- [ ] 8.4 — Backend tests for the change endpoint and delivery-body redaction
-- [ ] 8.5 — Frontend tests for the three new surfaces
+- [x] 8.1 — Backend unit tests for token issuing, hashing, expiry and password rules
+- [x] 8.2 — Backend API tests for non-enumerability, throttling and the federated exception
+- [x] 8.3 — Backend API tests for single-use redemption and session invalidation
+- [x] 8.4 — Backend tests for the change endpoint and delivery-record redaction
+- [x] 8.5 — Frontend tests for the three new surfaces
 
 ### Phase 9 — Documentation
 
@@ -104,13 +104,17 @@ Add `password_reset_requested`, `password_reset_completed`, `password_reset_fail
 
 ### 1.5 — Extend notification `SourceType` with `password_reset` and `password_changed`
 
-Add the two members to `SourceType` in `backend/app/db/models/notifications.py`. No new notification entity, no new delivery table.
+> **Superseded by `platform-email-integration`.** Password-lifecycle mail is carried
+> by the platform-scoped `PlatformEmailDelivery` record (its `consumer` vocabulary
+> already includes `password_reset` / `password_changed`). The tenant `NotificationLog`
+> source types are **not** extended and no second delivery entity is introduced. No
+> schema change is made here.
 
-**Done when**: the enum members exist and `NotificationLog` still has exactly one delivery record per attempt.
+**Done when**: not applicable — superseded before implementation.
 
 ### 1.6 — Generate, review and apply the Alembic migration
 
-Run autogenerate from `backend/`, then hand-review the migration as `AGENTS.md` requires: correct revision chain, enum declarations that do not attempt to recreate an existing type, no parameterized DDL statements, explicit value-addition handling for the two extended enums, and a reversible downgrade. Apply with `alembic upgrade head` and confirm with `alembic current`.
+Run autogenerate from `backend/`, then hand-review the migration as `AGENTS.md` requires: correct revision chain (on top of the platform email integration revision), enum declarations that do not attempt to recreate an existing type, no parameterized DDL statements, explicit value-addition handling for the audit enum only (the tenant notification `SourceType` is not extended), the explicit `credential_version = 0` backfill, and a reversible downgrade. Apply with `alembic upgrade head` and confirm with `alembic current`.
 
 **Done when**: `alembic current` shows the new revision as head, the table and the three `platform_users` columns exist, and a downgrade/re-upgrade round trip succeeds on a scratch database.
 
@@ -165,37 +169,45 @@ Communication Hub validates the platform-account token locally on its `/mcp*` su
 
 **Done when**: a stale-generation token presented to the hub is refused, OIDC tokens are unaffected, and the hub still holds no database connection.
 
-## Phase 4 — Account-lifecycle mail on the existing dispatch
+## Phase 4 — Account-lifecycle mail on the platform email integration
 
-### 4.1 — Designate the platform (root-tenant) account-lifecycle email channel via a platform setting
+> **Historical note:** tasks 4.1 and 4.2 originally proposed a designated root-tenant
+> notification channel and a `NotificationService.send_to_channel` helper. Both were
+> superseded by `platform-email-integration` before implementation: mail is delivered by
+> `PlatformMailDispatcher` and recorded in the platform-scoped `PlatformEmailDelivery`
+> (no body, no `NotificationLog`, no root-tenant channel, no `send_to_channel`).
+> 4.3–4.5 were implemented in `platform_account_mail_service.py` and
+> `PlatformPasswordLifecycleService` on the dispatcher path.
 
-Add a platform setting key (for example `account_lifecycle_email_channel_id`) holding the chosen channel identifier, seeded as absent in `PlatformSettingsService.seed_defaults`. Extend the platform-settings write path (`backend/app/api/v1/platform/settings.py`) to validate, when this key is set, that the channel exists, belongs to the root tenant, is active, and is an email channel type (SMTP, SendGrid or Resend). Absent or invalid means "email unavailable", never "use a tenant channel".
+### 4.1 — ~~Designate the platform (root-tenant) account-lifecycle email channel via a platform setting~~
 
-**Done when**: an operator can designate a root-tenant email channel; a non-root, inactive or non-email channel is refused with a clear message; deleting or deactivating the channel degrades to unavailable rather than failing at send time.
+Superseded. No platform setting key (such as `account_lifecycle_email_channel_id`) is added, and `PlatformSettingsService` is not extended. The operator configures the singleton **platform email integration** in platform settings; that integration is the only source of sender identity and credential for password mail.
 
-### 4.2 — Add a direct channel send that records a redacted delivery body
+**Done when**: not applicable — superseded before implementation.
 
-Add a public direct-send method to `NotificationService` (`backend/app/services/notifications/notification_service.py`) that takes the channel id, recipient, subject, the real body and an explicit log body. It resolves and decrypts the channel properties, dispatches through the existing provider selection, writes exactly one delivery record through `NotificationRepository.create_notification_log`, and records the outcome through `DeliveryTracker`. The real body is what the provider sends; the redacted log body is what is persisted, because `NotificationLog.body` is non-null. Never route password mail through the group path, which would persist the rendered body.
+### 4.2 — ~~Add a direct channel send that records a redacted delivery body~~
 
-**Done when**: a password-mail delivery record exists with status and error but its body contains no token and no link, and no second delivery entity was introduced.
+Superseded. Password mail does not go through `NotificationService`; `PlatformMailDispatcher` sends through the existing SMTP/SendGrid/Resend provider implementations and writes exactly one platform-scoped `PlatformEmailDelivery` row per attempt. That record has **no body column**, so the reset link/token can never be persisted as a second copy of the credential.
+
+**Done when**: not applicable — superseded before implementation.
 
 ### 4.3 — Compose the reset-link and password-changed messages
 
-Add `backend/app/services/tenancy/platform_account_mail_service.py`. It resolves the designated channel, resolves the root tenant for the delivery record's tenant attribution, composes the reset message (containing the single-use link built from the frontend base URL and the raw token) and the change notice (no link, no credential material), and returns a structured outcome. Compose from i18n-agnostic plain text; no user-supplied content is interpolated into the mail beyond the account's own address.
+Add `backend/app/services/tenancy/platform_account_mail_service.py`. It composes the reset message (containing the single-use link built from `settings.frontend_base_url` and the raw token) and the change notice (no link, no credential material), and sends both through `PlatformMailDispatcher` with consumers `password_reset` / `password_changed`. Compose from i18n-agnostic plain text; no user-supplied content is interpolated into the mail beyond the account's own address. No tenant is resolved and no root-tenant delivery attribution is written.
 
-**Done when**: both message builders exist, the reset message is the only place the raw token appears, and every send carries a redacted log body.
+**Done when**: both message builders exist, the reset message is the only place the raw token appears, and every send is recorded as a platform delivery row with no body.
 
 ### 4.4 — Surface real delivery outcomes (sent / unavailable / failed)
 
-Have the mail service and the endpoints distinguish three outcomes: `sent`, `unavailable` (no designated channel, channel inactive, or channel deleted) and `failed` (provider error). `unavailable` and `failed` must never be reported to the user as a successful send. Map provider errors to `failed` without leaking provider credentials in the response or the log body.
+Have the mail service and the endpoints distinguish the outcomes: `sent`, `unconfirmed` (the provider accepted but no terminal delivered evidence), `unavailable` (no integration, disabled, undecryptable credential, or unsupported provider family) and `failed` (provider error). `unavailable` and `failed` must never be reported to the user as a successful send. Map provider errors to `failed` without leaking provider credentials in the response or the recorded reason.
 
-**Done when**: an unconfigured deployment reports `unavailable` on both the request and the change path, a forced provider error reports `failed`, and neither case returns a success message.
+**Done when**: an unconfigured or disabled integration reports `unavailable` on both the request and the change path, a forced provider error reports `failed`, and neither case returns a success message.
 
 ### 4.5 — Expose the email-availability capability probe
 
-Add a tiny public capability read (for example `GET /auth/password-reset/capability`) returning only whether account-lifecycle email is currently available. It carries no account information, so it cannot be used to enumerate. The forgot-password page uses it to render the honest unavailable state before submission; the request endpoint also reports the same fact.
+Add a tiny public capability read (`GET /auth/password-reset/capability`) returning only whether account-lifecycle email is currently available (derived from the platform email integration) and the reset-link lifetime. It carries no account information, so it cannot be used to enumerate. The forgot-password page uses it to render the honest unavailable state before submission; the request endpoint also reports the same fact.
 
-**Done when**: the probe answers without authentication, reflects the designated-channel state, and returns no account-derived data.
+**Done when**: the probe answers without authentication, reflects the integration's derived availability, and returns no account-derived data.
 
 ## Phase 5 — Public reset endpoints
 
@@ -283,7 +295,7 @@ Add a "Forgot password?" action to the platform password form in `frontend/src/p
 
 ### 7.8 — Register the new routes and the account menu entry
 
-Add `/forgot-password` and `/reset-password` as public routes and the change-password route as a protected route in `frontend/src/app/AppRouter.tsx`. In `frontend/src/app/AppShell.tsx`, turn the avatar into a small menu offering "Change password" (only when the session claims carry the platform-account marker) and "Sign out"; add the nav/i18n label.
+Add `/forgot-password` and `/reset-password` as public routes, `/check-email` and `/verify-email` as public routes (the latter two owned by `platform-email-integration`), and the change-password route `/settings/security` as a protected route in `frontend/src/app/AppRouter.tsx`; `/account` is the protected account surface. In `frontend/src/app/AppShell.tsx`, turn the avatar into a small menu offering "Account" and "Change password" (only when the session claims carry the platform-account marker) and "Sign out"; add the nav/i18n label.
 
 **Done when**: all three routes resolve, the menu entry appears only for platform-issued sessions, and sign-out behaviour is unchanged.
 
@@ -313,9 +325,9 @@ Cover: token redeems once; second attempt refused; superseded token refused; exp
 
 **Done when**: tests prove the generation bump invalidates old tokens end to end through the auth middleware.
 
-### 8.4 — Backend tests for the change endpoint and delivery-body redaction
+### 8.4 — Backend tests for the change endpoint and delivery-record redaction
 
-Cover wrong current password (no change, no 401), federated refusal, successful change returning a working token while the pre-change token fails, audit rows written, and the delivery record body containing neither token nor link for both reset and change mail.
+Cover wrong current password (no change, no 401), federated refusal, successful change returning a working token while the pre-change token fails, audit rows written, and the platform delivery record containing neither token nor link (it has no body column) for both reset and change mail.
 
 **Done when**: the redaction assertion runs against the persisted delivery row, not a mock.
 
@@ -335,9 +347,9 @@ Apply the update instructions recorded in `prd.md`, `spec-change.md`, `architect
 
 ### 9.2 — Document the operator obligation, honest degradation and administrator fallback
 
-Document the designated platform-level (root-tenant) account-lifecycle channel, what happens when it is missing or failing, and the administrator's fallback for a locked-out user (the runbook addition). Cross-reference the existing notification-email configuration rather than inventing new email settings.
+Document the platform email integration (configure + test in Platform Settings → Platform Email), what happens when it is missing, disabled or failing, and the administrator's fallback for a locked-out user (the runbook addition). Also document `FRONTEND_BASE_URL` as the one new variable used to build reset/verification links. Cross-reference the platform email integration documentation rather than inventing new email settings.
 
-**Done when**: an operator can configure the channel from the documented steps and an administrator has a written fallback.
+**Done when**: an operator can configure and test the integration from the documented steps and an administrator has a written fallback.
 
 ### 9.3 — Final consistency pass over change docs and master docs
 
@@ -353,9 +365,9 @@ Re-read `implementation-plan.md`, `tech-spec.md` and the change docs against the
 - [ ] Known, unknown and federated addresses return their documented, distinct responses
 - [ ] Reset revokes every session including the requesting one; change keeps the acting session
 - [ ] `credential_version` enforced on Control Center and on the hub's platform-token path
-- [ ] Password mail reuses the existing notification dispatch with a redacted delivery body
+- [ ] Password mail is delivered by `PlatformMailDispatcher` and recorded in `PlatformEmailDelivery` (no body, no `NotificationLog`)
 - [ ] Missing or failing email is reported honestly as unavailable/failed, never as success
-- [ ] Account-lifecycle channel is platform (root-tenant) level and operator-designated
+- [ ] Account-lifecycle mail is platform-scoped through the singleton platform email integration and operator-configured (no channel designation)
 - [ ] All four audit event types are written with security relevance set
 - [ ] Forgot, reset and change screens match the approved prototype and use `t()` for all copy
 - [ ] Backend and frontend test suites pass with no new regressions

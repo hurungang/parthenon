@@ -1,9 +1,13 @@
 /**
  * PlatformSettingsPage — platform configuration including the tenancy
- * switch.  Enabling multi-tenancy is a major, one-way-feeling operation:
- * the page shows an explicit adoption warning and requires typing a
- * confirmation phrase before the toggle is sent.  Errors surface per the
- * dialog error handling standard.
+ * switch and the platform email integration.
+ *
+ * Enabling multi-tenancy is a major, one-way-feeling operation: the page shows
+ * an explicit adoption warning and requires typing a confirmation phrase
+ * before the toggle is sent.  Platform email is a separate, singleton
+ * deployment-level sender — it is independent of the tenancy switch and never
+ * a tenant notification channel.  Errors surface per the dialog error handling
+ * standard.
  */
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -27,11 +31,24 @@ import {
   Typography,
 } from '@mui/material'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
+import { HelpPopover } from '../../components/common/HelpPopover'
 import { useDialogErrorHandler } from '../../hooks/useDialogErrorHandler'
 import {
   getPlatformSettings,
   updatePlatformSetting,
 } from '../../api/platformAdminApi'
+import {
+  getPlatformEmailIntegration,
+  savePlatformEmailIntegration,
+} from '../../api/platformEmailApi'
+import { EmailIntegrationCard } from '../../components/platform/EmailIntegrationCard'
+import { EmailIntegrationDialog } from '../../components/platform/EmailIntegrationDialog'
+import { TestSendDialog } from '../../components/platform/TestSendDialog'
+import {
+  RemoveIntegrationDialog,
+  type IntegrationDestructiveMode,
+} from '../../components/platform/RemoveIntegrationDialog'
+import { PlatformDeliveryRecordTable } from '../../components/platform/PlatformDeliveryRecordTable'
 
 const CONFIRM_PHRASE = 'ENABLE'
 
@@ -42,11 +59,21 @@ export function PlatformSettingsPage() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [confirmText, setConfirmText] = useState('')
   const [adoptionResult, setAdoptionResult] = useState<string | null>(null)
+  const [editOpen, setEditOpen] = useState(false)
+  const [testOpen, setTestOpen] = useState(false)
+  const [destructiveMode, setDestructiveMode] = useState<IntegrationDestructiveMode | null>(null)
 
   const settingsQuery = useQuery({
     queryKey: ['platform', 'settings'],
     queryFn: getPlatformSettings,
   })
+
+  const integrationQuery = useQuery({
+    queryKey: ['platform', 'email-integration'],
+    queryFn: getPlatformEmailIntegration,
+  })
+
+  const integration = integrationQuery.data ?? null
 
   const toggleMutation = useMutation({
     mutationFn: (enabled: boolean) =>
@@ -66,6 +93,16 @@ export function PlatformSettingsPage() {
         setAdoptionResult(t('platform.settings.disableDone'))
       }
       void queryClient.invalidateQueries({ queryKey: ['platform'] })
+    },
+    onError: (err) => {
+      setDialogError(err)
+    },
+  })
+
+  const enableMutation = useMutation({
+    mutationFn: () => savePlatformEmailIntegration({ enabled: true }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['platform', 'email-integration'] })
     },
     onError: (err) => {
       setDialogError(err)
@@ -94,10 +131,23 @@ export function PlatformSettingsPage() {
         <CardContent>
           <Box display="flex" alignItems="center" justifyContent="space-between">
             <Box>
-              <Typography variant="h6">{t('platform.settings.tenancySwitch')}</Typography>
-              <Typography variant="body2" color="text.secondary" maxWidth={560}>
-                {t('platform.settings.tenancyHelp')}
-              </Typography>
+              <Box display="flex" alignItems="center" gap={0.5}>
+                <Typography variant="h6">{t('platform.settings.tenancySwitch')}</Typography>
+                <HelpPopover
+                  ariaLabel={t('common.help')}
+                  title={t('platform.settings.tenancySwitch')}
+                  testId="tenancy-help"
+                >
+                  <Typography component="p" variant="body2">
+                    {t('platform.settings.tenancyHelp')}
+                  </Typography>
+                  {enabled && (
+                    <Typography component="p" variant="body2">
+                      {t('platform.settings.tenancyOnNote')}
+                    </Typography>
+                  )}
+                </HelpPopover>
+              </Box>
             </Box>
             {busy ? (
               <CircularProgress size={26} />
@@ -125,14 +175,62 @@ export function PlatformSettingsPage() {
               />
             )}
           </Box>
-
-          {enabled && (
-            <Alert severity="info" sx={{ mt: 2 }}>
-              {t('platform.settings.tenancyOnNote')}
-            </Alert>
-          )}
         </CardContent>
       </Card>
+
+      {/* Platform email — a separate, deployment-level sender. */}
+      <Box mt={3}>
+        {integrationQuery.isError && (
+          <Alert severity="error" sx={{ mb: 1 }}>
+            {t('platformEmail.card.loadError')}
+          </Alert>
+        )}
+        <EmailIntegrationCard
+          integration={integration}
+          loading={integrationQuery.isLoading}
+          enablePending={enableMutation.isPending}
+          onEdit={() => {
+            clearDialogError()
+            setEditOpen(true)
+          }}
+          onTest={() => {
+            clearDialogError()
+            setTestOpen(true)
+          }}
+          onDisable={() => {
+            clearDialogError()
+            setDestructiveMode('disable')
+          }}
+          onRemove={() => {
+            clearDialogError()
+            setDestructiveMode('remove')
+          }}
+          onEnable={() => {
+            clearDialogError()
+            enableMutation.mutate()
+          }}
+        />
+      </Box>
+
+      <Box mt={3}>
+        <PlatformDeliveryRecordTable configured={integration?.configured ?? false} />
+      </Box>
+
+      <EmailIntegrationDialog
+        open={editOpen}
+        integration={integration}
+        onClose={() => setEditOpen(false)}
+      />
+      <TestSendDialog
+        open={testOpen}
+        integration={integration}
+        onClose={() => setTestOpen(false)}
+      />
+      <RemoveIntegrationDialog
+        open={destructiveMode !== null}
+        mode={destructiveMode ?? 'disable'}
+        onClose={() => setDestructiveMode(null)}
+      />
 
       {/* Enable confirmation dialog — irreversible adoption warning */}
       <Dialog

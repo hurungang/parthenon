@@ -3,13 +3,13 @@
 
 ## 1. Epic Overview
 
-The MCP Demo App introduces a minimal Model Context Protocol (MCP) application that authenticates using the Keycloak ai_agent realm and exposes three greeting demo tools (`helloWorld`, `helloAgent`, `helloUser`). Its purpose is to validate the end-to-end flow of dual identity within the MCP ecosystem — agent identity (from `Authorization` header) and user identity (from `X-User-Identity` header) — including passthrough session type, per-identity `mcp_role` claim-based access control, and ensuring both agents and users are recognized as first-class OIDC principals. This proof of concept enables seamless integration with the Parthenon MCP Hub and provides a reference for future agent-based capabilities.
+The MCP Demo App introduces a minimal Model Context Protocol (MCP) application that authenticates using the Keycloak ai_agents realm and exposes three greeting demo tools (`helloWorld`, `helloAgent`, `helloUser`). Its purpose is to validate the end-to-end flow of dual identity within the MCP ecosystem — agent identity (from `Authorization` header) and user identity (from `X-User-Identity` header) — including passthrough session type, per-identity `mcp_role` claim-based access control, and ensuring both agents and users are recognized as first-class OIDC principals. This proof of concept enables seamless integration with the Parthenon MCP Hub and provides a reference for future agent-based capabilities.
 
 The app also offers a **second demo mode**: a fictional airline travel-booking scenario — flight search, ticket booking, payment link, ticket status, check-in, seat selection, and cancellation — backed by minimal in-memory sample data and no external systems. Where the greeting tools prove identity plumbing, the booking scenario tells the business story: a conversational agent completing a realistic multi-step workflow through governed tool calls, with confirm-before-write governance on every state-changing step, a visible permission-denial path, and a scripted (zero-model) execution of the check-in capability. It is runnable end to end from both the platform chat UI and the agent client demo app. See the [Airline Booking Demo walkthrough](../../reference/airline-booking-demo-walkthrough.md).
 
 ## 2. Business Goals
 
-- Demonstrate successful authentication of agent identities via Keycloak ai_agent realm in an MCP app
+- Demonstrate successful authentication of agent identities via Keycloak ai_agents realm in an MCP app
 - Demonstrate successful authentication of user identities via Keycloak user realm in an MCP app
 - Validate that both agent and user identities are preserved and accessible throughout the MCP app flow
 - Prove that per-identity `mcp_role` claim-based tool access control works as designed

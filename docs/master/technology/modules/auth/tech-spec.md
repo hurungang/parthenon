@@ -88,8 +88,8 @@ The auth middleware is tenant-aware since the multi-tenant support change (full 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `JWTAuthMiddleware._check_tenant_claim` / `_audit_claim_mismatch` | methods (new) | Reject tokens whose `tenant` claim does not match the request-resolved tenant; audited | `backend/app/middleware/auth.py` |
-| `_inject_tenant_claim` | function (new) | Validation-time injection of the `tenant` claim (slug) from the resolved login context's provider registry binding (own → shared → root slot) — never from the request's `X-Tenant` header | `backend/app/middleware/auth.py` |
-| `_try_oidc_token` | function (modified) | Validates against the provider resolvable for the resolved login context (per-tenant / shared / root provider slots) | `backend/app/middleware/auth.py` |
+| `_inject_tenant_claim` | function (new) | Validation-time injection of the `tenant` claim (slug) from the resolved login context's provider registry binding (own slot only; root slot when tenancy is off) — never from the request's `X-Tenant` header | `backend/app/middleware/auth.py` |
+| `_try_oidc_token` | function (modified) | Validates against the provider resolvable for the resolved login context (per-tenant slot; root slot when tenancy is off) | `backend/app/middleware/auth.py` |
 | `_try_platform_account_token` | function (new) | Auth tier 1b: validates platform-account JWTs (self-serve registered accounts) outside the per-tenant OIDC registry | `backend/app/middleware/auth.py` |
 | `JWTAuthMiddleware._maybe_jit_default_role` | method (new) | Sign-in admission hook: JIT-creates an active non-root tenant membership with the provider's default tenant role on first sign-in (idempotent, audited) | `backend/app/middleware/auth.py` |
 | `validate_raw_token` | function (modified) | Token validation pipeline with per-tenant provider resolution | `backend/app/middleware/auth.py` |

@@ -1,0 +1,255 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Parthenon on AWS - ECS services with Cloud Map registration, load balancer
+  attachment, rollout guards and Control Center ordering.
+
+Parameters:
+  Prefix:
+    Type: String
+    Default: parthenon
+  ClusterName:
+    Type: String
+  NamespaceId:
+    Type: String
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet::Id
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet::Id
+  ControlCenterSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  AgentRuntimeSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  CommunicationHubSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  FrontendSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  OtelSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  ControlCenterTaskDefinitionArn:
+    Type: String
+  AgentRuntimeTaskDefinitionArn:
+    Type: String
+  CommunicationHubTaskDefinitionArn:
+    Type: String
+  FrontendTaskDefinitionArn:
+    Type: String
+  OtelTaskDefinitionArn:
+    Type: String
+  ControlCenterTargetGroupArn:
+    Type: String
+  FrontendTargetGroupArn:
+    Type: String
+  CommunicationHubTargetGroupArn:
+    Type: String
+  DesiredCount:
+    Type: Number
+    Default: 1
+    MinValue: 0
+    MaxValue: 10
+
+Resources:
+  ControlCenterDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: control-center
+      NamespaceId: !Ref NamespaceId
+      DnsConfig:
+        RoutingPolicy: MULTIVALUE
+        DnsRecords:
+          - Type: A
+            TTL: 10
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+
+  AgentRuntimeDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: agent-runtime
+      NamespaceId: !Ref NamespaceId
+      DnsConfig:
+        RoutingPolicy: MULTIVALUE
+        DnsRecords:
+          - Type: A
+            TTL: 10
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+
+  CommunicationHubDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: communication-hub
+      NamespaceId: !Ref NamespaceId
+      DnsConfig:
+        RoutingPolicy: MULTIVALUE
+        DnsRecords:
+          - Type: A
+            TTL: 10
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+
+  ControlCenterService:
+    Type: AWS::ECS::Service
+    Properties:
+      ServiceName: control-center
+      Cluster: !Ref ClusterName
+      TaskDefinition: !Ref ControlCenterTaskDefinitionArn
+      LaunchType: FARGATE
+      DesiredCount: !Ref DesiredCount
+      HealthCheckGracePeriodSeconds: 180
+      EnableExecuteCommand: false
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets:
+            - !Ref PrivateSubnet1
+            - !Ref PrivateSubnet2
+          SecurityGroups:
+            - !Ref ControlCenterSecurityGroup
+      LoadBalancers:
+        - ContainerName: control-center
+          ContainerPort: 8000
+          TargetGroupArn: !Ref ControlCenterTargetGroupArn
+      ServiceRegistries:
+        - RegistryArn: !GetAtt ControlCenterDiscovery.Arn
+
+  AgentRuntimeService:
+    Type: AWS::ECS::Service
+    DependsOn:
+      - ControlCenterService
+    Properties:
+      ServiceName: agent-runtime
+      Cluster: !Ref ClusterName
+      TaskDefinition: !Ref AgentRuntimeTaskDefinitionArn
+      LaunchType: FARGATE
+      DesiredCount: !Ref DesiredCount
+      HealthCheckGracePeriodSeconds: 180
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets:
+            - !Ref PrivateSubnet1
+            - !Ref PrivateSubnet2
+          SecurityGroups:
+            - !Ref AgentRuntimeSecurityGroup
+      ServiceRegistries:
+        - RegistryArn: !GetAtt AgentRuntimeDiscovery.Arn
+
+  CommunicationHubService:
+    Type: AWS::ECS::Service
+    DependsOn:
+      - ControlCenterService
+    Properties:
+      ServiceName: communication-hub
+      Cluster: !Ref ClusterName
+      TaskDefinition: !Ref CommunicationHubTaskDefinitionArn
+      LaunchType: FARGATE
+      DesiredCount: !Ref DesiredCount
+      HealthCheckGracePeriodSeconds: 180
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets:
+            - !Ref PrivateSubnet1
+            - !Ref PrivateSubnet2
+          SecurityGroups:
+            - !Ref CommunicationHubSecurityGroup
+      LoadBalancers:
+        - ContainerName: communication-hub
+          ContainerPort: 8002
+          TargetGroupArn: !Ref CommunicationHubTargetGroupArn
+      ServiceRegistries:
+        - RegistryArn: !GetAtt CommunicationHubDiscovery.Arn
+
+  FrontendService:
+    Type: AWS::ECS::Service
+    DependsOn:
+      - ControlCenterService
+    Properties:
+      ServiceName: frontend
+      Cluster: !Ref ClusterName
+      TaskDefinition: !Ref FrontendTaskDefinitionArn
+      LaunchType: FARGATE
+      DesiredCount: !Ref DesiredCount
+      HealthCheckGracePeriodSeconds: 60
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets:
+            - !Ref PrivateSubnet1
+            - !Ref PrivateSubnet2
+          SecurityGroups:
+            - !Ref FrontendSecurityGroup
+      LoadBalancers:
+        - ContainerName: frontend
+          ContainerPort: 80
+          TargetGroupArn: !Ref FrontendTargetGroupArn
+
+  OtelCollectorService:
+    Type: AWS::ECS::Service
+    Properties:
+      ServiceName: otel-collector
+      Cluster: !Ref ClusterName
+      TaskDefinition: !Ref OtelTaskDefinitionArn
+      LaunchType: FARGATE
+      DesiredCount: !Ref DesiredCount
+      HealthCheckGracePeriodSeconds: 60
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets:
+            - !Ref PrivateSubnet1
+            - !Ref PrivateSubnet2
+          SecurityGroups:
+            - !Ref OtelSecurityGroup
+
+Outputs:
+  ControlCenterServiceName:
+    Value: !GetAtt ControlCenterService.Name
+    Export:
+      Name: !Sub "${Prefix}-ControlCenterServiceName"
+  AgentRuntimeServiceName:
+    Value: !GetAtt AgentRuntimeService.Name
+    Export:
+      Name: !Sub "${Prefix}-AgentRuntimeServiceName"
+  CommunicationHubServiceName:
+    Value: !GetAtt CommunicationHubService.Name
+    Export:
+      Name: !Sub "${Prefix}-CommunicationHubServiceName"
+  FrontendServiceName:
+    Value: !GetAtt FrontendService.Name
+    Export:
+      Name: !Sub "${Prefix}-FrontendServiceName"
+  OtelCollectorServiceName:
+    Value: !GetAtt OtelCollectorService.Name
+    Export:
+      Name: !Sub "${Prefix}-OtelCollectorServiceName"

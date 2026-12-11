@@ -436,6 +436,14 @@ class Settings(BaseSettings):
     control_center_url: str = Field(default="http://localhost:8000")
     agent_runtime_url: str = Field(default="http://localhost:8001")
 
+    # Public Web UI origin — used to build absolute links inside platform
+    # account email (the password-reset link today).  Defaults to the Vite
+    # dev server; production/self-hosted deployments set FRONTEND_BASE_URL
+    # to the browser-facing origin (no trailing slash required).  This is the
+    # only new configuration the password-lifecycle mail introduces — no
+    # second email configuration, channel designation or provider setting.
+    frontend_base_url: str = Field(default="http://localhost:5173")
+
     # Communication Hub — MCP protocol server feature flag (opt-in)
     # When enabled, the CH exposes a standard MCP protocol endpoint (initialize /
     # tools/list / tools/call over Streamable HTTP and SSE) authenticated by API keys.

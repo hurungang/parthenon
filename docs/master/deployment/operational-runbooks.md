@@ -308,7 +308,7 @@ No rollback is needed for this operation. The Group Membership mapper is additiv
 
 ## 10. Multi-Tenancy Enable / Disable and Cross-Tenant Audit Triage
 
-Use this runbook when enabling or disabling the tenancy platform switch (`multi_tenancy_enabled`), or when triaging cross-tenant audit signals. Full procedures live in [first-time-deployment.md](first-time-deployment.md) Step 13 (enable) and [rollback-change-specific.md](rollback-change-specific.md) Change-Specific Rollback: Multi-Tenant Support (revert); runtime triage details are owned by the operations documentation — see [../operations/runbooks/tenant-adoption-and-scope-denials.md](../operations/runbooks/tenant-adoption-and-scope-denials.md) and [../operations/runbooks/tenant-signin-failure.md](../operations/runbooks/tenant-signin-failure.md).
+Use this runbook when enabling or disabling the tenancy platform switch (`multi_tenancy_enabled`), or when triaging cross-tenant audit signals. Full procedures live in [first-time-deployment.md](first-time-deployment.md) Step 13 (enable) and [tenancy and licensing rollback](rollback/tenancy-and-licensing.md#multi-tenancy) (revert); runtime triage details are owned by the operations documentation — see [../operations/runbooks/tenant-adoption-and-scope-denials.md](../operations/runbooks/tenant-adoption-and-scope-denials.md) and [../operations/runbooks/tenant-signin-failure.md](../operations/runbooks/tenant-signin-failure.md).
 
 ### Enable/disable procedure (summary)
 
@@ -322,7 +322,7 @@ Use this runbook when enabling or disabling the tenancy platform switch (`multi_
 2. Search `control-center.log` for `tenant.scope` and `tenant.claim`, then filter platform audit events by `tenant_id` (cross-tenant attempts and quota-exhaustion events are written as tenant audit events).
 3. Decide containment (suspend the source tenant) per the operations runbook; preserve audit events for forensic review.
 
-## 11. Strict Tenant Isolation — Troubleshooting (strict-tenant-isolation)
+## 11. Strict Tenant Isolation — Troubleshooting
 
 ### 401 "Signed tenant context headers are required" on internal calls
 
@@ -373,7 +373,7 @@ Use this runbook whenever conversational work was in flight during a restart, cr
 6. If a pause is reported as waiting but the operator's answer does nothing, do not restart again — follow the recovery runbook: an answer outside the answerable window, a claim still held by a dead instance, or a purged payload each has a distinct resolution.
 7. Schedule the release so that no confirmation is pending in the AR-before-CH window of a full-stack restart. Turns paused in that window resolve terminally with a clear message (nothing is applied), never silently.
 
-### Readiness checks after this change
+### Readiness checks after deployment
 
 - `alembic current` reports head; `conversation_activities`, `conversation_turn_resumes`, and `conversation_turn_checkpoints` exist.
 - The reaper startup line (`ConversationActivityReaper started`) is present since the last Control Center start, with no `Conversation activity reaper sweep failed` errors.
@@ -411,4 +411,62 @@ Use this runbook for the external master key and tenant-bound secret envelopes. 
 
 - Sustained unwrap/AAD failures after a deploy: check key configuration and replica consistency first; per-tenant clusters point at key scope or a restore mismatch.
 - Key loss is unrecoverable by design — restore from custody before any other action; never substitute a placeholder or disable validation.
-- See [rollback-change-specific.md](rollback-change-specific.md) Change-Specific Rollback: Tenant Secret Encryption for the phase-dependent rollback path.
+- See [secret protection rollback](rollback/secret-protection.md) for the phase-dependent rollback path.
+
+---
+
+## 14. Platform Email Integration — Configure, Test and Triage
+
+Use this runbook when preparing a deployment that carries platform account-lifecycle mail (registration verification, password reset, password-changed notice) or when that mail is not arriving. Operator-level triage lives in [../operations/runbooks/platform-email.md](../operations/runbooks/platform-email.md); this section covers the deployment preconditions and ordering.
+
+### Precondition — configure and test before relying on self-serve registration
+
+1. Confirm the database is at head including `8f3940ed743a` (platform email) and, if the password-lifecycle release ships with it, `2fa75d5b298e` (password reset) in that order.
+2. Set `FRONTEND_BASE_URL` on Control Center to the public Web UI origin before relying on mailed links — see [environment-variables.md](environment-variables.md) §Platform Email Integration. Do not add provider settings to environment variables; the integration is database-backed.
+3. Deploy in the capability order: Control Center → Agent Runtime → Communication Hub → Web UI when the password-lifecycle release ships with it. For the email integration alone, Agent Runtime and Communication Hub have no change and restart for consistency only; the Web UI still ships last.
+4. A root-tenant member with platform settings manage opens Platform Settings → Platform Email, chooses SMTP / SendGrid / Resend, enters the sender identity and provider fields plus the write-only credential, saves, and sends a **test to a controlled address**. Treat a successful test as the go-live moment: only then is registration open in practice.
+
+### Reading the state, and what it closes
+
+| Derived state | Meaning | Registration |
+|---|---|---|
+| Not configured | No integration, or disabled | **Closed** — refused for every visitor, nothing written |
+| Configured, not yet verified | Saved and enabled, no successful send yet | Open but unproven — send a test |
+| Working | Most recent attempt delivered | Open |
+| Failing | Most recent attempt failed | **Closed** — refused for every visitor |
+
+Disable keeps the configuration and credential but sends nothing, closing registration; remove destroys the credential, also closing registration while historical delivery records survive. Both are deliberate operator actions, not workarounds.
+
+### Triage pointers
+
+- After saving, a read that still says *not configured* or a setting-by-key 404 points at a build that registered the generic platform settings router before the email-integration router — a build defect, not configuration.
+- Existing users refused as *email not verified* immediately after upgrade point at a missed grandfathering backfill — treat as a migration incident and correct it through the sanctioned repair path, never by disabling the gate or editing rows ad hoc.
+- A user who registered but cannot sign in is the gate working: have them resend from the check-email screen; do not mark the account verified by hand.
+- Rollback: [platform account lifecycle](rollback/platform-account-lifecycle.md#platform-email-integration). Disable first, then code-only rollback; exporting delivery and verification records is a prerequisite for any downgrade.
+
+---
+
+## 15. Account-Lifecycle Email and Locked-Out User Fallback
+
+Use this runbook when password reset or password change is being deployed, or when a platform-issued user is locked out. Operator triage lives in [../operations/runbooks/account-recovery.md](../operations/runbooks/account-recovery.md); this section covers the deployment-side ordering and the documented fallback.
+
+### Deploy ordering
+
+1. Apply `8f3940ed743a` then `2fa75d5b298e` from Control Center; confirm `alembic current` reports the reset revision as head.
+2. Deploy **Control Center → Agent Runtime (restart only) → Communication Hub → Web UI**. Control Center must be live before Communication Hub: the hub's `/mcp*` platform-token check delegates the credential-generation comparison to a new Control Center internal route, and the route must be allowlisted in the hub build. Under `INTERNAL_API_POLICY_MODE=enforce` a missing allowlist entry fails closed and platform-account MCP access breaks.
+3. Set `FRONTEND_BASE_URL` before relying on reset links, and confirm the public capability probe reports email availability and the reset-link lifetime without a token.
+4. Verify end to end: capability read; a known account receives exactly one `password_reset` delivery record; an unknown address gets the identical acknowledgement with no request or delivery; redemption ends every session; a signed-in change keeps the acting session and ends the others; the reset/change rows appear in the audit trail. Grep the log and delivery records for the raw token, link and digest — all must be absent.
+
+### Documented administrator fallback
+
+There is **no administrator-driven password reset**, and no operator may set, learn or hand over a user's password. When email cannot be delivered:
+
+1. Repair or configure the platform email integration and send a test until it reads *working*.
+2. Have the user request a new link (a fresh request supersedes the older one) and complete verification first if their address is unverified — reset never bypasses the verification gate.
+3. If email cannot be restored, the account cannot be recovered through the product: escalate as a platform incident, tell the user plainly, and do not improvise an out-of-band credential handoff. Federated accounts are directed to their identity provider.
+
+### Rollback pointers
+
+- Code-only rollback is the default: revert Web UI and Communication Hub first, Control Center last. Never pair a new Communication Hub with a reverted Control Center.
+- Record the invalidation caveat: the previous build does not compare credential generations, so a reset no longer forces sign-out of other sessions and previously invalidated platform tokens validate again until they expire (8 hours). Immediate account-wide sign-out requires a deliberate signing-secret rotation.
+- Full procedure: [platform account lifecycle rollback](rollback/platform-account-lifecycle.md#platform-user-password-reset-and-change).

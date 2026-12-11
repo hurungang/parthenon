@@ -4,7 +4,7 @@ test.skip('debug login flow', async ({ page }) => {
   // This is a debug test - skipped in normal test runs
   console.log('1. Navigating to http://localhost:5173/')
   await page.goto('http://localhost:5173/')
-  await page.waitForLoadState('networkidle')
+  await page.waitForLoadState('load')
   console.log('2. Current URL:', page.url())
   
   // Take screenshot of initial state

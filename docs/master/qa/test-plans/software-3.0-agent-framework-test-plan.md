@@ -1,6 +1,6 @@
 # Test Plan: Software 3.0 Agent Framework — Workflow Compilation & Agent-Owned Scripts
 
-**Change:** `software-3.0-agent-framework` · **Source plan:** `docs/changes/software-3.0-agent-framework/test-plan.md`
+**Module:** `software-3.0-agent-framework`
 
 Module scope: workflow compilation into executable StepGraphs (Script Compiler), script-first dispatch with unconditional LLM fallback, plan-time compilability analysis, session-bound identity parity, MCP-only script boundary, the bounded self-improvement repair loop, verification/promotion lifecycle, and governance UI (Agent Type dialog Scripts tab). Execution-mode configuration is fully removed — no mode endpoints, no mode resolution anywhere.
 
@@ -37,6 +37,23 @@ Module scope: workflow compilation into executable StepGraphs (Script Compiler),
 - Plan review shows script links on script-backed steps, opening into the Scripts tab (E4a).
 - `MarkdownRenderer`: GFM table rendering via remark-gfm; session results render as markdown.
 - Migration: drop-`ExecutionModeConfiguration` revision (`b2c3d4e5f6a7`) with clean up/down round-trip.
+
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the coverage areas above.
+
+| WHEN | THEN |
+|---|---|
+| A plan is compiled | The candidate step graph references tools by name only and embeds no credentials |
+| A verified script exists for the workflow | It runs automatically; with no verified script the LLM path runs without error |
+| Any script failure occurs | The run falls back to the LLM path and still completes |
+| A repair attempt is made | A record with diagnosis, diff and retry outcome is created and a repaired candidate is a new version linked to its predecessor |
+| Repair attempts are exhausted | The retry budget stops, nothing is promoted, and the run still completes |
+| Shadow-run verification mismatches the reference | The candidate stays draft with a structured diff and cannot be promoted |
+| A script tries to act outside the agent's permissions | The call is refused; no privilege is gained and no privilege survives a permission change |
+| A script run is audited | Script versus LLM provenance is distinguishable and cost savings are reportable per workflow |
+| An operator opens the agent type's scripts surface | Lifecycle, health, lineage, verifications and fallbacks are visible and promote/retire work through the existing registry actions |
+| Any navigation surface is opened | No standalone scripts route or nav entry exists |
 
 ## Test File References (verified in workspace 2026-10-27)
 

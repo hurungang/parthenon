@@ -61,7 +61,8 @@ test.describe('Notification Log Page', () => {
     )
 
     await page.goto('/admin/notifications/logs')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     const jsErrors = errors.filter((e) => !e.includes('ResizeObserver'))
     expect(jsErrors).toHaveLength(0)
@@ -73,7 +74,7 @@ test.describe('Notification Log Page', () => {
     )
 
     await page.goto('/admin/notifications/logs')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByText('Server Down Alert')).toBeVisible()
     await expect(page.getByText('Backup Failed')).toBeVisible()
@@ -85,7 +86,7 @@ test.describe('Notification Log Page', () => {
     )
 
     await page.goto('/admin/notifications/logs')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Status filter chips should include pending, delivered, failed (or i18n equivalents)
     const chips = page.getByRole('button').filter({ hasText: /pending|delivered|failed/i })
@@ -98,7 +99,7 @@ test.describe('Notification Log Page', () => {
     )
 
     await page.goto('/admin/notifications/logs')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await expect(page.getByText('Server Down Alert')).toBeVisible()
 
     // Click the first log row
@@ -114,9 +115,10 @@ test.describe('Notification Log Page', () => {
     )
 
     await page.goto('/admin/notifications/logs')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // No crash — page renders
+    await expect(page.locator('#root > *').first()).toBeVisible()
     expect(page.url()).not.toContain('/login')
   })
 
@@ -126,7 +128,8 @@ test.describe('Notification Log Page', () => {
     )
 
     await page.goto('/admin/notifications/logs')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     expect(page.url()).not.toContain('/login')
   })

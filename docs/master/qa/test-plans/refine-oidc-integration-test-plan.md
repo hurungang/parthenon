@@ -2,7 +2,7 @@
 
 ## Scope
 
-Covers the refined OIDC integration: super admin credential bootstrap and authentication, database-backed identity provider configuration (replacing `config/identity.yaml`), the three-tier auth pipeline (super admin → OIDC user → OIDC agent → public), independent user and agent identity providers, the setup wizard transition to database writes, OIDC test connection/login capabilities, and the backward-compatible migration from `identity.yaml` to database.
+Covers the refined OIDC integration: super admin credential bootstrap and authentication, database-backed identity provider configuration (replacing `config/identity.yaml`), the three-tier auth pipeline (super admin → OIDC user → OIDC agent → public), independent user and agent identity providers, OIDC test connection/login capabilities, and the backward-compatible migration from `identity.yaml` to database.
 
 ---
 
@@ -80,19 +80,19 @@ Covers the refined OIDC integration: super admin credential bootstrap and authen
 
 ---
 
-### 4. Setup Wizard (Preserved & Modified)
+### 4. Identity Setup Path (Operator-Invoked)
 
 **What is tested:**
 - Bundled Keycloak setup, external OIDC setup, Azure Entra ID setup flows preserved
 - New behavior: writes to database system config instead of `config/identity.yaml`
 - Trigger condition: no OIDC config in DB and no super admin enabled
-- Optional: configure separate user and agent identity providers during wizard
+- Optional: configure separate user and agent identity providers during operator setup
 - `user_provider_configured` and `agent_provider_configured` flags updated correctly
 - Wizard still publicly accessible (no auth required)
 
 **Acceptance criteria:**
-- Setup wizard writes provider config to database, not identity.yaml
-- `config/identity.yaml` is NOT created during wizard
+- Operator setup writes provider config to the database; no YAML file is required
+- `config/identity.yaml` is not created by operator setup
 - Setup state flags correctly track configuration status
 - Existing bundled/external flows work unchanged
 
@@ -148,16 +148,16 @@ Covers the refined OIDC integration: super admin credential bootstrap and authen
 - Super admin enabled + no OIDC: shows username/password form only
 - Super admin enabled + OIDC configured: shows both super admin form and OIDC login button(s)
 - Super admin disabled + OIDC configured: shows OIDC login button(s) only, no super admin form
-- No OIDC + super admin disabled: redirects to setup wizard
+- No OIDC + super admin disabled: no pre-auth setup-wizard redirect is shown
 - Multiple providers: distinct login buttons for each active identity domain
 
 **Acceptance criteria:**
 - Correct login options displayed for every system state
 - Transition between states (enable OIDC, disable super admin) reflects immediately
-- Setup wizard redirect when no authentication methods available
+- No setup-wizard redirect when no authentication methods are available
 
 **Test files:**
-- [frontend/src/__tests__/LoginPage.refined.test.tsx](../../../../frontend/src/__tests__/LoginPage.refined.test.tsx) — Three-state rendering: super admin only (form with username/password), OIDC only (login button), both (OIDC button + super admin toggle), setup wizard redirect state
+- [frontend/src/__tests__/LoginPage.refined.test.tsx](../../../../frontend/src/__tests__/LoginPage.refined.test.tsx) — Three-state rendering: super admin only (form with username/password), OIDC only (login button), both (OIDC button + super admin toggle), with no setup-wizard redirect state
 
 ---
 
@@ -203,11 +203,28 @@ Covers the refined OIDC integration: super admin credential bootstrap and authen
 
 ---
 
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the coverage areas above.
+
+| WHEN | THEN |
+|---|---|
+| An operator signs in with valid super-admin credentials | A short-lived token is issued and the platform is fully accessible |
+| The super admin is disabled | Login is refused even with correct credentials, and enabling restores access |
+| An operator tries to disable the super admin with no identity provider configured | The disable is blocked with an explanation |
+| An admin saves a user provider with a client secret | The secret is stored protected and never returned; only a configured indicator is shown |
+| An admin saves an agent provider separately from the user provider | Both exist independently and changing one leaves the other's validation behaviour intact |
+| A user token is presented to an agent-scoped context (or vice versa) | It is rejected because it was not issued by that scope's provider |
+| A provider config is changed | The new settings take effect without a service restart |
+| An operator runs test connection or test login | Reachability or returned claims are shown inline and the active provider configuration is unchanged |
+| The platform has no provider and no enabled super admin | Login is not possible and the page gives actionable recovery guidance |
+| A deployment with a legacy identity configuration starts | It is imported once into the database, is idempotent, and the database wins afterwards |
+
 ## E2E Test Coverage
 
 | Test File | Coverage |
 |-----------|----------|
-| [e2e/tests/oidc-login-flows.spec.ts](../../../../e2e/tests/oidc-login-flows.spec.ts) | Login page rendering in all states (super admin only, OIDC only, both, setup wizard); OIDC login button presence; super admin form fields; system config page navigation with tabs |
+| [e2e/tests/oidc-login-flows.spec.ts](../../../../e2e/tests/oidc-login-flows.spec.ts) | Login page rendering in all states (super admin only, OIDC only, both); OIDC login button presence; super admin form fields; system config page navigation with tabs |
 | [e2e/tests/auth-required/oidc-callback.spec.ts](../../../../e2e/tests/auth-required/oidc-callback.spec.ts) | OIDC callback flow with database-backed provider config resolution |
 
 ---
@@ -220,7 +237,7 @@ Covers the refined OIDC integration: super admin credential bootstrap and authen
 | Both user and agent OIDC providers point to same issuer URL with different client IDs | Provider scope (`user` vs `agent`) disambiguates; JWKS cache scoped correctly to avoid key conflicts |
 | OIDC provider returns unexpected fields in discovery document | Parser tolerant — only required fields mandatory; extras ignored |
 | Client secret encryption key rotated or lost | Document recovery: re-enter secret via UI. Decryption failure returns config error, not crash. |
-| Setup wizard DB write fails mid-transaction | Wizard uses transactional boundary; failure rolls back; user sees error and can retry |
+| Operator identity setup fails mid-transaction | Provisioning uses a transactional boundary; failure rolls back; the operator sees an error and can retry |
 | Migration from identity.yaml encounters malformed YAML | Migration logs error with file path and line; signals migration failed without crash; leaves existing DB config intact |
 | Super admin JWT used after super admin disabled | Token validation checks `is_enabled` flag at validation time (not just issue time) |
 | Agent identity token presented to user-scoped endpoint (or vice versa) | Auth middleware verifies token's provider scope matches request context |

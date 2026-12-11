@@ -1,13 +1,17 @@
 /**
- * SignUpPage — PUBLIC account-first self-serve registration (Phase 10).
+ * SignUpPage — PUBLIC account-first self-serve registration.
  *
  * Two steps: account (email + password) → organization (name + unique
  * address).  Client- and server-side validation; duplicate-email,
  * one-tenant-per-user and address-conflict errors surface clearly.
- * Successful registration stores the returned tenant-bound session and
- * routes the new root user into guided onboarding.  The page only
- * renders the form when the tenancy switch is on (probed via the same
- * public discovery the LoginPage uses); all strings via i18next t().
+ *
+ * Registration is an **admission gate**: when the deployment's platform email
+ * integration cannot send verification mail the form is replaced by the
+ * deployment-level unavailable notice (the public availability probe, plus the
+ * service's own 503 refusal).  On success the account, workspace and root
+ * membership exist but **no session is issued** — the page routes to the
+ * check-email screen with the honest send outcome and never touches the auth
+ * store or onboarding.
  */
 import { useMemo, useState } from 'react'
 import {
@@ -26,19 +30,27 @@ import {
 import PersonAddIcon from '@mui/icons-material/PersonAdd'
 import { useTranslation } from 'react-i18next'
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import { useAuthStore } from '../../stores/authStore'
+import { registerAccount, type RegisterAccountResult } from '../../api/tenantAuthApi'
 import {
-  registerAccount,
-  setResolvedTenantSlug,
-} from '../../api/tenantAuthApi'
+  getRegistrationAvailability,
+  getRegistrationUnavailableDetail,
+  type RegistrationUnavailableReason,
+} from '../../api/verificationApi'
+import { PlatformEmailAvailabilityNotice } from '../../components/email/PlatformEmailAvailabilityNotice'
+import type { CheckEmailLocationState } from './CheckEmailPage'
 
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?$/
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
+/** React Query key for the public registration-availability probe. */
+export const REGISTRATION_AVAILABILITY_QUERY_KEY = ['auth', 'registration-availability'] as const
+
 export function SignUpPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { setToken, multiTenancyEnabled } = useAuthStore()
+  const { multiTenancyEnabled } = useAuthStore()
 
   const [step, setStep] = useState<0 | 1>(0)
   const [email, setEmail] = useState('')
@@ -49,6 +61,23 @@ export function SignUpPage() {
   const [slugTouched, setSlugTouched] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [signupError, setSignupError] = useState<string | null>(null)
+  /** Reason captured from a 503 registration refusal (gate closed). */
+  const [closedReason, setClosedReason] = useState<RegistrationUnavailableReason | null>(null)
+
+  // Public, account-free readiness probe: the form is offered only while the
+  // gate is open. A closed probe is the same deployment-level fact the service
+  // enforces before any write.
+  const { data: availability } = useQuery({
+    queryKey: REGISTRATION_AVAILABILITY_QUERY_KEY,
+    queryFn: getRegistrationAvailability,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const probeClosedReason: RegistrationUnavailableReason | null =
+    availability && !availability.registration_open
+      ? (availability.reason ?? 'not_configured')
+      : null
+  const gateClosedReason = closedReason ?? probeClosedReason
 
   const switchResolved = multiTenancyEnabled !== null
   const tenancyOff = multiTenancyEnabled === false
@@ -91,8 +120,21 @@ export function SignUpPage() {
     setStep(1)
   }
 
+  /** Hand the verification-required result to the check-email screen. */
+  const goToCheckEmail = (result: RegisterAccountResult) => {
+    const state: CheckEmailLocationState = {
+      email: result.email,
+      workspaceName: result.name,
+      workspaceSlug: result.slug,
+      outcome: result.verification.outcome,
+      detail: result.verification.detail ?? null,
+    }
+    navigate('/check-email', { state, replace: true })
+  }
+
   const handleSubmit = async () => {
     setSignupError(null)
+    if (gateClosedReason) return
     const clientError = step0Error ?? step1Error
     if (clientError) {
       setSignupError(clientError)
@@ -106,12 +148,19 @@ export function SignUpPage() {
         organization_name: organizationName.trim(),
         slug: slug.trim().toLowerCase(),
       })
-      // Land the new root user in guided onboarding, tenant-bound
-      localStorage.setItem('access_token', result.access_token)
-      setToken(result.access_token)
-      setResolvedTenantSlug(result.slug)
-      navigate('/tenant/onboarding', { replace: true })
+      // Verification-required result: NO token is stored, no auth state is
+      // written and onboarding is never reached. The screen shows the honest
+      // send outcome and the resend path.
+      goToCheckEmail(result)
     } catch (err: unknown) {
+      // A closed gate is a deployment-level refusal, not a form error: show
+      // the shared availability notice and never submit again.
+      const unavailable = getRegistrationUnavailableDetail(err)
+      if (unavailable) {
+        setClosedReason(unavailable.reason)
+        setSignupError(null)
+        return
+      }
       const detail = (
         err as { response?: { data?: { detail?: unknown } } }
       )?.response?.data?.detail
@@ -154,7 +203,26 @@ export function SignUpPage() {
           </Alert>
         )}
 
-        {!tenancyOff && (
+        {/* Deployment-level closed gate: same notice for every visitor, and
+            the form is not offered at all (no account could be activated). */}
+        {!tenancyOff && gateClosedReason && (
+          <Box data-testid="signup-gate-closed">
+            <PlatformEmailAvailabilityNotice
+              availability={gateClosedReason === 'failing' ? 'failing' : 'not_configured'}
+              context="registration"
+              sx={{ mb: 3, textAlign: 'left' }}
+            />
+            <Alert severity="error" sx={{ mb: 3, textAlign: 'left' }}>
+              <strong>{t('verification.registrationUnavailable.title')}</strong>
+              <div>{t('verification.registrationUnavailable.body')}</div>
+            </Alert>
+            <Button component={RouterLink} to="/login" variant="outlined" fullWidth>
+              {t('verification.registrationUnavailable.goToSignIn')}
+            </Button>
+          </Box>
+        )}
+
+        {!tenancyOff && !gateClosedReason && (
           <>
             <Stepper activeStep={step} sx={{ mb: 3 }}>
               <Step>
@@ -281,6 +349,6 @@ function translateServerError(
   if (lowered.includes('only one organization') || lowered.includes('one organization'))
     return t('signup.error.oneTenantPerUser')
   if (lowered.includes('not available'))
-    return t('signup.unavailable')
+    return t('verification.registrationUnavailable.title')
   return message
 }

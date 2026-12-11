@@ -38,6 +38,21 @@ PUBLIC_PATHS: set[str] = {
     # switch-gated, throttled — Phase 10)
     "/api/v1/auth/register",
     "/api/v1/auth/login-password",
+    # Multi-workspace password sign-in: exchanges the short-lived,
+    # single-purpose selection credential for a workspace session.  The
+    # credential is NOT an API bearer token — every protected route refuses it.
+    "/api/v1/auth/select-workspace",
+    # Self-service password recovery (public, account-scoped, throttled).
+    # The reset flow is pre-auth and never resolves a tenant.
+    "/api/v1/auth/password-reset/capability",
+    "/api/v1/auth/password-reset/request",
+    "/api/v1/auth/password-reset/redeem",
+    # Self-serve registration readiness probe + public email verification.
+    # An unverified user has no session, so resend/confirm must work without a
+    # bearer token (and without a tenant header — see BYPASS_PATHS).
+    "/api/v1/auth/registration/availability",
+    "/api/v1/auth/verification/resend",
+    "/api/v1/auth/verification/confirm",
     # Self-authenticating SSE endpoint — browser EventSource cannot set
     # Authorization headers, so the endpoint validates the ``?token=``
     # query param itself (same pattern as the Communication Hub chat
@@ -99,18 +114,39 @@ async def _try_platform_account_token(token: str) -> dict[str, Any] | None:
     Control Center itself — outside the per-tenant OIDC registry.  Their
     tokens are HS256 platform JWTs carrying ``tenant`` (slug) so the
     tenant-claim middleware binds them exactly like OIDC tokens.
+
+    After the signature/claim check the account's **credential generation** is
+    enforced against the database (:func:`validate_platform_token_with_generation`):
+    a token minted before a password reset or change carries a stale
+    generation and is refused with the ordinary 401 path on its next request.
+    There is deliberately no token-validity cache, so invalidation is effective
+    immediately.  The DB round-trip only happens for tokens that already
+    validated as platform tokens — OIDC tokens never reach it.
     """
     try:
         from app.services.tenancy.platform_account_auth_service import (
             validate_platform_account_token,
+            validate_platform_token_with_generation,
         )
     except ImportError:
         logger.debug("Auth: platform account auth service not available")
         return None
     try:
         claims = validate_platform_account_token(token)
-        if claims is not None:
-            logger.debug("Auth: platform account token valid")
+        if claims is None:
+            return None
+
+        from app.db.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as db:
+            generation_ok = await validate_platform_token_with_generation(db, claims)
+        if not generation_ok:
+            logger.warning(
+                "Auth: platform account token rejected — credential generation "
+                "is stale or the account no longer exists"
+            )
+            return None
+        logger.debug("Auth: platform account token valid")
         return claims
     except Exception as exc:
         logger.warning("Auth: Unexpected error validating platform account token: %s", exc)

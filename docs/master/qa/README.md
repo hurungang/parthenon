@@ -12,6 +12,7 @@ This directory contains all master QA documentation for the Parthenon Enterprise
 
 **Platform Core:**
 - [Identity & Auth](test-plans/identity-test-plan.md)
+- [Platform Email & Account Lifecycle](test-plans/platform-email-and-account-lifecycle-test-plan.md)
 - [Agent Identity](test-plans/agent-identity-test-plan.md)
 - [Auth Pipeline](test-plans/auth-test-plan.md)
 - [Multi-Tenancy](test-plans/multi-tenancy-test-plan.md)

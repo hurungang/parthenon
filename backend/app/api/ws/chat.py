@@ -1218,13 +1218,27 @@ class WebSocketServer:
             pass
         except Exception:
             logger.warning("WebSocket auth: unexpected OIDC error", exc_info=True)
-        # Fallback: platform-issued account token (carries ``tenant`` slug)
+        # Fallback: platform-issued account token (carries ``tenant`` slug).
+        # The signature tier is not enough: a password reset/change advances
+        # the account's credential generation, and the WebSocket must honour
+        # that invalidation exactly like every REST request.
         try:
+            from app.db.session import AsyncSessionLocal
             from app.services.tenancy.platform_account_auth_service import (
                 validate_platform_account_token,
+                validate_platform_token_with_generation,
             )
 
-            return validate_platform_account_token(token)
+            claims = validate_platform_account_token(token)
+            if claims is None:
+                return None
+            async with AsyncSessionLocal() as db:
+                if not await validate_platform_token_with_generation(db, claims):
+                    logger.info(
+                        "WebSocket auth: stale platform credential generation rejected"
+                    )
+                    return None
+            return claims
         except Exception:
             logger.warning("WebSocket auth: platform token validation failed", exc_info=True)
             return None
@@ -1391,14 +1405,22 @@ async def websocket_chat(websocket: WebSocket, session_id: str) -> None:
                     )
                 if not valid:
                     # Fallback: platform-issued account token (same tiers as
-                    # the connection handshake in `authenticate` above).
+                    # the connection handshake in `authenticate` above),
+                    # including the credential-generation check so a reset or
+                    # password change immediately invalidates the cached token.
                     try:
+                        from app.db.session import AsyncSessionLocal
                         from app.services.tenancy.platform_account_auth_service import (
                             validate_platform_account_token,
+                            validate_platform_token_with_generation,
                         )
 
-                        if validate_platform_account_token(token):
-                            valid = True
+                        claims = validate_platform_account_token(token)
+                        if claims is not None:
+                            async with AsyncSessionLocal() as db:
+                                valid = await validate_platform_token_with_generation(
+                                    db, claims
+                                )
                     except Exception:
                         logger.warning(
                             "token_refresh: platform token validation failed for session %s",

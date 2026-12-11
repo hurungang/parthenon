@@ -7,7 +7,7 @@
 > [`control-center-test-plan.md`](control-center-test-plan.md),
 > [`refine-oidc-integration-test-plan.md`](refine-oidc-integration-test-plan.md),
 > [`operations-test-plan.md`](operations-test-plan.md) and [`multi-tenancy-test-plan.md`](multi-tenancy-test-plan.md).
-> Full change record: `docs/changes/encrypt-tenant-secrets/test-plan.md`.
+
 
 ## 1. Test Strategy
 

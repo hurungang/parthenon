@@ -59,7 +59,8 @@ test.describe('Notification Channel Management', () => {
     )
 
     await page.goto('/admin/notifications/channels')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     const jsErrors = errors.filter((e) => !e.includes('ResizeObserver'))
     expect(jsErrors).toHaveLength(0)
@@ -71,7 +72,7 @@ test.describe('Notification Channel Management', () => {
     )
 
     await page.goto('/admin/notifications/channels')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByText('Ops Teams')).toBeVisible()
     await expect(page.getByText('Slack Alerts')).toBeVisible()
@@ -83,7 +84,7 @@ test.describe('Notification Channel Management', () => {
     )
 
     await page.goto('/admin/notifications/channels')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // `channel_type` is rendered as an i18n label inside a Chip:
     // TEAMS_WEBHOOK → "Microsoft Teams", SLACK_WEBHOOK → "Slack".
@@ -99,7 +100,7 @@ test.describe('Notification Channel Management', () => {
     )
 
     await page.goto('/admin/notifications/channels')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const addBtn = page.getByRole('button').filter({ hasText: /add|create|new/i }).first()
     await expect(addBtn).toBeVisible()
@@ -111,9 +112,10 @@ test.describe('Notification Channel Management', () => {
     )
 
     await page.goto('/admin/notifications/channels')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const addBtn = page.getByRole('button').filter({ hasText: /add|create|new/i }).first()
+    await expect(addBtn).toBeVisible()
     await addBtn.click()
 
     // Dialog opens — target MuiDialog-paper to avoid matching the hidden sidebar Drawer
@@ -134,10 +136,11 @@ test.describe('Notification Channel Management', () => {
     })
 
     await page.goto('/admin/notifications/channels')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Open create dialog
     const addBtn = page.getByRole('button').filter({ hasText: /add|create|new/i }).first()
+    await expect(addBtn).toBeVisible()
     await addBtn.click()
     await expect(dialog(page)).toBeVisible({ timeout: 5000 })
 
@@ -172,7 +175,7 @@ test.describe('Notification Channel Management', () => {
     })
 
     await page.goto('/admin/notifications/channels')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await expect(page.getByText('Ops Teams')).toBeVisible()
 
     // Accept the native confirm() dialog that handleDelete triggers

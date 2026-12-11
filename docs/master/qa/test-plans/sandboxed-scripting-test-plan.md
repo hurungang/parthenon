@@ -88,6 +88,23 @@ Scriptability follows the **declared result type** at every boundary.
 - `backend/tests/api/v1/internal/test_execute_script_sandbox_segregation.py` — replay-only verification, sandbox segregation unchanged
 - `e2e/tests/agent-zero-llm-execution.spec.ts` — zero-LLM scripted run regression
 
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the coverage areas above.
+
+| WHEN | THEN |
+|---|---|
+| A script attempts network, filesystem, import or subprocess access | The attempt fails closed with a recorded violation and the run falls back to the LLM path |
+| A script exceeds the CPU, memory or wall-time cap | It is terminated safely with a one-line reason and the awaited tool-call time is not counted |
+| A script's source contains credential-shaped material | It is rejected at validation and the version stays a draft |
+| A verified script matches a fresh optimized plan | The run executes the script with zero LLM calls |
+| Any script step fails | The run falls back unconditionally to the LLM path, records the trigger reason and completes |
+| A plan-step hand-off crosses a text or markdown boundary | A fully-scripted claim is rejected and names the boundary that forced it |
+| A script step's result does not match its declared step contract | The step records a fallback reason and the run ends completed with an LLM result |
+| The repair loop exhausts its attempts | Nothing is promoted and the run still completes via the LLM path |
+| Verification compares a candidate against the recorded reference | A mismatch keeps the candidate in draft with a structured diff and promotion is refused |
+| A command run is triggered | It receives the optimization toolset and executes without any script dispatch |
+
 ## Deferred & Uncovered (accepted)
 - Semantic tool-error detection and its fallback/repair/re-optimization reactions — deferred by product decision (see §8).
 - Automated assertion of the literal self-reflection read *ordering* — prompt-enforced only.
@@ -149,4 +166,4 @@ Scriptability follows the **declared result type** at every boundary.
 | E2E | `e2e/tests/agent-type-scripts-tab.spec.ts` | Operator retires a version from the Scripts tab (retire flow referenced by this change's demo case) |
 
 ## CI / Strategy Notes
-- All agent-execution tests run with the LLM mock layer active — deterministic, zero LLM cost. CI sets `LLM_MOCK_MODE: off` as the production-safe default for non-test paths. See `docs/master/qa/testing-strategy.md` → "LLM Mock Layer for Agent-Execution Testing".
+- All agent-execution tests run with the LLM mock layer active — deterministic, zero LLM cost. CI sets `LLM_MOCK_MODE: off` as the production-safe default for non-test paths. See `docs/master/qa/testing-strategy.md` → "Sandboxed Scripting & LLM Mocking".

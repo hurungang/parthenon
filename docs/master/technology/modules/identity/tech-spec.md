@@ -1,19 +1,17 @@
 # Module: identity — Tech Spec
 
 ## Overview
-The identity module covers five interconnected concerns: the platform's internal RBAC layer, the namespaced resource type system, the identity provider bootstrap subsystem, the OIDC integration refinement (DB-backed provider configs and multi-tier auth pipeline), and the User Permission Management system.
+The identity module owns four concerns: the platform's RBAC layer and role assignments, the policy-based authorization machinery, the identity provider / OIDC subsystem, and the tenant-isolation invariants that hold across all three. Detail lives on the three spec pages below; this hub keeps only cross-cutting material.
 
-**RBAC layer**: REST endpoints for creating, reading, updating, and deleting Roles, Permissions, and Identity records, plus a public setup endpoint for seeding the first administrator on initial deployment. Roles carry permission sets that control what actions a human user, AI agent, or service account may perform.
+**RBAC layer**: roles, permissions, identity records, user groups, platform users and access requests. Roles carry permission sets that decide what a human user, AI agent or service account may do; principals receive roles directly, through groups, or through the access-request workflow.
 
-**Identity provider bootstrap**: Detection and provisioning of the OIDC identity provider (bundled Keycloak, external Keycloak, or Azure EntraID). The backend service orchestrates Keycloak realm/client creation and persists resolved OIDC settings to the database. Once provisioning completes, the OIDC client reloads live and normal auth flow resumes with no process restart. Pre-auth provider configuration via the frontend setup wizard has been REMOVED (obsolete with multi-tenancy — OIDC is configured post-sign-in via System Config / Tenant Settings; the backend `/setup/*` endpoints and the `setup/` CLI tool remain).
+**Authorization**: policy statements are evaluated by the `PermissionEngine` deny-by-default against the namespaced `module::submodule` resource-type manifest, and every grant — wildcards included — stays inside the session's tenant. Tags and tag values are the condition vocabulary used by policy statements.
 
-**OIDC integration refinement**: Moves OIDC identity provider configuration from a static YAML file into a database-backed system with a web UI (System Config). The Control Center gains a three-tier authentication pipeline (super admin credentials, OIDC per-provider JWT validation, public fallback), an OIDC Provider Registry that hot-reloads configs and caches JWKS per provider, and a multi-provider OIDC client that validates tokens against independent user and agent identity providers. A built-in super admin account bootstrapped from environment variables provides guaranteed access for disaster recovery. The frontend adds Identity Provider Config forms, super admin management, and OIDC connectivity/login test modals. The login page dynamically adapts to show/hide the super admin credential form based on discovered provider state. A one-time migration service reads existing `config/identity.yaml` into the database on upgrade.
+**Identity providers**: configuration is database-backed (`identity_provider_configs`, one row per tenant and scope) and managed after sign-in through System Config / Tenant Settings. There is no pre-auth setup wizard and no runtime read of a YAML identity file. Provisioning is an operator/CLI-invoked operation handled exclusively by the `setup/` tool; runtime services validate provider reachability at startup and never provision. Authentication itself is a three-tier pipeline (super admin credentials → OIDC per-provider JWT validation via the registry → public fallback), with a super admin account bootstrapped from environment variables for disaster recovery.
 
-**Namespaced resource type system**: The platform's resource type identifiers were upgraded from 15 flat strings (e.g. `agent`, `role`, `conversation`) to two-layer namespace identifiers (`agent::management`, `agent::roles`, `agent::trails`) using `::` as the delimiter, organised into module groups (`agent`, `integration`, `system`, plus the later `platform` and `tenant` groups) mirroring the sidebar navigation. The `ResourceTypeManifest` in `backend/app/core/resource_types.py` serves as the single source of truth with exported `RT_*` Final constants, `MODULE_GROUPS` dict, and helper functions (`get_module_from_resource_type`, `is_valid_wildcard`). The `PermissionEngine`'s module matching was extended to handle three wildcard levels (`*::*`, `module::*`, exact match). All 198+ `require_permission()` call sites across 20 router files use the new namespaced constants. The frontend mirrors the manifest in `frontend/src/constants/resourceTypes.ts` with `RESOURCE_TYPE_MANIFEST`, `MODULE_GROUPS`, and lookup helpers. Policy editing moved from an inline-expand pattern to a dedicated `RolePolicyDialog` with Form/JSON editing modes (including a JSON source code editor with syntax validation), FreeSolo autocomplete selectors for resource type and action wildcard input, and a batch save endpoint (`PUT /user-roles/{role_id}/policies/batch`) that replaces all role policies atomically in a single transaction. A one-time Alembic data migration transforms legacy flat values to namespaced equivalents.
+**Tenant identity plane**: OIDC resolution is the tenant's own `(tenant, scope)` slot only — the root tenant's slot when multi-tenancy is off. No shared slot, no fallback chain, no workspace switching.
 
-**User Permission Management**: An IAM-style policy-based access control layer for human users, distinct from the existing flat agent RBAC model. Provides a User Permission Engine for policy evaluation with tag-based conditions, a Tag Registry, a User Cache for OIDC-authenticated principals, a Group Claim Mapper for automatic group assignment via JWT claims, a User Access Request Service for self-service group join workflows, and a User Notification Hook for owner/requester alerts. Exposed through five API router groups (`/user-tags`, `/user-roles`, `/user-groups`, `/platform-users`, `/user-access-requests`) and a five-page admin UI module at `/user-permissions`.
-
-> **Namespace note**: The platform has two distinct permission systems — the existing agent permission system (controls AI agent access) and the user permission system (controls human user access). All user permission API routes use the `/user-*` prefix; frontend routes use `/user-permissions` as the base path.
+> **Namespace note**: The platform has two distinct permission systems — the agent permission system (controls AI agent access) and the user permission system (controls human user access). All user permission API routes use the `/user-*` prefix; frontend routes use `/user-permissions` as the base path.
 
 ---
 
@@ -21,7 +19,8 @@ The identity module covers five interconnected concerns: the platform's internal
 
 | Page | Covers |
 |---|---|
-| **[RBAC, permissions & resource types](rbac-and-permissions.md)** | Roles, permissions, tags, user groups, platform users, access requests, the Permission Engine and the namespaced `module::submodule` resource-type system |
+| **[RBAC & role assignments](rbac.md)** | Roles, permissions, identity records, user groups, platform users, access requests, and the role/grant CRUD surfaces |
+| **[Permissions & resource types](permissions.md)** | Policy statements and tag conditions, the Permission Engine and authorization boundary, the namespaced `module::submodule` resource-type manifest with its frontend mirror |
 | **[Identity providers & OIDC](identity-provider-oidc.md)** | Identity bootstrap (bundled Keycloak, external Keycloak, Azure EntraID), the database-backed OIDC provider registry, the three-tier auth pipeline, super admin, and the setup endpoints |
 
 Larger changes belong on the page that owns the affected area. Keep this hub for cross-cutting material only: infrastructure components and tenant-isolation invariants.
@@ -38,9 +37,9 @@ Larger changes belong on the page that owns the affected area. Keep this hub for
 ---
 
 ## Strict Tenant Isolation
-Identity provider configuration is strictly per-tenant — the tenant-less "shared slot" as a fallback-wide is retired in favour of exact tenant matching:
+Identity provider configuration is strictly per-tenant: resolution is exact tenant matching, with no tenant-less "shared" slot and no fallback-wide lookup:
 
-- `OIDCProviderRegistry` resolution remains own `(tenant, scope)` → shared `(None, scope)` → root tenant slot, but none of the slots widens across tenants: token validation for a tenant-bound login context only accepts providers resolvable for that exact tenant.
+- `OIDCProviderRegistry` resolution is the tenant's own `(tenant, scope)` slot only; the root tenant slot serves tenancy-off deployments. Nothing widens across tenants: token validation for a tenant-bound login context only accepts providers resolvable for that exact tenant.
 - `get_default_provider` resolves the default provider within the bound tenant (root tenant when multi-tenancy is off) — never a platform-global default.
 - `OIDCConfigService` enforces per-tenant scope uniqueness on `identity_provider_configs` (migration `c9d0e1f2a3b4`).
 - Signed tenant headers (`X-Internal-Tenant-*`) carry the resolved identity context on all internal hops; see the [multi-tenancy spec](../multi-tenancy/tech-spec.md).
@@ -50,7 +49,7 @@ Identity provider configuration is strictly per-tenant — the tenant-less "shar
 ### Strict Tenant Isolation — Code Reference Map
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `OIDCProviderRegistry` | class | Strict per-tenant provider cache: own → shared → root resolution, no tenant widening | `backend/app/services/oidc_provider_registry.py` |
+| `OIDCProviderRegistry` | class | Strict per-tenant provider cache: own-slot resolution (root slot when tenancy is off), no tenant widening | `backend/app/services/oidc_provider_registry.py` |
 | `OIDCProviderRegistry.get_default_provider` | method | Default provider resolution within the bound tenant (root tenant when tenancy off) | `backend/app/services/oidc_provider_registry.py` |
 | `OIDCConfigService` | class | Per-tenant provider CRUD with strict per-tenant scope uniqueness | `backend/app/services/oidc_config_service.py` |
 | `_multi_tenancy_on` / `_root_tenant_id` | functions | Tenancy-switch and root-tenant helpers for config scoping | `backend/app/services/oidc_config_service.py` |

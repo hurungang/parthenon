@@ -18,16 +18,29 @@ add a method here rather than duplicating the list elsewhere.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from app.core.resource_types import (
+    ResourceTypeManifest,
     RT_AGENT,
+    RT_AGENT_CLIENTS,
     RT_AGENT_DATA_TYPES,
     RT_AGENT_SCHEDULES,
     RT_AGENT_SKILLS,
     RT_AGENT_SOPS,
+    RT_AGENT_TRAILS,
+    RT_API_KEYS,
     RT_INTEGRATION_MCP_HUB,
+    RT_INTEGRATION_NOTIFICATIONS,
     RT_SYSTEM_DECISION_TOOLS,
+    RT_SYSTEM_OBSERVABILITY,
+    RT_SYSTEM_PERMISSIONS,
+    RT_SYSTEM_SYSTEM_ONE,
+    RT_TENANT_IDENTITY_PROVIDERS,
+    RT_TENANT_MEMBERS,
+    RT_TENANT_SETTINGS,
 )
 
 #: Four-underscore separator used in canonical ``server____tool`` names.
@@ -255,10 +268,10 @@ class SystemToolRegistry:
     def get_cc_mcp_hub_entries(cls) -> list[dict[str, Any]]:
         """Return data dicts for the Control Center MCP entity's tools.
 
-        Management-category tools only (the 36 management execution tools +
-        the 4 management meta tools), canonical ``cc____<bare>`` names.  Used
-        by the assistant seeder to provision the per-tenant "Control Center"
-        McpServer + McpTool rows (FIX-20261101-000319).
+        Management-category tools only (every registered management execution
+        tool plus the management meta tools), canonical ``cc____<bare>`` names.
+        Used by the assistant seeder to provision the per-tenant "Control
+        Center" McpServer + McpTool rows (FIX-20261101-000319).
         """
         return [
             {
@@ -969,12 +982,13 @@ SystemToolRegistry.register(SystemTool(
 # unified-agent-io-contract operator amendment).  These are ALWAYS in the
 # agent toolset (exempt from lazy hiding): the agent context preloads only
 # skill summaries; ``load_skill`` fetches a skill's full instructions plus
-# the schemas of its bound tools as an appendix of the instructions.
-# LOADED skill's bound tools.  Visibility/permission is structural: CC
-# re-validates the skill binding + tool membership per invocation.
+# the schemas of its bound tools, and ``use_skill_tool`` invokes one tool of a
+# LOADED skill.  Visibility/permission is structural: CC re-validates the
+# skill binding, tool membership and argument schema per invocation.
 #
 # UUID allocation (continue the reserved system-tool block):
 #   00000000-0000-0000-0000-000000000060  → load_skill
+#   00000000-0000-0000-0000-000000000061  → use_skill_tool
 SystemToolRegistry.register(SystemTool(
     name="load_skill",
     description=(
@@ -994,23 +1008,59 @@ SystemToolRegistry.register(SystemTool(
     mcp_hub_id=uuid.UUID("00000000-0000-0000-0000-000000000060"),
 ))
 
+SystemToolRegistry.register(SystemTool(
+    name="use_skill_tool",
+    description=(
+        "Invoke ONE tool bound to a skill you have loaded with load_skill. "
+        "Skill-bound tools are NOT in your toolset until their skill is "
+        "loaded — pass the skill name, the exact tool name listed by that "
+        "skill, and the tool arguments. Control Center re-validates the "
+        "skill binding, tool membership and the argument schema on every "
+        "call."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "skill": {
+                "type": "string",
+                "description": "Name of the skill you loaded with load_skill",
+            },
+            "tool": {
+                "type": "string",
+                "description": (
+                    "Bound tool name, exactly as listed by load_skill for "
+                    "that skill"
+                ),
+            },
+            "arguments": {
+                "type": "object",
+                "description": "Arguments object for the tool call",
+            },
+        },
+        "required": ["skill", "tool", "arguments"],
+    },
+    cc_endpoint_path="/api/v1/internal/skills/invoke-tool",
+    mcp_hub_id=uuid.UUID("00000000-0000-0000-0000-000000000061"),
+))
+
 
 #: Bare names of the always-available skill dispatcher tools. They are exempt
 #: from the lazy-hiding rule (no skill binding of their own) and stay
 #: available on optimization runs and command runs alike.
-SKILL_DISPATCHER_TOOL_NAMES: frozenset[str] = frozenset({"load_skill"})
+SKILL_DISPATCHER_TOOL_NAMES: frozenset[str] = frozenset(
+    {"load_skill", "use_skill_tool"}
+)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Management tools — Control Center Assistant (Agents-menu management)
+# Management tools — Control Center Assistant
 # ═══════════════════════════════════════════════════════════════════════════
 #
-# These tools expose the Agents-menu management operations (create / update /
-# read) as OAuth-authenticated MCP tools on the Communication Hub MCP protocol
-# server.  Each tool carries its **parity** ``(resource_type, action)`` — the
-# exact pair the equivalent REST endpoint enforces via ``require_permission``
-# (verified against skills.py, sops.py, agents.py, scheduling.py,
-# data_types.py, mcp_hub.py).  No delete verb is registered.
+# These tools expose tenant-scoped management operations across the Agents,
+# Integrations, System and Tenant Admin families as OAuth-authenticated MCP
+# tools on the Communication Hub MCP protocol server.  Each tool carries its
+# **parity** ``(resource_type, action)`` — the exact pair the equivalent REST
+# endpoint enforces via ``require_permission``.  No delete verb is registered.
 #
 # The single source of truth for the parity map is ``SystemToolRegistry
 # .get_parity_map()`` — the tool registry is the only place tool names, UUIDs,
@@ -1019,23 +1069,351 @@ SKILL_DISPATCHER_TOOL_NAMES: frozenset[str] = frozenset({"load_skill"})
 # UUID allocation (continue the reserved system-tool block, decimal):
 #   00000000-0000-0000-0000-000000000019 .. 00000000-0000-0000-0000-000000000054
 #   00000000-0000-0000-0000-000000000059 .. 00000000-0000-0000-0000-000000000062
+#   00000000-0000-0000-0000-000000000063 .. 00000000-0000-0000-0000-000000000123
 #   (055..058 are reserved for the always-loaded meta tools below)
 
-#: resource spec → (singular, plural, resource_type, create_action, update_action)
-_MANAGEMENT_RESOURCES: tuple[tuple[str, str, str, str, str], ...] = (
-    ("skill", "skills", RT_AGENT_SKILLS, "create", "update"),
-    ("sop", "sops", RT_AGENT_SOPS, "manage", "manage"),
-    ("agent_type", "agent_types", RT_AGENT, "create", "update"),
-    ("agent_role", "agent_roles", RT_AGENT, "create", "update"),
-    ("agent_identity", "agent_identities", RT_AGENT, "create", "update"),
-    ("model_config", "model_configs", RT_AGENT, "create", "update"),
-    ("schedule", "schedules", RT_AGENT_SCHEDULES, "create", "update"),
-    ("data_type", "data_types", RT_AGENT_DATA_TYPES, "create", "update"),
-    ("mcp_server", "mcp_servers", RT_INTEGRATION_MCP_HUB, "create", "update"),
+# ── Family model ────────────────────────────────────────────────────────────
+#
+# Each management family is ONE declarative record.  Everything downstream —
+# the registered tool names, ``mcp_hub_id`` allocation, the parity map, the
+# per-tenant ``cc`` tool mirrors, the management-skill bindings and the meta
+# catalogue — derives from this table.  No consumer may keep its own list.
+#
+# Verb vocabulary: ``create`` / ``update`` / ``list`` / ``get`` plus the
+# non-destructive state verb ``revoke``.  **There is no delete verb** — no
+# family may declare one and none is ever registered.
+#
+# A family declares only the verbs its REST surface actually offers
+# (``verbs``), so read-only observation families register ``list``/``get``
+# only and therefore expose no write path at all.  Reads normally carry the
+# ``read`` action; the two families whose REST route guards even its list with
+# ``manage`` (MCP sessions, agent API keys) declare ``read_action="manage"``
+# so the assistant is never LOOSER than REST.
+#
+# Nested families declare a ``parent`` descriptor naming the parent family and
+# the arguments a child tools accepts to identify it; dispatch resolves that
+# reference id-or-name inside the session tenant before any child write.
+
+#: Every verb the management toolset may declare (never ``delete``).
+_MANAGEMENT_VERBS: frozenset[str] = frozenset(
+    {"create", "update", "list", "get", "revoke"}
+)
+
+#: The only verbs a read-only observation family may declare.
+_READ_ONLY_VERBS: frozenset[str] = frozenset({"list", "get"})
+
+#: The single non-destructive state-transition verb prefix (never a delete).
+_REVOKE_VERB: str = "revoke"
+
+#: Canonical registration order of the verbs WITHIN one family.  This is the
+#: original four-verb order plus ``revoke`` last, so every tool that was
+#: deployed before this table grew keeps its ``mcp_hub_id`` byte-for-byte.
+_VERB_REGISTRATION_ORDER: tuple[str, ...] = (
+    "create",
+    "update",
+    "list",
+    "get",
+    _REVOKE_VERB,
+)
+
+
+@dataclass(frozen=True)
+class _ParentScope:
+    """Parent-scope declaration for a nested (child) management family.
+
+    ``family`` is the parent family's singular name (e.g. ``mcp_server``);
+    ``reference_fields`` are the argument names a child tool accepts to
+    identify that parent (a UUID or the parent's exact name, resolved inside
+    the session tenant).
+    """
+
+    family: str
+    reference_fields: tuple[str, ...]
+
+    @property
+    def display(self) -> str:
+        """Human-readable parent name used in descriptions."""
+        return self.family.replace("_", " ")
+
+
+@dataclass(frozen=True)
+class _ManagementFamilySpec:
+    """One declarative management resource family.
+
+    Parameters
+    ----------
+    singular / plural:
+        Tool-name stems — ``create_<singular>`` / ``list_<plural>``.
+    resource_type / create_action / update_action:
+        The REST parity pair for writes (``update_action`` also carries the
+        ``revoke`` verb — a state change, never a delete).
+    verbs:
+        The exact verb subset this family registers.
+    read_action:
+        The parity action for reads (default ``read``); ``manage`` for the two
+        families whose REST route guards even its list with ``manage``.
+    read_only:
+        Marks an observation family (list/get only).
+    parent:
+        Optional parent-scope descriptor for nested child families.
+    """
+
+    singular: str
+    plural: str
+    resource_type: str
+    create_action: str
+    update_action: str
+    verbs: frozenset[str]
+    read_action: str = "read"
+    read_only: bool = False
+    parent: _ParentScope | None = None
+
+    def __post_init__(self) -> None:
+        unknown = self.verbs - _MANAGEMENT_VERBS
+        if unknown:
+            raise ValueError(
+                f"Management family {self.singular!r} declares unknown verbs "
+                f"{sorted(unknown)}; allowed: {sorted(_MANAGEMENT_VERBS)}"
+            )
+        if self.read_only and not self.verbs <= _READ_ONLY_VERBS:
+            raise ValueError(
+                f"Read-only family {self.singular!r} may only declare "
+                f"{sorted(_READ_ONLY_VERBS)}, got {sorted(self.verbs)}"
+            )
+        if self.read_only and self.parent is not None:
+            # Read-only families may still be filtered by a parent reference
+            # (see their ``filters``); a hard parent SCOPE implies a child
+            # write path, which a read-only family never has.
+            raise ValueError(
+                f"Read-only family {self.singular!r} cannot declare a parent scope"
+            )
+
+
+def _spec(
+    singular: str,
+    plural: str,
+    resource_type: str,
+    *,
+    create_action: str = "create",
+    update_action: str = "update",
+    verbs: tuple[str, ...] = ("create", "update", "list", "get"),
+    read_action: str = "read",
+    read_only: bool = False,
+    parent: _ParentScope | None = None,
+) -> _ManagementFamilySpec:
+    """Build one :class:`_ManagementFamilySpec` from a compact declaration."""
+    return _ManagementFamilySpec(
+        singular=singular,
+        plural=plural,
+        resource_type=resource_type,
+        create_action=create_action,
+        update_action=update_action,
+        verbs=frozenset(verbs),
+        read_action=read_action,
+        read_only=read_only,
+        parent=parent,
+    )
+
+
+_PARENT_MCP_SERVER = _ParentScope(
+    family="mcp_server", reference_fields=("server_id", "server")
+)
+_PARENT_DECISION_MODEL_PROVIDER = _ParentScope(
+    family="decision_model_provider", reference_fields=("provider_id", "provider")
+)
+_PARENT_USER_ROLE = _ParentScope(
+    family="user_role", reference_fields=("role_id", "role")
+)
+_PARENT_TENANT = _ParentScope(family="tenant", reference_fields=())
+
+#: The family table — the single source of truth for the management toolset.
+#: The first ten families are the original Agents-menu set; their order and
+#: values are unchanged so every deployed tool id stays byte-identical.
+_MANAGEMENT_RESOURCES: tuple[_ManagementFamilySpec, ...] = (
+    _spec("skill", "skills", RT_AGENT_SKILLS, create_action="create", update_action="update"),
+    _spec("sop", "sops", RT_AGENT_SOPS, create_action="manage", update_action="manage"),
+    _spec("agent_type", "agent_types", RT_AGENT),
+    _spec("agent_role", "agent_roles", RT_AGENT),
+    _spec("agent_identity", "agent_identities", RT_AGENT),
+    _spec("model_config", "model_configs", RT_AGENT),
+    _spec("schedule", "schedules", RT_AGENT_SCHEDULES),
+    _spec("data_type", "data_types", RT_AGENT_DATA_TYPES),
+    _spec("mcp_server", "mcp_servers", RT_INTEGRATION_MCP_HUB),
     # Decision tools live in the Agents menu alongside agents/skills and are
     # consumed through the same skill → role → agent model. They were added
     # after the meta-tool block; their reserved ids continue at 059.
-    ("decision_tool", "decision_tools", RT_SYSTEM_DECISION_TOOLS, "create", "update"),
+    _spec("decision_tool", "decision_tools", RT_SYSTEM_DECISION_TOOLS),
+    # ── Integrations: notifications ────────────────────────────────────────
+    _spec(
+        "notification_channel",
+        "notification_channels",
+        RT_INTEGRATION_NOTIFICATIONS,
+        create_action="manage",
+        update_action="manage",
+    ),
+    # NOTE: the bare ``recipient_group`` stems are already taken by the
+    # agent-facing ``get_recipient_group`` general system tool, so the
+    # management family carries the ``notification_`` prefix to keep every
+    # tool name unique without renaming a deployed tool.
+    _spec(
+        "notification_recipient_group",
+        "notification_recipient_groups",
+        RT_INTEGRATION_NOTIFICATIONS,
+        create_action="manage",
+        update_action="manage",
+    ),
+    _spec(
+        "notification_log",
+        "notification_logs",
+        RT_INTEGRATION_NOTIFICATIONS,
+        create_action="manage",
+        update_action="manage",
+        verbs=("list", "get"),
+        read_only=True,
+    ),
+    # ── Integrations: MCP hub ──────────────────────────────────────────────
+    # REST guards session reads with `manage` too — mirror it, never relax it.
+    _spec(
+        "mcp_session",
+        "mcp_sessions",
+        RT_INTEGRATION_MCP_HUB,
+        create_action="manage",
+        update_action="manage",
+        read_action="manage",
+        parent=_PARENT_MCP_SERVER,
+    ),
+    _spec(
+        "mcp_tool",
+        "mcp_tools",
+        RT_INTEGRATION_MCP_HUB,
+        create_action="manage",
+        update_action="manage",
+        verbs=("list", "get"),
+        read_only=True,
+    ),
+    # ── Integrations: third-party agent clients ────────────────────────────
+    _spec(
+        "agent_client",
+        "agent_clients",
+        RT_AGENT_CLIENTS,
+        create_action="manage",
+        update_action="manage",
+        verbs=("create", "update", "list", "get", _REVOKE_VERB),
+    ),
+    # REST guards EVERY api-key verb (list/get included) with `manage`.
+    _spec(
+        "agent_api_key",
+        "agent_api_keys",
+        RT_API_KEYS,
+        create_action="manage",
+        update_action="manage",
+        verbs=("create", "list", "get", _REVOKE_VERB),
+        read_action="manage",
+    ),
+    # ── System: roles & permission policies ────────────────────────────────
+    _spec(
+        "user_role",
+        "user_roles",
+        RT_SYSTEM_PERMISSIONS,
+        create_action="manage",
+        update_action="manage",
+    ),
+    _spec(
+        "permission_policy",
+        "permission_policies",
+        RT_SYSTEM_PERMISSIONS,
+        create_action="manage",
+        update_action="manage",
+        parent=_PARENT_USER_ROLE,
+    ),
+    # ── System: configuration (per-child parity, mirrors REST) ─────────────
+    _spec(
+        "system_configuration",
+        "system_configurations",
+        RT_AGENT,
+        update_action="update",
+        verbs=("list", "get", "update"),
+    ),
+    # ── System: read-only observation ──────────────────────────────────────
+    _spec(
+        "dashboard_metrics",
+        "dashboard_metrics",
+        RT_SYSTEM_OBSERVABILITY,
+        create_action="manage",
+        update_action="manage",
+        verbs=("list", "get"),
+        read_only=True,
+    ),
+    _spec(
+        "execution_history",
+        "execution_history",
+        RT_AGENT_TRAILS,
+        create_action="manage",
+        update_action="manage",
+        verbs=("list", "get"),
+        read_only=True,
+    ),
+    # ── System: decision model providers ───────────────────────────────────
+    _spec(
+        "decision_model_provider",
+        "decision_model_providers",
+        RT_SYSTEM_SYSTEM_ONE,
+        create_action="manage",
+        update_action="manage",
+    ),
+    _spec(
+        "decision_model_availability",
+        "decision_model_availabilities",
+        RT_SYSTEM_SYSTEM_ONE,
+        create_action="manage",
+        update_action="manage",
+        verbs=("update", "list", "get"),
+        parent=_PARENT_DECISION_MODEL_PROVIDER,
+    ),
+    # ── Tenant admin ───────────────────────────────────────────────────────
+    _spec(
+        "tenant_setting",
+        "tenant_settings",
+        RT_TENANT_SETTINGS,
+        create_action="manage",
+        update_action="manage",
+        verbs=("list", "get", "update"),
+    ),
+    _spec(
+        "tenant_member",
+        "tenant_members",
+        RT_TENANT_MEMBERS,
+        create_action="create",
+        update_action="manage",
+        verbs=("update", "list", "get"),
+        parent=_PARENT_TENANT,
+    ),
+    _spec(
+        "tenant_invitation",
+        "tenant_invitations",
+        RT_TENANT_MEMBERS,
+        create_action="create",
+        update_action="manage",
+        verbs=("create", "list", "get", _REVOKE_VERB),
+        parent=_PARENT_TENANT,
+    ),
+    _spec(
+        "tenant_identity_provider",
+        "tenant_identity_providers",
+        RT_TENANT_IDENTITY_PROVIDERS,
+        create_action="manage",
+        update_action="manage",
+    ),
+)
+
+#: Families that may register list/get only (no write verb exists for them).
+_READ_ONLY_MANAGEMENT_RESOURCES: frozenset[str] = frozenset(
+    spec.singular for spec in _MANAGEMENT_RESOURCES if spec.read_only
+)
+
+#: Families whose tools are scoped to a parent record.
+_PARENT_SCOPED_MANAGEMENT_RESOURCES: frozenset[str] = frozenset(
+    spec.singular for spec in _MANAGEMENT_RESOURCES if spec.parent is not None
 )
 
 _management_uuid_counter = 19  # continue after get_execution_log (018)
@@ -1054,90 +1432,213 @@ def _next_management_uuid() -> uuid.UUID:
     return value
 
 
+#: Suffix describing a read-only observation family (appended to every one of
+#: its tool descriptions so the assistant never looks for a write verb).
+_READ_ONLY_FAMILY_NOTE = (
+    " This is a read-only observation family — only list and get are "
+    "registered; it has no mutating operation."
+)
+
+
+def _management_action(spec: _ManagementFamilySpec, verb: str) -> str:
+    """The parity ACTION one verb enforces."""
+    if verb in ("list", "get"):
+        return spec.read_action
+    if verb == "create":
+        return spec.create_action
+    # update / revoke — a state change carrying the family's write action.
+    return spec.update_action
+
+
+def _management_permission(spec: _ManagementFamilySpec, verb: str) -> str:
+    """The ``resource_type:action`` pair one verb requires (for descriptions)."""
+    return f"{spec.resource_type}:{_management_action(spec, verb)}"
+
+
+def _management_parity(
+    spec: _ManagementFamilySpec, verb: str
+) -> tuple[str, str]:
+    """The exact ``(resource_type, action)`` parity pair one verb enforces."""
+    return (spec.resource_type, _management_action(spec, verb))
+
+
+def _build_create_tool(spec: _ManagementFamilySpec) -> SystemTool:
+    display = spec.singular.replace("_", " ")
+    return SystemTool(
+        name=f"create_{spec.singular}",
+        description=(
+            f"Create a new {display}. Performs the same action as the "
+            f"Control Center management UI. Requires "
+            f"{_management_permission(spec, 'create')} permission."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": f"Name for the new {display} (must be unique within the workspace)"},
+                "data": {"type": "object", "description": f"Field values for the new {display}", "additionalProperties": True},
+            },
+            "required": ["name"],
+        },
+        cc_endpoint_path=(
+            f"/api/v1/internal/management-tools/create_{spec.singular}"
+        ),
+        mcp_hub_id=_next_management_uuid(),
+        parity=_management_parity(spec, "create"),
+        category="management",
+    )
+
+
+def _build_update_tool(spec: _ManagementFamilySpec) -> SystemTool:
+    display = spec.singular.replace("_", " ")
+    return SystemTool(
+        name=f"update_{spec.singular}",
+        description=(
+            f"Update an existing {display} by id. Performs the same action "
+            f"as the Control Center management UI. Requires "
+            f"{_management_permission(spec, 'update')} permission."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": f"ID of the {display} to update"},
+                "name": {"type": "string", "description": f"New name for the {display} (optional)"},
+                "data": {"type": "object", "description": "Field values to update", "additionalProperties": True},
+            },
+            "required": ["id"],
+        },
+        cc_endpoint_path=(
+            f"/api/v1/internal/management-tools/update_{spec.singular}"
+        ),
+        mcp_hub_id=_next_management_uuid(),
+        parity=_management_parity(spec, "update"),
+        category="management",
+    )
+
+
+def _build_list_tool(spec: _ManagementFamilySpec) -> SystemTool:
+    return SystemTool(
+        name=f"list_{spec.plural}",
+        description=(
+            f"List {spec.plural.replace('_', ' ')} in the current workspace. "
+            f"Requires {_management_permission(spec, 'list')} permission."
+            f"{_READ_ONLY_FAMILY_NOTE if spec.read_only else ''}"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Maximum number of records to return (default 50)"},
+                "offset": {"type": "integer", "description": "Pagination offset (default 0)"},
+            },
+            "required": [],
+        },
+        cc_endpoint_path=f"/api/v1/internal/management-tools/list_{spec.plural}",
+        mcp_hub_id=_next_management_uuid(),
+        parity=_management_parity(spec, "list"),
+        category="management",
+    )
+
+
+def _build_get_tool(spec: _ManagementFamilySpec) -> SystemTool:
+    display = spec.singular.replace("_", " ")
+    return SystemTool(
+        name=f"get_{spec.singular}",
+        description=(
+            f"Read a single {display} by id. Requires "
+            f"{_management_permission(spec, 'get')} permission."
+            f"{_READ_ONLY_FAMILY_NOTE if spec.read_only else ''}"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": f"ID of the {display} to read"},
+                "name": {"type": "string", "description": f"Name of the {display} to read (alternative to id)"},
+            },
+            "required": [],
+        },
+        cc_endpoint_path=(
+            f"/api/v1/internal/management-tools/get_{spec.singular}"
+        ),
+        mcp_hub_id=_next_management_uuid(),
+        parity=_management_parity(spec, "get"),
+        category="management",
+    )
+
+
+def _build_revoke_tool(spec: _ManagementFamilySpec) -> SystemTool:
+    display = spec.singular.replace("_", " ")
+    return SystemTool(
+        name=f"{_REVOKE_VERB}_{spec.singular}",
+        description=(
+            f"Revoke (or deactivate) a {display} — a NON-DESTRUCTIVE state "
+            "change that keeps the record; it never deletes anything and is "
+            "idempotent (revoking an already-revoked record succeeds without a "
+            f"second change). Requires "
+            f"{_management_permission(spec, _REVOKE_VERB)} permission."
+            f"{_READ_ONLY_FAMILY_NOTE if spec.read_only else ''}"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": f"ID of the {display} to revoke",
+                },
+                "name": {
+                    "type": "string",
+                    "description": (
+                        f"Name of the {display} to revoke (alternative to id)"
+                    ),
+                },
+                "reason": {
+                    "type": "string",
+                    "description": (
+                        "Optional short reason recorded with the state change"
+                    ),
+                },
+            },
+            "required": [],
+        },
+        cc_endpoint_path=(
+            f"/api/v1/internal/management-tools/"
+            f"{_REVOKE_VERB}_{spec.singular}"
+        ),
+        mcp_hub_id=_next_management_uuid(),
+        parity=_management_parity(spec, _REVOKE_VERB),
+        category="management",
+    )
+
+
+#: verb → tool builder.  Registration raises on a verb that is missing here.
+_MANAGEMENT_VERB_BUILDERS: dict[
+    str, Callable[[_ManagementFamilySpec], SystemTool]
+] = {
+    "create": _build_create_tool,
+    "update": _build_update_tool,
+    "list": _build_list_tool,
+    "get": _build_get_tool,
+    _REVOKE_VERB: _build_revoke_tool,
+}
+
+
 def _register_management_tools() -> None:
-    """Register the four management verbs per resource family (create/update/list/get)."""
-    for singular, plural, resource_type, create_action, update_action in _MANAGEMENT_RESOURCES:
-        display = singular.replace("_", " ")
+    """Register each family's DECLARED verb subset (never a fixed four).
 
-        SystemToolRegistry.register(SystemTool(
-            name=f"create_{singular}",
-            description=(
-                f"Create a new {display}. Performs the same action as the "
-                f"Control Center management UI. Requires {resource_type}:{create_action} permission."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string", "description": f"Name for the new {display} (must be unique within the workspace)"},
-                    "data": {"type": "object", "description": f"Field values for the new {display}", "additionalProperties": True},
-                },
-                "required": ["name"],
-            },
-            cc_endpoint_path=f"/api/v1/internal/management-tools/create_{singular}",
-            mcp_hub_id=_next_management_uuid(),
-            parity=(resource_type, create_action),
-            category="management",
-        ))
-
-        SystemToolRegistry.register(SystemTool(
-            name=f"update_{singular}",
-            description=(
-                f"Update an existing {display} by id. Performs the same action "
-                f"as the Control Center management UI. Requires {resource_type}:{update_action} permission."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string", "description": f"ID of the {display} to update"},
-                    "name": {"type": "string", "description": f"New name for the {display} (optional)"},
-                    "data": {"type": "object", "description": f"Field values to update", "additionalProperties": True},
-                },
-                "required": ["id"],
-            },
-            cc_endpoint_path=f"/api/v1/internal/management-tools/update_{singular}",
-            mcp_hub_id=_next_management_uuid(),
-            parity=(resource_type, update_action),
-            category="management",
-        ))
-
-        SystemToolRegistry.register(SystemTool(
-            name=f"list_{plural}",
-            description=(
-                f"List {plural.replace('_', ' ')} in the current workspace. "
-                f"Requires {resource_type}:read permission."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "limit": {"type": "integer", "description": "Maximum number of records to return (default 50)"},
-                    "offset": {"type": "integer", "description": "Pagination offset (default 0)"},
-                },
-                "required": [],
-            },
-            cc_endpoint_path=f"/api/v1/internal/management-tools/list_{plural}",
-            mcp_hub_id=_next_management_uuid(),
-            parity=(resource_type, "read"),
-            category="management",
-        ))
-
-        SystemToolRegistry.register(SystemTool(
-            name=f"get_{singular}",
-            description=(
-                f"Read a single {display} by id. Requires {resource_type}:read permission."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string", "description": f"ID of the {display} to read"},
-                    "name": {"type": "string", "description": f"Name of the {display} to read (alternative to id)"},
-                },
-                "required": [],
-            },
-            cc_endpoint_path=f"/api/v1/internal/management-tools/get_{singular}",
-            mcp_hub_id=_next_management_uuid(),
-            parity=(resource_type, "read"),
-            category="management",
-        ))
+    Verb order within a family is pinned by ``_VERB_REGISTRATION_ORDER`` so the
+    original ten families keep their deployed ``mcp_hub_id`` values.  An
+    unknown verb raises — the registry fails closed at import time rather than
+    silently dropping a capability.
+    """
+    for spec in _MANAGEMENT_RESOURCES:
+        for verb in _VERB_REGISTRATION_ORDER:
+            if verb not in spec.verbs:
+                continue
+            builder = _MANAGEMENT_VERB_BUILDERS.get(verb)
+            if builder is None:
+                raise ValueError(
+                    f"Unknown management verb {verb!r} declared by family "
+                    f"{spec.singular!r}"
+                )
+            SystemToolRegistry.register(builder(spec))
 
 
 _register_management_tools()
@@ -1216,6 +1717,20 @@ def _enum_field(values: tuple[str, ...], desc: str) -> dict[str, Any]:
     }
 
 
+def _enum_array(values: tuple[str, ...], desc: str) -> dict[str, Any]:
+    """An array of strings restricted to *values* (multi-select enum)."""
+    return {
+        "type": "array",
+        "items": {"type": "string", "enum": list(values)},
+        "description": f"{desc} Allowed values: {', '.join(values)}.",
+    }
+
+
+def _interval_field(desc: str) -> dict[str, Any]:
+    """A whole number of seconds/minutes used by a configuration child."""
+    return {"type": "integer", "description": desc}
+
+
 #: Exact enum value lists (mirrors of the SQLAlchemy models — verified by the
 #: registry invariant test against app.db.models).
 _INPUT_TYPES: tuple[str, ...] = ("none", "typed", "conversation", "text")  # AgentInputType
@@ -1254,6 +1769,70 @@ _CONVERSATIONAL_VISIBILITY_MODES: tuple[str, ...] = ("enabled", "disabled")
 _CONVERSATIONAL_CONTINUATION_POLICIES: tuple[str, ...] = ("allow",)
 _TARGET_TYPES: tuple[str, ...] = ("agent",)  # JobTargetType
 _DECISION_QUESTION_TYPES: tuple[str, ...] = ("choice", "score", "noul")  # DecisionQuestionType
+
+# ── Enums for the Integrations / System / Tenant Admin families ────────────
+# Literal mirrors of the SQLAlchemy enums (the registry must stay importable
+# without pulling in the DB layer); the manifest action list is DERIVED so it
+# can never drift from the permission manifest.
+_CHANNEL_TYPES: tuple[str, ...] = (
+    "SMTP",
+    "SENDGRID",
+    "RESEND",
+    "TEAMS_WEBHOOK",
+    "SLACK_WEBHOOK",
+)  # ChannelType
+_DELIVERY_STATUSES: tuple[str, ...] = ("pending", "delivered", "failed")  # DeliveryStatus
+_MCP_SESSION_AUTH_TYPES: tuple[str, ...] = (
+    "api_key",
+    "bearer_token",
+    "basic_auth",
+    "oauth2",
+    "none",
+    "passthrough",
+)  # McpSessionAuthType
+_CREDENTIAL_REQUIREMENTS: tuple[str, ...] = (
+    "platform_held",
+    "per_identity",
+    "none",
+)  # CredentialRequirement
+_AGENT_CLIENT_KEY_TYPES: tuple[str, ...] = ("secret", "publishable")  # AgentClientKeyType
+_AGENT_CLIENT_STATUSES: tuple[str, ...] = ("active", "inactive")  # AgentClientStatus
+_AGENT_CLIENT_RATE_LIMIT_WINDOWS: tuple[str, ...] = (
+    "per_minute",
+    "per_hour",
+    "per_day",
+)  # AgentClientRateLimitWindow
+_POLICY_EFFECTS: tuple[str, ...] = ("allow", "deny")  # PolicyEffect
+_IDP_PROVIDER_SCOPES: tuple[str, ...] = ("user", "agent")
+_IDP_PROVIDER_TYPES: tuple[str, ...] = (
+    "oidc_generic",
+    "keycloak",
+    "azure_entraid",
+)
+_DECISION_PROVIDER_TYPES: tuple[str, ...] = ("typesafe",)  # SystemOneProviderType
+_DECISION_DISABLED_REASONS: tuple[str, ...] = (
+    "manual",
+    "vendor_cascaded",
+)  # DecisionModelAvailabilityDisabledReason
+_TENANT_ROLES: tuple[str, ...] = (
+    "platform_admin",
+    "tenant_admin",
+    "member",
+)  # TenantRole
+_TENANT_MEMBERSHIP_STATUSES: tuple[str, ...] = ("active", "suspended")
+_DEFAULT_TENANT_ROLES: tuple[str, ...] = (
+    "tenant_system_admin",
+    "agent_manager",
+    "agent_executor",
+    "agent_viewer",
+)  # DefaultTenantRole preset keys
+
+#: Every action declared anywhere in the permission manifest — policy
+#: statements may only name these.
+_MANIFEST_ACTIONS: tuple[str, ...] = tuple(
+    sorted({action for entry in ResourceTypeManifest.values() for action in entry["actions"]})
+)
+
 
 _ID_OR_NAME = "(accepts a UUID or the entity's exact name, tenant-scoped; unknown value fails with 404 and no partial write)"
 
@@ -1329,9 +1908,49 @@ _SOP_STEP_ITEMS: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+#: One permission statement (role polices) — shared by ``user_role`` (nested
+#: convenience list) and ``permission_policy`` (the standalone child family).
+_POLICY_STATEMENT_ITEMS: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "module": _s(
+            "Resource type the statement applies to — a manifest type such as "
+            "agent::skills, or a wildcard (agent::*, *::*)."
+        ),
+        "effect": _enum_field(_POLICY_EFFECTS, "allow or deny (default allow)."),
+        "actions": _enum_array(
+            _MANIFEST_ACTIONS, "Manifest actions granted/denied by the statement."
+        ),
+        "resources": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "resource_type": _s(
+                        "Resource type — a manifest type (e.g. agent::skills) or a "
+                        "namespace wildcard (agent::*, *::*)."
+                    ),
+                    "resource_id": _s(
+                        "Optional single resource id (omit for every resource of that "
+                        "type)."
+                    ),
+                },
+                "required": ["resource_type"],
+                "additionalProperties": False,
+            },
+            "description": "Resources the statement covers.",
+        },
+    },
+    "required": ["module", "actions", "resources"],
+    "additionalProperties": False,
+}
+
 #: Per-family ``data`` field declarations.  ``create`` / ``update`` select
 #: which optional extras apply; ``required_create`` lists fields the handler
-#: rejects a create without; ``merge`` lists additive-merge list fields.
+#: rejects a create without; ``required_update`` overrides the update tool's
+#: required arguments (default ``id``); ``merge`` lists additive-merge list
+#: fields; ``filters`` / ``read_only_fields`` are added to the family's
+#: ``list``/``get`` tools; ``note`` is appended to every tool description.
 _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
     "skill": {
         "fields": {
@@ -1667,28 +2286,635 @@ _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
             "it. Editing the tool expires the plans of the agents that use it."
         ),
     },
+    # ══════════════════════════════════════════════════════════════════════
+    # Integrations — notifications
+    # ══════════════════════════════════════════════════════════════════════
+    "notification_channel": {
+        "fields": {
+            "description": _s("Short description of the channel."),
+            "channel_type": _enum_field(
+                _CHANNEL_TYPES,
+                "Delivery channel type (REQUIRED at create; immutable after create).",
+            ),
+            "is_active": _bool_field("Whether the channel is active (default true)."),
+            "properties": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "key": _s("Property key (e.g. 'host', 'port', 'from_address')."),
+                        "value": _s("Non-secret property value."),
+                    },
+                    "required": ["key"],
+                    "additionalProperties": False,
+                },
+                "description": (
+                    "NON-SECRET channel properties only ({key, value}); a provided key "
+                    "is added or replaced and omitted keys are left unchanged. SECRET "
+                    "properties (mail password, API token, webhook secret) are NOT "
+                    "accepted here — they are configured/rotated in the Integrations "
+                    "UI and the result reports them as configured indicators."
+                ),
+            },
+        },
+        "required_create": ("channel_type",),
+        "create_only": ("channel_type",),
+        "merge": (),
+        "note": (
+            "Secret channel credentials are never accepted or echoed by this toolset; "
+            "the result reports configured indicators only."
+        ),
+    },
+    "notification_recipient_group": {
+        "fields": {
+            "description": _s("Short description of the recipient group."),
+            "slug": _s(
+                "URL-safe slug, unique per tenant (create only; derived from the name "
+                f"when omitted). Pattern: {_SLUG_PATTERN_HINT}."
+            ),
+            "is_active": _bool_field("Whether the group is active (default true)."),
+            "channel_additions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "channel": _s(
+                            f"Notification channel {_ID_OR_NAME} — REQUIRED."
+                        ),
+                        "recipient_properties": _obj_field(
+                            "Channel-specific recipient data "
+                            "(e.g. {'recipients': ['ops@example.com']})."
+                        ),
+                    },
+                    "required": ["channel"],
+                    "additionalProperties": False,
+                },
+                "description": (
+                    "Channels to ADD to this group together with their recipient "
+                    "properties. ADDITIVE and idempotent — a mapping is never removed "
+                    "(removal is delete-shaped and not exposed)."
+                ),
+            },
+        },
+        "required_create": (),
+        "create_only": ("slug",),
+        "merge": ("channel_additions",),
+        "merge_note": (
+            "CHANNEL MAPPINGS are ADDITIVE: provided channels are added (recipient "
+            "properties are replaced for an already-mapped channel), existing "
+            "mappings are never removed, and re-adding is an idempotent no-op."
+        ),
+    },
+    "notification_log": {
+        "filters": {
+            "status": _enum_field(_DELIVERY_STATUSES, "Filter by delivery status."),
+            "channel_id": _s("Filter by notification channel id or exact name."),
+            "group_id": _s("Filter by recipient group id or exact name."),
+            "date_from": _s("ISO-8601 lower bound on the delivery timestamp."),
+            "date_to": _s("ISO-8601 upper bound on the delivery timestamp."),
+        },
+        "read_note": (
+            "Immutable delivery records: read-only (only list and get are "
+            "registered), and failed deliveries are answered with their "
+            "recorded error."
+        ),
+    },
+    # ══════════════════════════════════════════════════════════════════════
+    # Integrations — MCP hub
+    # ══════════════════════════════════════════════════════════════════════
+    "mcp_session": {
+        "fields": {
+            "description": _s("Short description of what this session is for."),
+            "auth_type": _enum_field(
+                _MCP_SESSION_AUTH_TYPES,
+                "How this session authenticates (default api_key). 'passthrough' "
+                "forwards the executing identity's own token.",
+            ),
+            "credential_requirement": _enum_field(
+                _CREDENTIAL_REQUIREMENTS,
+                "Configuration-time credential declaration (default platform_held). "
+                "passthrough sessions MUST declare per_identity; sessions with stored "
+                "credentials are platform_held.",
+            ),
+            "identity_subject": _s(
+                "Agent identity or role this session is bound to (binding label)."
+            ),
+            "identity_binding": _obj_field(
+                "Structured identity/role binding, e.g. {kind: 'identity'|'role', "
+                "id: '<id-or-name>'}. A session maps to ONE agent identity or role."
+            ),
+            "is_default": _bool_field(
+                "Designate this as the server's default session (at most one per server)."
+            ),
+            "is_active": _bool_field("Whether the session is active (default true)."),
+        },
+        "required_create": (),
+        "create_only": (),
+        "update_only": ("is_active",),
+        "merge": (),
+        "note": (
+            "CREDENTIAL MATERIAL is absent from this schema and never echoed: stored "
+            "credentials (api_key/bearer_token/basic_auth/oauth2) are entered and "
+            "rotated in the MCP Hub UI, and omitting them on update preserves the "
+            "stored value. A passthrough session declares per-identity credentials and "
+            "cannot carry stored credentials; a stored-credential session cannot "
+            "declare per_identity. Reads require integration::mcp_hub:manage, "
+            "mirroring REST."
+        ),
+    },
+    "mcp_tool": {
+        "filters": {
+            "server_id": _s(
+                f"MCP server {_ID_OR_NAME} — scope the discovered tools to one server."
+            ),
+        },
+        "read_note": (
+            "Synced tool-discovery rows: read-only discovery (name, original name, "
+            "description, active state), scoped by the server reference. No credential "
+            "field exists and nothing here mutates a record."
+        ),
+    },
+    # ══════════════════════════════════════════════════════════════════════
+    # Integrations — third-party agent clients
+    # ══════════════════════════════════════════════════════════════════════
+    "agent_client": {
+        "fields": {
+            "slug": _s(
+                "URL-safe slug, unique per tenant (create only; derived from the name "
+                f"when omitted). Pattern: {_SLUG_PATTERN_HINT}."
+            ),
+            "agent_type_id": _s(
+                f"The ONE agent type this client may invoke {_ID_OR_NAME} — REQUIRED "
+                "at create; immutable after create."
+            ),
+            "key_type": _enum_field(
+                _AGENT_CLIENT_KEY_TYPES,
+                "Credential class (REQUIRED at create; immutable): 'secret' is "
+                "server-side, 'publishable' is browser-safe and requires at least one "
+                "allowed origin.",
+            ),
+            "allowed_origins": _slist(
+                "Serving origins allowed to use a publishable client (wildcards "
+                "supported, e.g. https://*.acme.com). Requests from a non-allowlisted "
+                "origin, or with no Origin header, are rejected at the gateway."
+            ),
+            "rate_limit": _interval_field(
+                "Maximum requests per rate_limit_window (omit for no per-client limit)."
+            ),
+            "rate_limit_window": _enum_field(
+                _AGENT_CLIENT_RATE_LIMIT_WINDOWS,
+                "Window the per-client rate limit is measured over.",
+            ),
+            "expires_at": _s(
+                "Optional expiry (ISO-8601 datetime); omit for a credential that never "
+                "expires."
+            ),
+            "status": _enum_field(
+                _AGENT_CLIENT_STATUSES,
+                "active or inactive (deactivation/re-activation). Permanent "
+                "invalidation is the separate revoke tool.",
+            ),
+        },
+        "required_create": ("agent_type_id", "key_type"),
+        "create_only": ("slug", "agent_type_id", "key_type", "expires_at"),
+        "update_only": ("status",),
+        "merge": (),
+        "note": (
+            "The minted client credential is delivered ONCE by the existing "
+            "Integrations UI credential response and is NEVER returned here; the "
+            "assistant must state that delivery path before the write. Credential "
+            "rotation is not a registered operation (UI only). A client is an "
+            "input-interface grant, not an identity: it cannot list or call tools."
+        ),
+    },
+    "agent_api_key": {
+        "fields": {
+            "agent_identity_id": _s(
+                f"Agent identity the key authenticates as {_ID_OR_NAME} — REQUIRED at "
+                "create; immutable."
+            ),
+            "agent_role_id": _s(
+                f"Agent role whose permission set the key inherits {_ID_OR_NAME} — "
+                "REQUIRED at create; immutable."
+            ),
+            "expires_at": _s(
+                "Optional expiry (ISO-8601 datetime); omit for a key that never expires."
+            ),
+        },
+        "required_create": ("agent_identity_id", "agent_role_id"),
+        "create_only": ("agent_identity_id", "agent_role_id", "expires_at"),
+        "merge": (),
+        "note": (
+            "The key VALUE is never a field and is never returned: the clear-text key "
+            "is revealed ONCE by the API-Key UI at creation, and the assistant must "
+            "state that delivery path before the write. No update and no rotate: the "
+            "only state change is the idempotent revoke. Reads require "
+            "agent::api_keys:manage, mirroring REST."
+        ),
+    },
+    # ══════════════════════════════════════════════════════════════════════
+    # System — roles and permission policies
+    # ══════════════════════════════════════════════════════════════════════
+    "user_role": {
+        "fields": {
+            "description": _s("Short description of what this role is for."),
+            "policy_statements": {
+                "type": "array",
+                "items": _POLICY_STATEMENT_ITEMS,
+                "description": (
+                    "Permission statements to ADD to this role. Each statement is "
+                    "{module, effect, actions, resources}; statements are additive "
+                    "(removal is delete-shaped and not exposed). Use "
+                    "create_permission_policy to author one statement at a time."
+                ),
+            },
+        },
+        "required_create": (),
+        "merge": (),
+        "note": (
+            "ROLE NAME is unique per tenant and immutable after create. Only roles of "
+            "this tenant are addressable; platform/system roles are refused."
+        ),
+    },
+    "permission_policy": {
+        "fields": {
+            "module": _s(
+                "Manifest module the statement applies to (agent, integration, system, "
+                "tenant). REQUIRED at create."
+            ),
+            "effect": _enum_field(
+                _POLICY_EFFECTS, "allow or deny (default allow)."
+            ),
+            "actions": _enum_array(
+                _MANIFEST_ACTIONS,
+                "Manifest actions granted/denied by the statement. REQUIRED at create.",
+            ),
+            "resources": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "resource_type": _s(
+                            "Resource type — a manifest type (e.g. agent::skills) or a "
+                            "namespace wildcard (agent::*, *::*)."
+                        ),
+                        "resource_id": _s(
+                            "Optional single resource id (omit for every resource of "
+                            "that type)."
+                        ),
+                    },
+                    "required": ["resource_type"],
+                    "additionalProperties": False,
+                },
+                "description": (
+                    "Resources the statement covers. REQUIRED at create; only types "
+                    "declared in the permission manifest are accepted."
+                ),
+            },
+        },
+        "required_create": ("module", "actions", "resources"),
+        "merge": (),
+        "note": (
+            "A policy statement is a CHILD of a role: identify the parent role with "
+            "role_id or the role's exact name. Actions are limited to the actions the "
+            "permission manifest declares."
+        ),
+    },
+    # ══════════════════════════════════════════════════════════════════════
+    # System — configuration and read-only observation
+    # ══════════════════════════════════════════════════════════════════════
+    "system_configuration": {
+        "fields": {
+            "assistant_model_id": _s(
+                "Control Center Assistant model id — must be an ENABLED model of one of "
+                "this tenant's Model Configurations (null clears the binding)."
+            ),
+            "workflow_generation_model_id": _s(
+                "Workspace authoring model id (Skill/SOP generation, implementation and "
+                "optimization plans); null clears back to the fallback."
+            ),
+            "optimizer_model_id": _s(
+                "Optional optimizer model id; null clears it so optimization inherits "
+                "the workspace authoring model."
+            ),
+        },
+        "required_create": (),
+        "create_only": (),
+        "merge": (),
+        "read_only_fields": {
+            "conversation_turn_resume_ttl_seconds": _interval_field(
+                "READ-ONLY here: the answerable window in seconds for a paused "
+                "conversational turn. Update it with update_tenant_setting "
+                "(key conversation_turn_resume_ttl_seconds)."
+            ),
+        },
+        "note": (
+            "Per-tenant AGGREGATE READ plus per-child UPDATE — there is NO create. Only "
+            "the three model children are writable here; the conversation-turn TTL "
+            "child is read-only in this family and is written through the "
+            "tenant_setting family."
+        ),
+    },
+    "dashboard_metrics": {
+        "filters": {
+            "date_from": _s(
+                "ISO-8601 lower bound for the time-sensitive metrics (default: start of "
+                "today)."
+            ),
+            "date_to": _s("ISO-8601 upper bound for the time-sensitive metrics."),
+        },
+        "read_note": (
+            "Read-only operational indicators (snapshot counts plus time-sensitive "
+            "metrics). A card the caller may not read is reported as 'permission "
+            "denied' instead of failing the call. Nothing is written."
+        ),
+    },
+    "execution_history": {
+        "filters": {
+            "status": _s(
+                "Filter by execution status (e.g. completed, failed, running)."
+            ),
+            "agent_type_id": _s(f"Filter by agent type {_ID_OR_NAME}."),
+            "session_id": _s("Filter by execution session id."),
+            "date_from": _s("ISO-8601 lower bound on the execution start."),
+            "date_to": _s("ISO-8601 upper bound on the execution start."),
+        },
+        "read_note": (
+            "Read-only execution and session history (status, timing, agent, failure "
+            "reason). No write, retry or delete path exists."
+        ),
+    },
+    # ══════════════════════════════════════════════════════════════════════
+    # System — decision model providers
+    # ══════════════════════════════════════════════════════════════════════
+    "decision_model_provider": {
+        "fields": {
+            "display_name": _s(
+                "Display name (alternative key to the top-level name argument)."
+            ),
+            "provider_type": _enum_field(
+                _DECISION_PROVIDER_TYPES, "Vendor/provider type (REQUIRED at create)."
+            ),
+            "base_url": _s("Vendor base URL (REQUIRED at create)."),
+            "api_key": _s(
+                "WRITE-ONLY vendor credential — encrypted at storage and NEVER echoed in "
+                "any result. Omit on update to PRESERVE the stored credential."
+            ),
+            "enabled": _bool_field(
+                "Per-vendor enabled flag (default true); disabling cascades to the "
+                "vendor's model availability rows."
+            ),
+            "enabled_models": _slist(
+                "Model identifiers enabled for this provider (the model list)."
+            ),
+        },
+        "required_create": ("provider_type", "base_url"),
+        "merge": (),
+        "note": (
+            "Credentials are never returned — a configured indicator is reported "
+            "instead, and replacing the credential is done by supplying api_key again "
+            "in the UI. Per-model enablement is managed as the parent-scoped "
+            "decision_model_availability family. Reads require "
+            "system::system_one:read; writes require manage."
+        ),
+    },
+    "decision_model_availability": {
+        "fields": {
+            "is_disabled": _bool_field(
+                "Disabled state of this model (default false = enabled)."
+            ),
+            "disabled_reason": _enum_field(
+                _DECISION_DISABLED_REASONS,
+                "Why the model is disabled: 'manual' (operator toggle) or "
+                "'vendor_cascaded' (mirrors the parent provider's disabled state).",
+            ),
+        },
+        "required_create": (),
+        "merge": (),
+        "filters": {
+            "model_name": _s(
+                "Filter by model name — availability is keyed by the parent provider "
+                "plus the model name."
+            ),
+            "is_disabled": _bool_field("Filter to enabled or disabled models."),
+        },
+        "note": (
+            "No create: one availability row exists per (provider, model). Address the "
+            "parent provider with provider_id or its exact name and the row by id or "
+            "model_name; enabling/disabling uses the vendor catalogue so the "
+            "manual/vendor-cascaded reason stays accurate."
+        ),
+    },
+    # ══════════════════════════════════════════════════════════════════════
+    # Tenant admin
+    # ══════════════════════════════════════════════════════════════════════
+    "tenant_setting": {
+        "fields": {
+            "key": _s(
+                "Setting key, unique per tenant (REQUIRED), e.g. "
+                "'conversation_turn_resume_ttl_seconds'."
+            ),
+            "value": _obj_field("JSON value stored for the key."),
+            "conversation_turn_resume_ttl_seconds": _interval_field(
+                "Convenience for the conversation-turn answerable window in seconds "
+                "(default 86400 = 24h; expiry is not the same as the 240s approval "
+                "timeout)."
+            ),
+        },
+        "required_create": (),
+        "required_update": ("key",),
+        "merge": (),
+        "note": (
+            "Per-tenant key/value store: SINGLE-ROW per (tenant, key), so there is no "
+            "create — update upserts by key. The tenant always comes from the session "
+            "context and is never an argument."
+        ),
+    },
+    "tenant_member": {
+        "fields": {
+            "tenant_role": _enum_field(
+                _TENANT_ROLES, "Tenant role granted to the member."
+            ),
+            "status": _enum_field(
+                _TENANT_MEMBERSHIP_STATUSES,
+                "Membership status: active or suspended.",
+            ),
+        },
+        "required_create": (),
+        "merge": (),
+        "filters": {
+            "tenant_role": _enum_field(
+                _TENANT_ROLES, "Filter members by tenant role."
+            ),
+            "status": _enum_field(
+                _TENANT_MEMBERSHIP_STATUSES, "Filter members by status."
+            ),
+        },
+        "note": (
+            "No create: membership is created by an INVITATION, never by the "
+            "assistant; only role and status change here. Membership removal/deletion "
+            "is not exposed, and the root (owner) membership can never be demoted or "
+            "suspended. The tenant comes from the session context."
+        ),
+    },
+    "tenant_invitation": {
+        "fields": {
+            "email": _s("Invitee email address (REQUIRED at create)."),
+            "tenant_role": _enum_field(
+                _TENANT_ROLES, "Tenant role the invitation grants (default member)."
+            ),
+            "expires_in_days": _interval_field(
+                "Days until the invitation expires (1–30; default 7)."
+            ),
+        },
+        "required_create": ("email",),
+        "merge": (),
+        "filters": {
+            "email": _s("Filter invitations by invitee email."),
+            "status": _s(
+                "Filter by invitation status (pending, accepted, expired, revoked)."
+            ),
+        },
+        "note": (
+            "The acceptance token is NEVER returned to the assistant — it is revealed "
+            "once in the Tenant Admin UI, which the assistant must state before the "
+            "write. Revocation is the idempotent revoke tool (never a delete); "
+            "accepting an invitation is a UI action. Invitation creation is still "
+            "subject to the tenant's users quota."
+        ),
+    },
+    "tenant_identity_provider": {
+        "fields": {
+            "provider_scope": _enum_field(
+                _IDP_PROVIDER_SCOPES,
+                "Which slot this provider fills for the session tenant "
+                "(REQUIRED at create, immutable after create).",
+            ),
+            "provider_type": _enum_field(
+                _IDP_PROVIDER_TYPES, "OIDC provider flavour (REQUIRED at create)."
+            ),
+            "display_name": _s(
+                "Human-readable label (alternative key to the top-level name argument)."
+            ),
+            "issuer_url": _s(
+                "OIDC issuer URL (REQUIRED at create). An invalid discovery document "
+                "fails the write before anything is stored."
+            ),
+            "client_id": _s("Confidential OIDC client id (REQUIRED at create)."),
+            "public_client_id": _s(
+                "Public, browser-side OIDC client id used by the sign-in page "
+                "(authorize + PKCE, no secret). Required for the 'user' scope; ignored "
+                "for the 'agent' scope."
+            ),
+            "scopes": _s(
+                "Space-delimited OIDC scopes (default 'openid profile email')."
+            ),
+            "default_tenant_role": _enum_field(
+                _DEFAULT_TENANT_ROLES,
+                "JIT default role granted on a user's FIRST OIDC sign-in; omit it to "
+                "keep the tenant invitation-only.",
+            ),
+            "is_enabled": _bool_field(
+                "Whether this provider slot is active (default true)."
+            ),
+            "client_secret": _s(
+                "WRITE-ONLY OIDC client secret — encrypted at rest and NEVER echoed. "
+                "Omit on update to PRESERVE the stored secret."
+            ),
+        },
+        "required_create": (
+            "provider_scope",
+            "provider_type",
+            "issuer_url",
+            "client_id",
+        ),
+        "create_only": ("provider_scope",),
+        "merge": (),
+        "note": (
+            "Only the SESSION tenant's own (tenant, scope) provider slot is "
+            "addressable — another tenant's provider 404s exactly like a missing one. "
+            "Writes hot-reload the OIDC registry for the affected slot; a provider of "
+            "the platform/root console is out of reach."
+        ),
+    },
 }
 
 
+def _parent_reference_properties(spec: _ManagementFamilySpec) -> dict[str, Any]:
+    """Typed ``id-or-name`` properties identifying a family's parent record.
+
+    Empty for top-level families and for the tenant-scoped families (which are
+    self-addressed from the request context and never accept a tenant id).
+    """
+    if spec.parent is None:
+        return {}
+    parent = spec.parent.display
+    return {
+        field: _s(
+            f"Parent {parent} {_ID_OR_NAME} — resolved inside the session tenant "
+            "before anything is written; an unknown or foreign parent fails with "
+            "404 and no partial write."
+        )
+        for field in spec.parent.reference_fields
+    }
+
+
+def _apply_read_schemas(
+    spec: _ManagementFamilySpec, decl: dict[str, Any], family_note: str = ""
+) -> None:
+    """Add parent references, filters and read-only children to list/get.
+
+    Read tools keep their ``limit``/``offset`` (list) and ``id``/``name`` (get)
+    arguments; declared filter properties are appended so a 28-family catalogue
+    stays precise without inventing query names.
+    """
+    parent_props = _parent_reference_properties(spec)
+    filters: dict[str, Any] = dict(decl.get("filters") or {})
+    read_only_fields: dict[str, Any] = dict(decl.get("read_only_fields") or {})
+    extra = {**parent_props, **filters, **read_only_fields}
+    read_note = decl.get("read_note") or ""
+    if parent_props and spec.parent is not None:
+        read_note += (
+            f" Scoped to the given {spec.parent.display}; omit it to read across "
+            "every parent in the workspace."
+        )
+    if not extra and not read_note and not family_note:
+        return
+    for verb, name in (("list", f"list_{spec.plural}"), ("get", f"get_{spec.singular}")):
+        tool = SystemToolRegistry.get(name)
+        if tool is None:
+            continue
+        tool.parameters.setdefault("properties", {}).update(extra)
+        if read_note:
+            tool.description = f"{tool.description} {read_note}"
+        if family_note and family_note not in tool.description:
+            tool.description = f"{tool.description} {family_note}"
+
+
 def _apply_typed_management_schemas() -> None:
-    """Mutate every registered create/update management tool in place.
+    """Mutate every registered management tool in place with its typed schema.
 
     Replaces the free-form ``data`` pass-through with the per-family typed
-    declaration and rewrites the tool description to state the full field
-    set, required-vs-optional, and additive-merge list semantics.  In-place
-    mutation keeps every ``mcp_hub_id`` and parity pair byte-stable.
+    declaration, keeps parent references on child families, adds read-tool
+    filters / read-only children, and rewrites descriptions to state the full
+    field set, required-vs-optional and additive-merge list semantics.
+    In-place mutation keeps every ``mcp_hub_id`` and parity pair byte-stable.
     """
-    for singular, plural, resource_type, _create_action, _update_action in _MANAGEMENT_RESOURCES:
+    for spec in _MANAGEMENT_RESOURCES:
+        singular = spec.singular
         decl = _MANAGEMENT_DATA_FIELDS.get(singular)
         if decl is None:
             continue
-        all_fields: dict[str, Any] = decl["fields"]
+        all_fields: dict[str, Any] = dict(decl.get("fields") or {})
         create_only = set(decl.get("create_only", ()))
         update_only = set(decl.get("update_only", ()))
         required_create = list(decl.get("required_create", ()))
+        required_update = decl.get("required_update")
         merge_fields = decl.get("merge", ())
         merge_note = decl.get("merge_note") or ""
         update_note = decl.get("update_note") or ""
+        family_note = decl.get("note") or ""
+        parent_props = _parent_reference_properties(spec)
 
         for verb in ("create", "update"):
             tool = SystemToolRegistry.get(f"{verb}_{singular}")
@@ -1700,6 +2926,8 @@ def _apply_typed_management_schemas() -> None:
                 for field, schema in all_fields.items()
                 if field not in excluded
             }
+            if parent_props:
+                applicable = {**parent_props, **applicable}
             # ``description`` is a common top-level arg handled by the
             # generic registration; the handlers also accept it in data, so
             # keep it typed in data too (it already lives in all_fields).
@@ -1716,6 +2944,8 @@ def _apply_typed_management_schemas() -> None:
             )
             if verb == "create" and required_create:
                 data_prop["required"] = required_create
+            if verb == "update" and required_update:
+                tool.parameters["required"] = list(required_update)
 
             required_txt = ""
             if verb == "create" and required_create:
@@ -1737,6 +2967,10 @@ def _apply_typed_management_schemas() -> None:
                 "(tenant-scoped; unknown value → 404, no partial write)."
                 f"{merge_txt}{extra_txt}"
             )
+            if family_note and family_note not in tool.description:
+                tool.description = f"{tool.description} {family_note}"
+
+        _apply_read_schemas(spec, decl, family_note)
 
 
 _apply_typed_management_schemas()
@@ -1746,7 +2980,7 @@ _apply_typed_management_schemas()
 # Assistant meta tools — progressive tool disclosure (O(1) context)
 # ═══════════════════════════════════════════════════════════════════════════
 #
-# Instead of loading all ~36 management tool schemas into every assistant
+# Instead of loading every management tool schema into each assistant
 # turn (~large payload), the conversational assistant context carries ONLY
 # these constant meta tools:
 #
@@ -1861,12 +3095,28 @@ SystemToolRegistry.register(SystemTool(
 SystemToolRegistry.register(SystemTool(
     name="list_management_tools",
     description=(
-        "List every available Control Center management tool with a one-line "
-        "description and the permission it requires "
+        "List the available Control Center management tools with a one-line "
+        "description and the permission each requires "
         "(resource_type:action). Cheap catalog — use it to discover which "
-        "management actions exist before invoking one."
+        "management actions exist before invoking one. Pass an optional "
+        "'keyword' (a resource family such as notification_channel, "
+        "tenant_invitation, decision_model_provider, revoke, or a permission "
+        "like agent::clients) to narrow the catalog to matching tools; omit it "
+        "to list everything."
     ),
-    parameters={"type": "object", "properties": {}},
+    parameters={
+        "type": "object",
+        "properties": {
+            "keyword": {
+                "type": "string",
+                "description": (
+                    "Optional case-insensitive filter matched against the tool "
+                    "name, description, resource family and permission string. "
+                    "Omit for the full catalogue."
+                ),
+            },
+        },
+    },
     cc_endpoint_path="/api/v1/internal/management-tools/list_management_tools",
     mcp_hub_id=uuid.UUID(_META_UUIDS["list_management_tools"]),
     category="management",

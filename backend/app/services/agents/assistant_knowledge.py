@@ -890,6 +890,403 @@ _KNOWLEDGE_ENTRIES: tuple[dict[str, Any], ...] = (
             "retrying."
         ),
     },
+    # ── Integrations / System / Tenant Admin families ─────────────────────
+    {
+        "id": "credential-boundary",
+        "topic": "PRINCIPLE — credential boundary (never echo, UI-only delivery)",
+        "keywords": [
+            "credential", "credentials", "credential boundary", "never print",
+            "one-time value", "one time value", "reveal once", "credential delivery",
+            "has_credentials", "has_api_key", "has_client_secret", "configured indicator",
+            "omitted preserves", "keep stored credential", "rotate credential",
+            "rotation", "sensitive value", "do not echo",
+        
+            "credential",
+            "credentials",
+            "indicator",
+            "indicators",
+            "reveal",
+            "minting",
+            "omission",
+            "preserve",],
+        "rule_text": (
+            "CREDENTIAL BOUNDARY (principle across every management family): "
+            "no credential value ever enters the conversation — not from the "
+            "user, not from a tool result, and never in a preview. Some "
+            "writes MINT a one-time value (an agent API key, an agent client "
+            "credential, an invitation acceptance token); that value is "
+            "revealed exactly once in the existing secure UI (API Keys, "
+            "Integrations → Agent Clients, Tenant Admin invitations) and "
+            "cannot be recovered from the conversation, so state that "
+            "delivery path BEFORE the approved write. Credential fields that "
+            "are optional on an update follow OMIT-MEANS-UNCHANGED: leaving "
+            "the field out preserves the stored value, and a placeholder or "
+            "empty value is never a way to clear it. Results report "
+            "configured indicators only (whether a credential is configured) "
+            "and never the value itself; rotating a credential is a UI-only "
+            "action. "
+            "If the user dictates a credential, do not accept it — direct "
+            "them to the UI."
+        ),
+    },
+    {
+        "id": "read-only-observations",
+        "topic": (
+            "REFERENCE FACT — read-only observation families (informational, "
+            "no writes)"
+        ),
+        "keywords": [
+            "read only", "read-only", "observation", "dashboard", "dashboard metrics",
+            "metrics", "indicator", "counts", "execution history", "session history",
+            "history", "failed executions", "why did the agent fail", "delivery log",
+            "notification log", "delivery status", "tool discovery", "mcp tools list",
+            "informational", "no write", "permission denied card",
+        
+            "observations",
+            "dashboard",
+            "metrics",
+            "indicator",
+            "indicators",
+            "history",
+            "log",
+            "informational",],
+        "rule_text": (
+            "READ-ONLY OBSERVATION FAMILIES (reference fact): four families "
+            "only ever read and never write — dashboard metrics (operational "
+            "indicators: snapshot counts plus time-sensitive execution, "
+            "guardrail, posture and delivery metrics), execution and session "
+            "history (status, timing, agent, failure reason per execution), "
+            "the notification delivery log (per-channel delivery attempts "
+            "with status and error), and MCP tool discovery (the tools synced "
+            "from a server). Answer these questions directly from the tool "
+            "result: build NO preview and request NO approval, because no "
+            "mutating operation exists. Dashboard answers report a card the "
+            "caller may not read as 'permission denied' instead of failing "
+            "the whole call. Credentials and session material never appear "
+            "in an observation result. Writes to their underlying data "
+            "happen through the owning module's own surfaces, never through "
+            "the assistant."
+        ),
+    },
+    {
+        "id": "notification-channels-and-groups",
+        "topic": "REFERENCE FACT — notification channels, recipient groups, delivery log",
+        "keywords": [
+            "notification", "notification channel", "notification channels",
+            "channel", "email channel", "slack channel", "teams webhook", "smtp",
+            "recipient group", "recipient groups", "recipients", "audience",
+            "channel properties", "channel credential", "delivery log",
+            "notification log", "send notification",
+        
+            "notification",
+            "notifications",
+            "channel",
+            "channels",
+            "group",
+            "groups",
+            "recipient",
+            "recipients",
+            "properties",
+            "delivery",
+            "smtp",
+            "slack",
+            "teams",
+            "sendgrid",
+            "resend",],
+        "rule_text": (
+            "NOTIFICATION FAMILIES (reference fact): a CHANNEL is one outbound "
+            "destination with a channel type (SMTP, SendGrid, Resend, Teams "
+            "webhook, Slack webhook), a description, an active flag and "
+            "properties. Channel properties split into NON-SENSITIVE values "
+            "(host, port, from address — writable through the assistant) and "
+            "sensitive ones (mail credential, API token, webhook target) that "
+            "are configured and rotated ONLY in the Integrations UI and are "
+            "reported as configured indicators. A channel NAME is a lowercase "
+            "slug, unique per tenant. A RECIPIENT GROUP is a named audience "
+            "(name + slug, slug derived from the name when omitted) mapped to "
+            "channels; assigning a channel to a group with its recipient "
+            "properties is ADDITIVE and idempotent — removal is delete-shaped "
+            "and is never exposed through the assistant. The NOTIFICATION LOG "
+            "is the immutable delivery record (status pending/delivered/"
+            "failed, channel, group, timestamps, error) and is read-only."
+        ),
+    },
+    {
+        "id": "mcp-sessions",
+        "topic": "REFERENCE FACT — MCP sessions (binding, passthrough, re-auth)",
+        "keywords": [
+            "mcp session", "mcp sessions", "session", "sessions", "server session",
+            "default session", "passthrough", "identity binding", "role binding",
+            "credential requirement", "reauth", "re-auth", "requires_reauth",
+            "session credential", "stored credential", "platform held",
+        
+            "session",
+            "sessions",
+            "passthrough",
+            "reauth",
+            "default",
+            "binding",],
+        "rule_text": (
+            "MCP SESSIONS (reference fact): a session is a named connection "
+            "configuration that belongs to exactly ONE MCP server — its name "
+            "is unique per server, at most one session per server is the "
+            "default, and the FIRST session of a server becomes the default "
+            "automatically. A session declares an auth type and a credential "
+            "requirement: 'passthrough' forwards the executing identity's own "
+            "token and therefore declares per-identity credentials, while "
+            "stored-credential sessions (API key, bearer token, basic auth, "
+            "OAuth2) are platform-held and cannot declare per-identity "
+            "credentials. Session credential material is entered and rotated "
+            "ONLY in the MCP Hub UI — the assistant never accepts or echoes "
+            "it, and omitting it on update preserves the stored value. A "
+            "session may be bound to an agent identity or a role. Token state "
+            "is reported as indicators: requires_reauth plus a stored reason "
+            "means the provider rejected the refresh and the session must be "
+            "re-authenticated in the UI (other sessions are unaffected). "
+            "Creating/updating a session runs the existing connection test "
+            "and reports its result informationally. Reading sessions "
+            "requires integration::mcp_hub manage, mirroring REST."
+        ),
+    },
+    {
+        "id": "agent-clients-and-api-keys",
+        "topic": "REFERENCE FACT — agent clients vs agent API keys",
+        "keywords": [
+            "agent client", "agent clients", "client", "clients", "publishable",
+            "allowed origins", "origin allowlist", "rate limit", "rate_limit_window",
+            "client credential", "client secret", "api key", "api keys",
+            "agent api key", "key binding", "revoke key", "revoke client",
+        
+            "client",
+            "clients",
+            "publishable",
+            "origin",
+            "origins",
+            "rate",
+            "limit",
+            "key",
+            "keys",
+            "revoke",],
+        "rule_text": (
+            "AGENT CLIENTS vs AGENT API KEYS (reference fact): they are "
+            "different things. An AGENT CLIENT is an access grant bound to "
+            "exactly ONE agent type for its input interface only (a "
+            "conversation turn or a typed submit) — it is NOT an identity, "
+            "cannot list or call tools, and never reaches the MCP hub. Its "
+            "credential class is fixed at creation: the default class is "
+            "server-side, while the 'publishable' class is browser-safe but "
+            "REQUIRES at least one "
+            "allowed origin (wildcards such as https://*.acme.com are "
+            "supported) because requests from a non-allowlisted origin, or "
+            "with no Origin header, are rejected at the gateway. Rate limits "
+            "are enforced per client over a per-minute/per-hour/per-day "
+            "window. Only allowed origins, rate limits and the active/"
+            "inactive state are updatable after creation; revocation is a "
+            "non-destructive state change (the row is kept for audit) and "
+            "credential rotation is UI-only, with the minted value shown once "
+            "there. An AGENT API KEY authenticates AS an agent identity plus "
+            "an agent role (the identity must already be assigned to that "
+            "role) and inherits the role's permissions; its value is shown "
+            "once in the API Keys UI and is never returned by a tool. Keys "
+            "may carry an expiry; revoking a key is idempotent and immediate. "
+            "The API-key surface requires manage for EVERY operation, list "
+            "and get included."
+        ),
+    },
+    {
+        "id": "user-roles-and-permission-policies",
+        "topic": "REFERENCE FACT — user roles and permission policy authoring",
+        "keywords": [
+            "user role", "user roles", "role", "roles", "permission policy",
+            "permission policies", "policy", "policy statement", "permission",
+            "permissions", "resource type", "wildcard", "allow", "deny",
+            "grant permission", "role permission",
+        
+            "role",
+            "roles",
+            "policy",
+            "policies",
+            "permission",
+            "permissions",
+            "statement",
+            "wildcard",],
+        "rule_text": (
+            "USER ROLES AND PERMISSION POLICIES (reference fact): a USER ROLE "
+            "is a named permission set for people (distinct from an AGENT "
+            "role, which grants skills/SOPs to agents); its name is unique "
+            "per tenant and system roles cannot be modified. Permissions are "
+            "carried by POLICY STATEMENTS, which are CHILDREN of a role: each "
+            "statement has an effect (allow or deny), a MODULE field that "
+            "names a manifest RESOURCE TYPE — the 'module::submodule' form "
+            "such as agent::skills, integration::mcp_hub, system::permissions "
+            "or tenant::members, NOT a bare module name like 'agent' or "
+            "'integration' — a list of ACTIONS that must be declared by the "
+            "manifest (read, create, update, manage, view, ...), and a list "
+            "of RESOURCES that may name a type, a type wildcard (agent::*) or "
+            "the global wildcard (*::*) with an optional resource id. "
+            "Statements are additive through the assistant — removal is "
+            "delete-shaped and never exposed. Changing a role or a statement "
+            "takes effect on the next authorization check (no restart). "
+            "Authoring these requires system::permissions manage; reading "
+            "requires read."
+        ),
+    },
+    {
+        "id": "system-configuration-children",
+        "topic": "REFERENCE FACT — tenant-scoped system configuration children",
+        "keywords": [
+            "system configuration", "system config", "assistant model",
+            "authoring model", "workflow generation model", "optimizer model",
+            "workspace model", "conversation turn ttl", "resume ttl",
+            "answerable window", "tenant setting", "tenant settings",
+        
+            "configuration",
+            "config",
+            "assistant",
+            "authoring",
+            "optimizer",
+            "ttl",
+            "window",
+            "model",],
+        "rule_text": (
+            "TENANT-SCOPED SYSTEM CONFIGURATION (reference fact): one "
+            "aggregate read exposes four children per tenant. Three are "
+            "MODEL selections and are writable: the Control Center Assistant "
+            "model, the workspace AUTHORING model (Skill/SOP generation and "
+            "implementation/optimization plans) and the OPTIMIZER model "
+            "(optional; inherits the authoring model when unset). Each "
+            "selection must be an ENABLED model of one of the tenant's Model "
+            "Configurations; a value that is not in the enabled catalogue is "
+            "rejected. The fourth child is the conversation-turn answerable "
+            "window (resume TTL) in seconds — it is READ-ONLY in this family "
+            "and is written through the TENANT SETTING family under the key "
+            "conversation_turn_resume_ttl_seconds (minimum 30 seconds, "
+            "default 86400). Reading the configuration mirrors the REST "
+            "model-config gates (bare agent read); writing requires the "
+            "agent update action. There is no create: the three model "
+            "children are updated in place."
+        ),
+    },
+    {
+        "id": "decision-availability-cascade",
+        "topic": (
+            "REFERENCE FACT — Decision Model availability (parent-scoped, "
+            "manual vs vendor-cascaded)"
+        ),
+        "keywords": [
+            "decision availability", "model availability", "availability",
+            "vendor cascaded", "vendor_cascaded", "manual disable",
+            "disabled reason", "enable model", "disable model", "model enabled",
+            "cascade",
+        
+            "availability",
+            "cascade",
+            "cascaded",
+            "vendor",
+            "disable",
+            "enable",
+            "model",],
+        "rule_text": (
+            "DECISION MODEL AVAILABILITY (reference fact): availability rows "
+            "are CHILDREN of a Decision Model Provider — one row per (parent "
+            "provider, model name) pair, so there is no create; a row is "
+            "addressed by its id or by the parent provider plus the model "
+            "name, and every lookup resolves the parent inside the session "
+            "tenant. Two disable sources exist: MANUAL (an operator disabled "
+            "this single model) and VENDOR-CASCADED (the parent provider is "
+            "disabled, so all its models are effectively disabled). Only "
+            "'manual' can be set through the assistant: the cascaded reason "
+            "is DERIVED, and is produced by toggling the parent provider's "
+            "enabled flag, so a request to disable a whole vendor belongs on "
+            "the provider, not on a model row. Manually disabled rows keep "
+            "their state across a vendor re-enable. Selection for decision "
+            "tools requires the model to be enabled effectively (provider "
+            "enabled AND model enabled)."
+        ),
+    },
+    {
+        "id": "tenant-admin-surfaces",
+        "topic": "REFERENCE FACT — tenant settings, members and invitations",
+        "keywords": [
+            "tenant setting", "tenant settings", "workspace settings",
+            "tenant member", "tenant members", "member", "members", "membership",
+            "invite", "invitation", "invitations", "tenant role", "suspend member",
+            "root member", "owner membership", "user quota", "invite member",
+        
+            "member",
+            "members",
+            "membership",
+            "invite",
+            "invitation",
+            "invitations",
+            "settings",
+            "owner",
+            "quota",],
+        "rule_text": (
+            "TENANT ADMIN SURFACES (reference fact): tenant SETTINGS are a "
+            "per-tenant key/value store addressed by key (single row per "
+            "tenant + key, so an update upserts by key — there is no create). "
+            "MEMBERS are the people in the workspace: only their tenant role "
+            "and status (active or suspended) can be changed through the "
+            "assistant — membership is created by an INVITATION, never "
+            "directly, and membership removal is not exposed. The ROOT "
+            "(owner) membership is immutable: it can never be demoted, "
+            "suspended or removed, by anyone. INVITATIONS carry an invitee "
+            "email, a tenant role (never platform-admin) and an expiry in "
+            "days (1–30, default 7); the acceptance token is shown once in "
+            "the Tenant Admin UI and never returned by a tool, invitation "
+            "creation is users-quota-gated (an exhausted quota returns a "
+            "structured tier/limit/usage refusal and writes nothing), and "
+            "revoking a pending invitation is an idempotent non-destructive "
+            "state change (a non-pending invitation is a no-op success). All "
+            "three surfaces are self-addressed: the tenant always comes from "
+            "the session and is never an argument. Reading requires "
+            "tenant::settings / tenant::members read; writing requires "
+            "manage (invitation creation maps to create)."
+        ),
+    },
+    {
+        "id": "tenant-identity-provider",
+        "topic": "REFERENCE FACT — tenant identity-provider configuration",
+        "keywords": [
+            "identity provider", "identity providers", "idp", "oidc",
+            "single sign-on", "sso", "issuer", "issuer url", "discovery",
+            "client id", "public client", "scopes", "default tenant role",
+            "jit role", "sign-in provider", "provider scope",
+        
+            "identity",
+            "provider",
+            "providers",
+            "idp",
+            "oidc",
+            "issuer",
+            "discovery",
+            "sso",
+            "sign-in",],
+        "rule_text": (
+            "TENANT IDENTITY PROVIDER (reference fact): each tenant uses ONLY "
+            "its own identity provider — one configuration per (tenant, "
+            "scope) slot, where scope is 'user' (the sign-in provider) or "
+            "'agent' (the agent realm). A configuration carries the provider "
+            "type (oidc_generic, keycloak, azure_entraid), a display name, "
+            "the issuer URL, the confidential client id, an optional PUBLIC "
+            "client id (required for the user scope — the browser performs "
+            "authorize + PKCE and must never hold a credential), scopes "
+            "(space-delimited), an enabled flag and an optional JIT default "
+            "tenant role granted on a user's FIRST sign-in (one of the four "
+            "seeded preset keys; unset means the tenant stays "
+            "invitation-only). The issuer's discovery document is validated "
+            "BEFORE anything is stored, so an invalid or unreachable issuer "
+            "writes nothing; a successful write hot-reloads the provider "
+            "registry for that slot, so sign-in is not broken by the change. "
+            "The client credential is write-only: omitting it on update "
+            "preserves the stored value and the result reports only a "
+            "configured indicator. Only the session tenant's own slot is "
+            "addressable — another tenant's provider behaves exactly like a "
+            "missing one, and root/platform provider administration is out of "
+            "reach."
+        ),
+    },
 )
 
 #: Lower-cased token → set of entry indexes (built once at import).

@@ -12,7 +12,8 @@ var CATALOG = {
   github: [
     { original:'create_issue', canonical:'github____create_issue', desc:'Create a new GitHub issue' },
     { original:'list_pull_requests', canonical:'github____list_pull_requests', desc:'List pull requests' },
-    { original:'get_pull_request', canonical:'github____get_pull_request', desc:'Read one pull request' }
+    { original:'get_pull_request', canonical:'github____get_pull_request', desc:'Read one pull request' },
+    { original:'list_branches', canonical:'github____list_branches' }
   ],
   slack: [
     { original:'send_message', canonical:'slack____send_message', desc:'Post a formatted message to a channel' }
@@ -166,9 +167,25 @@ window.skillOpenToolPicker = function(){
   A('skill-tool-modal').classList.add('open');
 };
 window.skillCloseToolPicker = function(){ A('skill-tool-modal').classList.remove('open'); };
+
+/* Per-tool `?`: the picker shows the tool NAME only; the description lives in
+   the shared help popover. The trigger stops the click from reaching the
+   surrounding <label>, so opening help never toggles the tool's checkbox. */
+window.skillToolHelp = function(btn){
+  var canonical = btn.getAttribute('data-tool') || '';
+  var title = btn.getAttribute('data-name') || canonical;
+  var desc = '';
+  Object.keys(CATALOG).forEach(function(sl){
+    CATALOG[sl].forEach(function(t){ if(t.canonical===canonical) desc = t.desc || ''; });
+  });
+  return protoHelp(btn, title, desc
+    ? '<p>' + desc.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + '</p>'
+    : '<p>No description is published for this tool.</p>');
+};
+
 window.skillRenderPicker = function(){
   var locked = editor.draft.filter(function(t){ return t.server==='cc' && ccMode; });
-  var html = '<div class="alert alert-info" style="margin-bottom:14px"><div>The grouped list under <b>Bound Tools</b> is both the display and the editor. Save sends the union of the selected ids; pinned entries are always included, so a save can never silently drop a dependency the caller cannot see.</div></div>';
+  var html = '<div class="alert alert-info" style="margin-bottom:14px"><div>Pick tools by name. The <strong>?</strong> beside a tool shows its description and never changes the selection. A tool without a description shows no icon.</div></div>';
   html += '<div class="form-group"><label>Filter by MCP Server</label><select class="form-control" onchange="skillPickerServer(this.value)">'
     + '<option value="">All servers</option>'
     + Object.keys(CATALOG).filter(function(sl){ return !(sl==='cc' && ccMode); }).map(function(sl){
@@ -180,8 +197,10 @@ window.skillRenderPicker = function(){
     html += '<div style="margin-bottom:12px"><span class="tool-group-label">'+E(SERVER_NAMES[sl])+'</span>';
     CATALOG[sl].forEach(function(t){
       html += '<label class="checkbox-item"><input type="checkbox" '+(pickerSel.indexOf(t.canonical)!==-1?'checked':'')+' onchange="skillPick(\''+t.canonical+'\',\''+sl+'\',\''+t.original+'\',this.checked)">'
-        + '<span><code>'+E(t.original)+'</code> <span class="text-secondary" style="font-size:11px">'+E(t.canonical)+'</span>'
-        + '<div class="text-sm text-secondary">'+E(t.desc)+'</div></span></label>';
+        + '<span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap"><code>'+E(t.original)+'</code> <span class="text-secondary" style="font-size:11px">'+E(t.canonical)+'</span>'
+        + (t.desc ? ' <button type="button" class="help-q" aria-label="Tool description" data-tool="'+E(t.canonical)+'" data-name="'+E(t.original)+'"'
+            + ' onclick="event.preventDefault();event.stopPropagation();skillToolHelp(this)" onmousedown="event.preventDefault();event.stopPropagation()">?</button>' : '')
+        + '</span></label>';
     });
     html += '</div>';
   });
@@ -319,7 +338,13 @@ var ASST_RESUME_TURNS = [
 /* ── open / close ── */
 function asstModelConfigured(){
   var sel=asstEl('cfg-assistant-model');
-  return !sel || !!sel.value;
+  if(sel) return !!sel.value;
+  /* Pages without the System Config select (chat, agents, …) read the mocked
+     workspace state: `data-assistant-model="none"` = no assistant model
+     configured, so the launcher routes to System Config instead of opening. */
+  var flag=document.body.getAttribute('data-assistant-model');
+  if(flag==='none') return false;
+  return true;
 }
 function asstSyncModelHint(){
   var el=asstEl('cfg-assistant-model-state'); if(!el) return;
@@ -332,6 +357,27 @@ function asstOnModelChange(){ asstSyncModelHint(); if(ASST.open) asstGate(); }
 function asstSaveModel(){ asstSyncModelHint(); mcFlashToast(asstModelConfigured() ? 'Assistant model saved for this workspace.' : 'Assistant model cleared — the assistant will show setup guidance.'); }
 
 function asstOpen(){
+  /* Model-aware launch: with no assistant model configured for this
+     workspace the launcher never opens the conversation — it closes any open
+     chat and sends the operator to System Config, where the model is chosen. */
+  if(!asstModelConfigured()){ asstRouteToModelConfig(); return; }
+  asstOpenDialog();
+}
+
+function asstRouteToModelConfig(){
+  asstClose(true);
+  showView('system-config');
+  var section=asstEl('cfg-assistant-section');
+  if(section){
+    section.scrollIntoView({block:'center'});
+    section.style.boxShadow='0 0 0 3px var(--primary-light)';
+    setTimeout(function(){ section.style.boxShadow=''; },1800);
+  }
+  asstToast('Choose an assistant model for this workspace. The assistant opens once a model is selected.');
+}
+
+/* The conversation surface itself (also used by the in-dialog guidance demo). */
+function asstOpenDialog(){
   var fab=asstEl('asst-fab');
   fab.classList.add('resolving'); fab.textContent='◌';
   setTimeout(function(){
@@ -381,8 +427,29 @@ function asstGoConfigure(){
   showView('system-config');
   var sel=asstEl('cfg-assistant-model');
   if(sel){ sel.focus(); sel.style.boxShadow='0 0 0 3px var(--primary-light)'; setTimeout(function(){ sel.style.boxShadow=''; },1800); }
+  var section=asstEl('cfg-assistant-section');
+  if(section && !sel) section.scrollIntoView({block:'center'});
   asstToast('Select an assistant model for this workspace.');
 }
+
+/* Page-level demo controls: the workspace has / has not an assistant model. */
+window.asstDemoModel=function(configured){
+  document.body.setAttribute('data-assistant-model', configured?'yes':'none');
+  document.querySelectorAll('.demo-strip button[data-asst]').forEach(function(b){
+    b.classList.toggle('on', b.getAttribute('data-asst') === (configured?'yes':'none'));
+  });
+  if(configured) asstToast('Workspace has an assistant model — the launcher opens the chat.');
+  else asstToast('No assistant model in this workspace — the launcher goes to System Config.');
+};
+window.asstDemoGuidance=function(){
+  /* The in-dialog guidance state: chat is open, input disabled, Configure
+     model closes the chat before navigating. */
+  document.body.setAttribute('data-assistant-model','none');
+  asstOpenDialog();
+  document.querySelectorAll('.demo-strip button[data-asst]').forEach(function(b){
+    b.classList.toggle('on', b.getAttribute('data-asst') === 'none');
+  });
+};
 function asstActionBar(){
   asstEl('asst-btn-new').disabled=ASST.streaming;
   asstEl('asst-btn-end').disabled=ASST.streaming;

@@ -24,8 +24,10 @@ Sessions, New/End/Exit, end-session termination); confirmation-before-write (app
 expand) and the durability of a pending approval across reconnects and service restarts (see
 [Resumable Turns](resumable-turn-test-plan.md)); activity/status restoration on resume; per-tenant
 assistant model configuration and its chat-surface error surfacing; guardrail iteration limits;
-turn timeouts, watchdog and heartbeats; assistant knowledge/instruction and i18n; topology
-pending-load states; and the `agent_types.is_system` / `tenant_settings` schema.
+turn timeouts, watchdog and heartbeats; assistant knowledge/instruction (including the expanded
+integrations / system / tenant-admin remit, read-only observation families and the credential rule)
+and i18n; in-band refusal wording; topology pending-load states; and the `agent_types.is_system` /
+`tenant_settings` schema.
 
 Out of scope: the management MCP toolset, permission parity, OAuth MCP client catalog and `cc`
 entity invariants (sibling page), resource deletion (no delete tool is registered), and manual form
@@ -138,11 +140,15 @@ workflows (unchanged).
 - Tool-context completeness on the conversational path: the role-less assistant always receives a non-empty toolset (management + meta + inherent) with function schemas.
 - Knowledge/instruction encode the corrected permission model: a **role** grants permission only, an **agent type** controls visibility (its own SOP/skill bindings, intersected with the role's grants) — an agent that cannot see an expected tool is fixed by associating the SOP/skill with the agent type, not the role.
 - SOP authoring never instructs raw MCP tool calls: capability is expressed only as `agent_delegation` / `skill_invocation` steps, and raw tools are bound into a skill first (`sop-no-raw-tool-mentions` entry + seeder rule + retrieval by "sop tool mention" / "raw" / "mcp" keywords).
+- The instruction (and its refreshed digest) names the expanded remit — integrations, system and tenant-admin families — alongside the read-only observation families, the credential rule (never echo secrets; credentials are delivered through the existing UI), and the in-band refusal vocabulary (`deletion_not_supported`, `out_of_scope`); the guardrail iteration budget stays at 24.
+- Knowledge retrieval stays tenant-free: no tenant data appears in the corpus, and a question in each new family group returns a relevant platform-rule entry.
+- `list_management_tools` answers with the family keyword filter so the per-turn catalogue does not grow linearly with the family count, while the meta-tool count and schema budget stay unchanged.
 
 **Test files:**
 - [backend/tests/unit/test_assistant_knowledge.py](../../../../backend/tests/unit/test_assistant_knowledge.py)
 - [backend/tests/unit/test_fix_20261102_100704_generic_principles.py](../../../../backend/tests/unit/test_fix_20261102_100704_generic_principles.py)
 - [backend/tests/unit/test_assistant_seeder.py](../../../../backend/tests/unit/test_assistant_seeder.py)
+- [backend/tests/integration/test_assistant_meta_tools.py](../../../../backend/tests/integration/test_assistant_meta_tools.py)
 - [backend/tests/communication_hub/test_fix_20261031_035145_assistant_tool_context.py](../../../../backend/tests/communication_hub/test_fix_20261031_035145_assistant_tool_context.py)
 
 ### 8. Topology Pending-Load States
@@ -202,6 +208,11 @@ workflows (unchanged).
 - WHEN the assistant exhausts its iteration budget THEN a clear iteration-limit error is shown and persisted once.
 - WHEN a turn resumes after reconnect THEN status/activity indicators (waiting, thinking, guardrail panel) are restored from persisted state instead of appearing idle.
 
+### Expanded remit & refusals
+- WHEN the user asks for an integrations, system-configuration or tenant-admin change THEN the assistant answers in scope, presents the canonical preview, and the approved write is visible in the corresponding screen immediately.
+- WHEN the user asks a delete-shaped question or one aimed at the platform console THEN the assistant declines in-band with `deletion_not_supported` / `out_of_scope` and nothing is written.
+- WHEN a user without the underlying domain permission asks for a read-only observation answer (dashboard metrics, execution history) THEN the assistant relays a "permission denied" indicator instead of failing the turn.
+
 Tool-catalog, `cc` entity and management-field-parity scenarios are on
 [Assistant Management Tools](assistant-management-tools-test-plan.md#critical-scenarios).
 
@@ -231,6 +242,7 @@ Tool-authorization, catalog-leakage and delete-smuggling risks are on
 - Per-tenant assistant model configuration gates the chat surface with actionable guidance when unset.
 - Turn timeouts, watchdogs, heartbeats and iteration limits terminate cleanly with clear user-facing errors.
 - `agent_types.is_system` is `boolean NOT NULL DEFAULT false`; `tenant_settings` is tenant-unique; system agent types are protected in API and UI.
+- The assistant answers in scope for integrations, system-configuration and tenant-admin families, declines platform-console and destructive requests in plain language, and reports read-only observations with per-card permission honesty.
 
 Security-boundary, permission-parity and tool-parity acceptance criteria are on
 [Assistant Management Tools](assistant-management-tools-test-plan.md#acceptance-criteria).
@@ -266,3 +278,4 @@ Management-tool suites and live probes are reported on
 | Change | Description | Added |
 |--------|-------------|-------|
 | control-center-chatbot | Seeded system assistant agent type; confirmation-before-write; session lifecycle (resume/View All/New/End/Exit + end termination); per-tenant assistant model config; guardrail/timeout/heartbeat handling; `is_system` + `tenant_settings` schema; topology pending states. Toolset/parity detail moved to [Assistant Management Tools](assistant-management-tools-test-plan.md) | 2026-11-02 |
+| expand-cc-assistant-tool-coverage | Broader conversational remit (integrations / system / tenant admin, 28 families), refreshed instruction digest naming the read-only families and the credential rule, family-keyword catalogue filter, and in-band `deletion_not_supported` / `out_of_scope` refusals with per-card permission-denied observation answers | 2026-12 |

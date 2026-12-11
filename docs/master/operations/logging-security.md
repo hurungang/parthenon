@@ -103,6 +103,44 @@ All auth middleware events are in `backend/logs/control-center.log`. Search for 
 
 ---
 
+## Platform Account Lifecycle Log Events
+
+Registration verification, password reset and change, and the platform email path that carries their mail. All events are written by **Control Center only** to `backend/logs/control-center.log` (Loki `{service="control-center"}`). Agent Runtime and Communication Hub emit no lifecycle events: a stale platform token surfaces there only as an ordinary authentication rejection, and neither service holds the platform credential, a verification/reset token, or a link.
+
+| Flow | Event | Level | Fields |
+|---|---|---|---|
+| Reset requested, mail attempted | `password.reset.requested` | INFO | `request_id`, `account_id` (UUID only), `source`, `delivery_outcome` (`sent` / `unavailable` / `failed`) |
+| Reset request suppressed | `password.reset.suppressed` | INFO | `request_id` (absent), `reason` (`no_account` / `invalid_address`), `source` |
+| Reset request throttled | `password.reset.throttled` | WARN | `scope` (`account` / `source`), `retry_after_s` |
+| Federated-only address directed away | `password.reset.federated_directed` | INFO | `account_id`, `source` |
+| Reset redeemed | `password.reset.redeemed` | INFO | `request_id`, `account_id`, `generation_advanced=true`, `delivery_outcome` for the change notice |
+| Redemption refused | `password.reset.redeem_refused` | WARN | `reason` (`expired` / `consumed` / `unusable` / `rule_rejected` / `throttled`), `request_id` when resolvable, `rules_failed[]` (rule names only) |
+| Password changed (signed in) | `password.change.completed` | INFO | `account_id`, `generation_advanced=true`, `delivery_outcome` |
+| Password change refused | `password.change.refused` | WARN | `reason` (`wrong_current` / `federated` / `rule_rejected` / `throttled`), `rules_failed[]` |
+| Mail dispatched | `platform_email.dispatch.completed` | INFO/WARN | `delivery_id`, `integration_id`, `consumer` (`password_reset` / `password_changed`), `provider_family`, outcome, reason code, duration |
+| Platform email integration saved/tested | `platform_email.integration.saved` / `platform_email.integration.tested` | INFO/WARN | provider family, sender address, changed key names only, actor, derived state before/after |
+| Stale credential rejected | existing `auth.pipeline.decision` | INFO | `tier`, `outcome=denied`, `reason=stale_generation` on the platform tier |
+
+The platform email integration/verification/dispatch family (`platform_email.*`) is catalogued in [logging-platform.md](logging-platform.md) under Platform Email Log Events; its root-tenant audit events (`password_reset_requested`, `password_reset_completed`, `password_reset_failed`, `password_changed`, and the platform email audit events) are the per-account record of record, never containing a token, digest, link or credential.
+
+### Redaction — platform email and account lifecycle
+
+The following are **never loggable** at any level, in any log, trace, span event, exception message, metric label, delivery record, export or support ticket:
+
+- The platform email credential, any fragment or its length; the message body or the rendered link.
+- The raw verification or reset token and its digest — the digest is a pointer to a live credential. The token exists only in memory between issuance and provider dispatch, plus the rendered mail body.
+- The full recipient address in general log lines. The address lives **only** in the access-controlled platform delivery record, which exists so support can answer "did it send, to whom, and why not?"; it must not be copied into ordinary logs, traces, metric labels or dashboards.
+- Any password material — no plaintext password, hash, length/prefix hint, nor a candidate value echoed in a validation error. Password-rule rejections log rule names only.
+- Provider error bodies that echo the submitted message; the echo is dropped before persistence and before logging. Provider errors are stored as status/message only.
+
+**Link query strings must be stripped at the edge.** Because the verification and reset links carry the token in the URL, reverse-proxy access logs and frontend analytics must not record the confirmation or reset page URL with its query string. The token is submitted to Control Center in a request body, and request bodies are not logged for these routes.
+
+The platform delivery record carries consumer, recipient, sender, status, failure reason and timestamps — it has **no body column at all**, which is the structural reason a live token cannot be cloned into a delivery row. Unknown-address versus existing-address may be distinguished **inside** this log stream for operators; it must never cross into any response, notification, header or user-visible surface — the reset confirmation is identical for matching and non-matching addresses by design. Sign-in and registration refusals never log the password and never reveal account existence to an unauthenticated caller: `email_not_verified` is logged distinctly from an invalid-credential refusal, and registration refusals log the availability reason that closed the gate.
+
+Search hints: `password.reset`, `password.change`, `platform_email.`, and `stale_generation`. Do not treat Agent Runtime or Communication Hub rejection lines as the source of truth for an invalidation problem, and do not add lifecycle correlation to those services.
+
+---
+
 ## Secret Protection Log Events
 
 Envelope encryption lives entirely in Control Center: it is the only service that holds key material or decrypts. Agent Runtime and Communication Hub never receive a key, a data key, or a stored envelope, so **none of these events exist in their logs** — an apparent key or decrypt event in `agent-runtime.log` or `communication-hub.log` is itself worth investigating.

@@ -1,0 +1,419 @@
+name: Integration
+
+# Workflow 1 of 2.
+#
+# Runs on every merge to main. It is the single authoritative gate for a
+# commit: if any verification job fails, no image is published and the
+# Deployment workflow is never started (it triggers on this workflow's
+# successful completion only).
+#
+# The pull-request feedback loop lives in ci.yml. This workflow intentionally
+# does not run on pull requests, and ci.yml no longer runs on main, so a merge
+# is verified exactly once.
+#
+# Image publication is skipped until the repository variable AWS_ROLE_ARN is
+# configured. Until then the workflow still reports a real verification
+# result and the Deployment workflow will refuse to run with an actionable
+# message instead of guessing credentials.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.11"
+  NODE_VERSION: "20"
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+jobs:
+  backend-lint:
+    name: Backend Lint (ruff + mypy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Run ruff (linter)
+        run: ruff check app/ tests/
+
+      - name: Run ruff (formatter check)
+        run: ruff format --check app/ tests/
+
+      - name: Run mypy
+        run: mypy app/ --ignore-missing-imports
+
+  backend-test:
+    name: Backend Tests (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: parthenon
+          POSTGRES_PASSWORD: parthenon
+          POSTGRES_DB: parthenon_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+asyncpg://parthenon:parthenon@localhost:5432/parthenon_test
+      REDIS_URL: redis://localhost:6379/0
+      OIDC_PROVIDER_URL: http://localhost:8080/realms/parthenon
+      SECRET_KEY: test-secret-key
+      CREDENTIAL_VAULT_KEY: test-32-byte-key-for-aes-256-enc!
+      ENVIRONMENT: test
+      LLM_MOCK_MODE: off
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Run pytest
+        run: pytest tests/ -v --tb=short --cov=app --cov-report=xml
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  frontend-lint-build:
+    name: Frontend Lint + Build (eslint + tsc + vite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: TypeScript type check
+        run: npm run type-check
+
+      - name: Build
+        run: npm run build
+
+  frontend-test:
+    name: Frontend Tests (vitest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm run test -- --run
+
+  e2e-test:
+    name: E2E Tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [frontend-lint-build]
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Build frontend preview
+        working-directory: frontend
+        run: npm ci && npm run build
+
+      - name: Start frontend preview server
+        working-directory: frontend
+        run: npx --yes serve -s dist -l 4173 &
+
+      - name: Wait for frontend to be ready
+        run: npx --yes wait-on http://localhost:4173 --timeout 30000
+
+      - name: Run Playwright tests
+        run: npx playwright test
+
+      - name: Upload test report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: e2e/playwright-report
+          if-no-files-found: ignore
+          retention-days: 7
+
+  dependency-check:
+    name: OWASP Dependency Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: OWASP Dependency Check
+        uses: dependency-check/Dependency-Check_Action@main
+        with:
+          project: "parthenon"
+          path: "."
+          format: "HTML"
+          args: >
+            --failOnCVSS 7
+            --enableRetired
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-check-report
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Single named result the Deployment workflow keys off. A skipped job (for
+  # example a job that needs a failed dependency) is the only result treated
+  # as neutral; cancelled and failed both fail the gate.
+  integration-gate:
+    name: Integration Gate
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - backend-lint
+      - backend-test
+      - frontend-lint-build
+      - frontend-test
+      - e2e-test
+      - dependency-check
+    steps:
+      - name: Evaluate verification results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq .
+          bad="$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | "\(.key)=\(.value.result)"')"
+          if [ -n "$bad" ]; then
+            echo "::error::Integration gate failed:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "All verification jobs passed (or were skipped)."
+
+  publish-images:
+    name: Publish Images (commit SHA tags)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: [integration-gate]
+    if: vars.AWS_ROLE_ARN != ''
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: integration-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Resolve registry coordinates
+        id: registry
+        env:
+          BACKEND_REPO: ${{ vars.ECR_BACKEND_REPOSITORY }}
+          FRONTEND_REPO: ${{ vars.ECR_FRONTEND_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          if [ -z "${BACKEND_REPO:-}" ]; then
+            BACKEND_REPO="${account}.dkr.ecr.${AWS_REGION}.amazonaws.com/parthenon/backend"
+          fi
+          if [ -z "${FRONTEND_REPO:-}" ]; then
+            FRONTEND_REPO="${account}.dkr.ecr.${AWS_REGION}.amazonaws.com/parthenon/frontend"
+          fi
+          echo "backend_repo=$BACKEND_REPO" >> "$GITHUB_OUTPUT"
+          echo "frontend_repo=$FRONTEND_REPO" >> "$GITHUB_OUTPUT"
+          echo "registry=${account}.dkr.ecr.${AWS_REGION}.amazonaws.com" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to ECR
+        env:
+          REGISTRY: ${{ steps.registry.outputs.registry }}
+        run: |
+          set -euo pipefail
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | docker login --username AWS --password-stdin "$REGISTRY"
+
+      - name: Build and push backend image
+        id: backend
+        env:
+          REPO: ${{ steps.registry.outputs.backend_repo }}
+          TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          image="${REPO}:${TAG}"
+          # One image serves all three services; the entry point is chosen at
+          # run time, so the build defaults are only a fallback.
+          docker build \
+            --target prod \
+            --build-arg APP_MODULE=app.main:app \
+            --build-arg APP_PORT=8000 \
+            -t "$image" \
+            backend
+          push_out="$(docker push "$image")"
+          echo "$push_out"
+          manifest_digest="$(printf '%s\n' "$push_out" | grep -o 'digest: sha256:[a-f0-9]*' | tail -1 | awk '{print $2}')"
+          if [ -z "$manifest_digest" ]; then
+            echo "::error::Could not determine the pushed digest for $image"
+            exit 1
+          fi
+          digest="${REPO}@${manifest_digest}"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed $digest"
+
+      - name: Build and push frontend image
+        id: frontend
+        env:
+          REPO: ${{ steps.registry.outputs.frontend_repo }}
+          TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          image="${REPO}:${TAG}"
+          # VITE_* values are compiled into the bundle. They are supplied as
+          # build arguments; changing one requires a new image.
+          docker build \
+            --target prod \
+            --build-arg VITE_API_BASE_URL="${{ vars.VITE_API_BASE_URL || '/api/v1' }}" \
+            --build-arg VITE_WS_BASE_URL="${{ vars.VITE_WS_BASE_URL || '/ws' }}" \
+            --build-arg VITE_OIDC_AUTHORITY="${{ vars.VITE_OIDC_AUTHORITY }}" \
+            --build-arg VITE_OIDC_CLIENT_ID="${{ vars.VITE_OIDC_CLIENT_ID }}" \
+            --build-arg VITE_OTEL_COLLECTOR_URL="${{ vars.VITE_OTEL_COLLECTOR_URL }}" \
+            --build-arg VITE_OTEL_SERVICE_NAME="${{ vars.VITE_OTEL_SERVICE_NAME || 'parthenon-frontend' }}" \
+            -t "$image" \
+            frontend
+          push_out="$(docker push "$image")"
+          echo "$push_out"
+          manifest_digest="$(printf '%s\n' "$push_out" | grep -o 'digest: sha256:[a-f0-9]*' | tail -1 | awk '{print $2}')"
+          if [ -z "$manifest_digest" ]; then
+            echo "::error::Could not determine the pushed digest for $image"
+            exit 1
+          fi
+          digest="${REPO}@${manifest_digest}"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed $digest"
+
+      - name: Write image manifest
+        env:
+          SHA: ${{ github.sha }}
+          BACKEND: ${{ steps.backend.outputs.digest }}
+          FRONTEND: ${{ steps.frontend.outputs.digest }}
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg sha "$SHA" \
+            --arg backend "$BACKEND" \
+            --arg frontend "$FRONTEND" \
+            '{sha: $sha, backend: $backend, frontend: $frontend}' \
+            > "$RUNNER_TEMP/image-digests.json"
+          cat "$RUNNER_TEMP/image-digests.json"
+
+      - name: Upload image manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-digests
+          path: ${{ runner.temp }}/image-digests.json
+          retention-days: 30
+
+      - name: Summarize
+        run: |
+          {
+            echo "### Images published"
+            echo ""
+            echo "| Image | Reference |"
+            echo "|---|---|"
+            echo "| backend | \`${{ steps.backend.outputs.digest }}\` |"
+            echo "| frontend | \`${{ steps.frontend.outputs.digest }}\` |"
+            echo ""
+            echo "Commit: \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1282,6 +1282,12 @@ export interface AuthClaims {
   tenant?: string
   /** Platform-level role for super admin tokens (multi-tenancy only) */
   platform_role?: string
+  /**
+   * Marks a platform-issued account token (self-registered email+password
+   * account). Platform-email verification deliberately keeps no email status
+   * in the token — it can change mid-session and would go stale.
+   */
+  platform_account?: boolean
   exp: number
   iat: number
 }

@@ -135,31 +135,42 @@ describe('SystemConfigPage — plan & workflow authoring model', () => {
 
     const section = await screen.findByTestId('authoring-model-section')
     expect(section.textContent).toContain('systemConfig.workflowSection')
-    expect(section.textContent).toContain('systemConfig.workflowUsesTitle')
+    // The long guidance sits behind `?`; the section shows the selector.
+    expect(section.textContent).not.toContain('systemConfig.workflowUsesTitle')
+
+    fireEvent.click(within(section).getByTestId('authoring-model-help'))
+    const help = await screen.findByTestId('authoring-model-help-content')
+
+    expect(help.textContent).toContain('systemConfig.workflowHint')
+    expect(help.textContent).toContain('systemConfig.workflowUsesTitle')
     // Use 1 — Skill/SOP workflow generation
-    expect(within(section).getByText('systemConfig.workflowUseSkills')).toBeDefined()
+    expect(within(help).getByText('systemConfig.workflowUseSkills')).toBeDefined()
     // Use 2 — implementation-plan generation
     expect(
-      within(section).getByText('systemConfig.workflowUseImplementationPlans'),
+      within(help).getByText('systemConfig.workflowUseImplementationPlans'),
     ).toBeDefined()
     // Use 3 — optimization-plan generation
     expect(
-      within(section).getByText('systemConfig.workflowUseOptimizationPlans'),
+      within(help).getByText('systemConfig.workflowUseOptimizationPlans'),
     ).toBeDefined()
     // The choice applies to the current workspace only.
-    const scopeNote = within(section).getByTestId('authoring-model-workspace-note')
+    const scopeNote = within(help).getByTestId('authoring-model-workspace-note')
     expect(scopeNote.textContent).toBe('systemConfig.workflowOptionsScopeNote')
   })
 
   it('recommends a larger model as advisory and clarifies runtime models are separate', async () => {
     render(<SystemConfigPage />, { wrapper })
 
-    const recommendation = await screen.findByTestId('authoring-model-recommendation')
-    expect(recommendation.textContent).toBe('systemConfig.workflowRecommendation')
     // The recommendation is advice, not a gate: a smaller enabled model is
     // still saveable (asserted below).
     await screen.findAllByRole('combobox')
     expect(screen.getByRole('button', { name: 'app.save' })).toBeDefined()
+
+    fireEvent.click(screen.getByTestId('authoring-model-help'))
+    const help = await screen.findByTestId('authoring-model-help-content')
+    expect(within(help).getByTestId('authoring-model-recommendation').textContent).toBe(
+      'systemConfig.workflowRecommendation',
+    )
   })
 
   it('shows a visible reminder while no authoring model is configured', async () => {
@@ -199,7 +210,7 @@ describe('SystemConfigPage — plan & workflow authoring model', () => {
     render(<SystemConfigPage />, { wrapper })
 
     // A smaller enabled model is offered and selectable.
-    await screen.findByTestId('authoring-model-recommendation')
+    await screen.findByTestId('authoring-model-section')
     await screen.findAllByRole('combobox')
     await pickWorkflowModel('gpt-4o-mini (OpenAI Mini)')
 
@@ -263,7 +274,7 @@ describe('SystemConfigPage — plan & workflow authoring model', () => {
 
     render(<SystemConfigPage />, { wrapper })
 
-    await screen.findByTestId('authoring-model-recommendation')
+    await screen.findByTestId('authoring-model-section')
     await screen.findAllByRole('combobox')
     fireEvent.click(screen.getByRole('button', { name: 'app.save' }))
 

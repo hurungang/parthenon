@@ -490,3 +490,71 @@ async def test_list_api_keys_invalid_status():
             response = await client.get("/api/v1/api-keys?status=deleted")
 
     assert response.status_code == 400
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — api-key reads stay `manage` (S2/S10)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def test_api_key_router_guards_every_route_with_manage() -> None:
+    """The REST surface — including reads — requires agent::api_keys:manage."""
+    from fastapi import FastAPI
+    from fastapi.routing import APIRoute
+
+    from app.api.v1 import api_keys as router
+
+    assert router._ADMIN_PERMISSION is require_permission(
+        "agent::api_keys", "manage"
+    )
+    assert router._ADMIN_PERMISSION is not require_permission(
+        "agent::api_keys", "read"
+    )
+
+    app = FastAPI()
+    app.include_router(router.AdminApiKeyRouter)
+    routes = [r for r in app.routes if isinstance(r, APIRoute)]
+    assert routes
+    for route in routes:
+        deps = {id(d.call) for d in route.dependant.dependencies}
+        assert id(router._ADMIN_PERMISSION) in deps, (
+            route.path,
+            route.methods,
+        )
+
+
+def test_assistant_api_key_parity_mirrors_the_route_gate() -> None:
+    """The assistant family is never LOOSER than the REST route (all manage)."""
+    from app.services.agents.system_tool_registry import SystemToolRegistry
+
+    parity = SystemToolRegistry.get_parity_map()
+    for name in (
+        "create_agent_api_key",
+        "list_agent_api_keys",
+        "get_agent_api_key",
+        "revoke_agent_api_key",
+    ):
+        assert parity[name] == ("agent::api_keys", "manage"), name
+
+
+@pytest.mark.asyncio
+async def test_api_key_list_is_403_without_manage():
+    """A caller lacking `manage` cannot even READ the key list (mirrors parity)."""
+    from fastapi import FastAPI, HTTPException
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v1 import api_keys as router
+
+    app = FastAPI()
+    app.include_router(router.AdminApiKeyRouter)
+
+    def _deny():
+        raise HTTPException(status_code=403, detail="permission denied")
+
+    app.dependency_overrides[router._ADMIN_PERMISSION] = _deny
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/api-keys")
+    assert response.status_code == 403

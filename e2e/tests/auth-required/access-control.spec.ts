@@ -64,7 +64,8 @@ test.describe('Permission Denied: Snackbar', () => {
     )
 
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Trigger the POST by dispatching the custom event directly — this simulates
     // what the API client does when it receives a 403 with required_permission
@@ -92,7 +93,8 @@ test.describe('Permission Denied: Snackbar', () => {
     )
 
     await page.goto('/mcp')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Dispatch the permission denied event as the API client would
     await page.evaluate((payload) => {
@@ -132,7 +134,8 @@ test.describe('Permission Denied: Request Access Flow', () => {
     )
 
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Trigger permission-denied snackbar
     await page.evaluate((perm) => {
@@ -202,7 +205,8 @@ test.describe('Permission Denied: Request Access Flow', () => {
     )
 
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Trigger permission-denied event
     await page.evaluate((perm) => {
@@ -252,7 +256,8 @@ test.describe('Permission Denied: Request Access Flow', () => {
     )
 
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Trigger permission-denied event
     await page.evaluate((perm) => {
@@ -295,6 +300,7 @@ test.describe('AccessDeniedPage', () => {
 
     await page.goto('/access-denied')
     await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Should not redirect to login
     expect(page.url()).not.toContain('/login')
@@ -320,6 +326,7 @@ test.describe('AccessDeniedPage', () => {
   test('renders permission details when router state is injected', async ({ page }) => {
     await page.goto('/access-denied')
     await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Inject React Router location state (React Router v7 stores state under `usr` key)
     await page.evaluate(() => {
@@ -361,6 +368,7 @@ test.describe('AccessDeniedPage', () => {
   test('Request Access button on AccessDeniedPage opens RequestPermissionModal', async ({ page }) => {
     await page.goto('/access-denied')
     await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     const requestAccessBtn = page.getByRole('button', { name: /request access/i })
     await expect(requestAccessBtn).toBeVisible({ timeout: 5000 })
@@ -395,7 +403,7 @@ async function navigateToGroupsTab(page: any) {
   )
   
   await page.goto('/user-permissions')
-  await page.waitForLoadState('networkidle')
+  await page.waitForLoadState('load')
   
   // Wait for tabs to be visible
   await page.waitForSelector('[role="tab"]', { timeout: 5000 })
@@ -740,7 +748,8 @@ test.describe('Error Message Detail', () => {
     )
 
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Dispatch permission-denied event with full context
     await page.evaluate((payload) => {
@@ -891,7 +900,8 @@ test.describe('Group-Optional Access Request Flow', () => {
     })
 
     await page.goto('/permissions/access-requests')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Navigate to My Requests tab
     const myRequestsTab = page.getByRole('tab', { name: /my requests/i })
@@ -936,7 +946,7 @@ test.describe('Group-Optional Access Request Flow', () => {
     })
 
     await page.goto('/permissions/access-requests')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Pending Requests tab is the default (index 0)
     // "Unassigned" chip should be visible in the Group column
@@ -990,7 +1000,7 @@ test.describe('Group-Optional Access Request Flow', () => {
     )
     await page.goto('/permissions/access-requests')
     await groupsRespPromise
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Pending tab is default — verify the unassigned request is visible
     await expect(page.getByText(/unassigned/i).first()).toBeVisible({ timeout: 5000 })
@@ -1048,7 +1058,7 @@ test.describe('Group-Optional Access Request Flow', () => {
     })
 
     await page.goto('/permissions/access-requests')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByText(/unassigned/i).first()).toBeVisible({ timeout: 5000 })
 
@@ -1102,7 +1112,8 @@ test.describe('Group-Optional Access Request Flow', () => {
     })
 
     await page.goto('/permissions/access-requests')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Navigate to My Requests tab
     const myRequestsTab = page.getByRole('tab', { name: /my requests/i })

@@ -9,7 +9,7 @@ Multi-tenancy is an opt-in platform mode controlled by a `multi_tenancy_enabled`
 Key properties:
 
 - **Control Center is the tenant authority and sole DB gateway.** Agent Runtime and Communication Hub are tenant-bound virtually: they verify and forward the signed context and never widen it.
-- **Strict identity plane.** Every tenant uses only its own identity provider (own slot → shared → root slot for resolution, with no tenant-less widening); with multi-tenancy off only the root tenant's providers are used and non-root login is rejected.
+- **Strict identity plane.** Every tenant uses only its own identity provider (own slot only, with the root slot serving tenancy-off deployments; no shared or root fallback widens a tenant-bound login); with multi-tenancy off only the root tenant's providers are used and non-root login is rejected.
 - **Containment.** Permission grants — including wildcards — apply only within the session's resolved tenant. Platform modules are reachable only through root-tenant platform roles.
 - **Strict signed propagation.** All CH/AR → CC internal calls carry HMAC-signed `X-Internal-Tenant-*` headers minted by CC; a missing/stale/invalid set fails closed (401) when tenancy is enabled.
 - **Per-tenant configuration** lives in `TenantSetting` (workspace-scoped), separate from the tenant-agnostic `PlatformSetting`.
@@ -21,7 +21,8 @@ Key properties:
 | Page | Covers |
 |------|--------|
 | [tenancy-and-scoping.md](tenancy-and-scoping.md) | Tenancy switch, `TenantContext`, resolution middleware, signed propagation, row-level scoping, permission containment, root-tenant adoption, per-tenant OIDC registry and JIT admission, sign-in/workspace binding |
-| [licensing-and-quotas.md](licensing-and-quotas.md) | Account-first registration, platform password accounts, licenses, quotas and the structured refusal contract, root membership protection, platform admin APIs and console, tenant workspace, default tenant-role presets, tenant audit |
+| [platform-accounts.md](platform-accounts.md) | Platform-issued accounts: account-first registration behind the email gate, email verification as a sign-in admission gate, password reset/change with credential generations, sign-in workspace selection, account lifecycle surfaces |
+| [licensing-and-quotas.md](licensing-and-quotas.md) | Licenses, tier defaults, quotas and the structured refusal contract, root membership protection, platform admin APIs and console, tenant workspace, default tenant-role presets, tenant audit |
 | [tenant-settings.md](tenant-settings.md) | `TenantSetting` store and every tenant-scoped preference (workflow-generation/authoring model, optimizer model, resume TTL, assistant model pointer), plus the distinction from `PlatformSetting` |
 
 Related modules: [identity](../identity/tech-spec.md) (RBAC and resource types), [control-center](../control-center/tech-spec.md) (data plane), [frontend](../frontend/tech-spec.md) (workspace surfaces), [conversations](../conversations/tech-spec.md) (resume TTL consumer).
@@ -37,8 +38,8 @@ Related modules: [identity](../identity/tech-spec.md) (RBAC and resource types),
 | Signed propagation | HMAC header build/verify/forward; global egress hook | tenancy & scoping |
 | Row-level scoping | `apply_tenant_scope` on `get_db`: SELECT/UPDATE/DELETE rewrite, INSERT stamping, miss audit, identity-plane exemption | tenancy & scoping |
 | Permission containment | Tenant-scoped role collection, root blanket grant, no-membership gate | tenancy & scoping |
-| OIDC registry + JIT | Per-tenant/shared/root provider slots, claim injection, default-tenant-role admission | tenancy & scoping |
-| Registration & accounts | Atomic account-first signup, bcrypt platform accounts, tenant-bound JWTs | licensing & quotas |
+| OIDC registry + JIT | Per-tenant provider slots (root slot when tenancy is off), claim injection, default-tenant-role admission | tenancy & scoping |
+| Platform accounts | Account-first registration, email-verification admission gate, password reset/change with credential generations, workspace selection at sign-in | platform accounts |
 | Licensing | Tiers, supersede semantics, editable tier defaults, effective limits (override → default), explicit license on provisioning | licensing & quotas |
 | Quotas | Four enforcement points (users, agent types, built-in identities, executions) + calendar-month counter + structured 403 | licensing & quotas |
 | Root protection | Immutable root membership, root-only alias edits, slug immutability | licensing & quotas |
@@ -62,6 +63,7 @@ Related modules: [identity](../identity/tech-spec.md) (RBAC and resource types),
 - **Tenant settings expanded** — the resume-TTL window and the optimizer model now live in the per-tenant store; the authoring model remains the single source for plan generation (see [tenant-settings.md](tenant-settings.md)).
 - **Durable paused turns respect tenant policy** — CC owns the resume window end to end, including checkpoint payload expiry (see [conversations](../conversations/tech-spec.md)).
 - **Plan/optimization model selection is tenant-scoped** — no global fallback and no cross-tenant option leakage (see [agents — plans & optimization](../agents/plans-optimization.md)).
+- **Platform accounts are a full lifecycle** — registration behind the platform email gate, verification as a sign-in admission gate, reset/change on credential generations, and workspace selection for multi-workspace accounts (see [platform-accounts.md](platform-accounts.md)).
 
 ---
 

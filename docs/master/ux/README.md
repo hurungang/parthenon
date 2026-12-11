@@ -11,7 +11,7 @@ product looks like and how it behaves** — not how it is implemented.
 | [`prototype/modules/`](prototype/modules/) | One page per independently changing module area (see the table below). Every screen of the product lives on exactly one of these pages. |
 | [`prototype/shared/`](prototype/shared/) | Shared assets: `styles.css` (all design tokens and component classes), `app.js` (navigation, dialogs, hub routing), `assistant.js` (Control Center Assistant), plus small feature bundles. |
 | [`agent-session-log-ui.md`](agent-session-log-ui.md) | Business requirements for the agent session log UI — what an execution log must show and how it is organised. |
-| [`conversation-sessions-prototype-updates.md`](conversation-sessions-prototype-updates.md) | Notes on the Conversation Agent Sessions additions to the prototype (Agent Type details → Sessions tab). |
+| [`conversation-sessions.md`](conversation-sessions.md) | Current-state UX for conversation sessions — the Sessions tab, chat header, activity indicator and resume vocabulary. |
 
 ## About the master prototype
 
@@ -19,8 +19,8 @@ The prototype is a clickable walkthrough of the shipped UI: the sidebar and top 
 navigation chrome, and each nav entry opens a working screen populated with realistic placeholder
 data. There is no backend — every interaction is simulated in the page.
 
-It used to be one 15.7k-line file. It is now a small static site so that no page exceeds the
-documented size limit and so that two change sets never collide in one file.
+It is split into a hub and one page per module area so that no page exceeds the documented size
+limit.
 
 **How to use it**
 
@@ -49,9 +49,8 @@ documented size limit and so that two change sets never collide in one file.
   (`?modal=y`).
 - **Sizes.** Keep every file under 2,500 lines / 200 KB. If a module page grows past that, split it
   by sidebar area rather than moving a view back into the hub.
-- **Styling.** Reuse the tokens in `shared/styles.css` `:root` and the existing component classes
-  (`.card`, `.table-wrap`, `.chip`, `.alert`, `.btn`, `.modal-overlay`, `.tab`, `.tooltip-wrap`)
-  rather than introducing new ones. Page-specific CSS stays a small inline block in that page only.
+- **Styling.** Reuse the design tokens and existing component classes in `shared/styles.css` rather
+  than introducing new ones. Page-specific CSS stays a small inline block in that page only.
 - **Copy.** Keep user-facing text identical to the strings shipped in the product (i18n values), so
   the prototype stays an accurate reference.
 
@@ -59,67 +58,40 @@ documented size limit and so that two change sets never collide in one file.
 
 | Page | Screens it owns |
 |---|---|
-| `index.html` | Dashboard, Project Showcase, Setup Wizard, login / auth states, prototype map |
-| `modules/agents.html` | Agent Types (incl. Run vs Optimize, Run / structured-input launch, Plan / Optimized Plan dialog, optimizer conversation), Agent Roles, Agent Identities |
+| `index.html` | Dashboard (MCP count excludes built-in entities), Project Showcase, Setup Wizard, login / auth states, prototype map |
+| `modules/agents.html` | Agent Types (incl. Run vs Optimize, Run / structured-input launch, Plan / Optimized Plan dialog, optimizer conversation), Agent Roles |
+| `modules/agent-identities.html` | Agent Identities (built-in vs provider-backed, tier quota, create / retire) |
 | `modules/agent-panel.html` | Agent Management Panel (canvas, contract slots, pickers, fullscreen) |
 | `modules/executions.html` | Agent Executions (incl. scoped delegation log, result-envelope variants), Agent Runtime Monitor, Agent Trails, Agent Logs |
-| `modules/skills-sops.html` | Skills, SOPs (editors and previews) |
+| `modules/skills-sops.html` | Skills (incl. tool picker: name + per-tool `?` description), SOPs (editors and previews) |
 | `modules/data-results.html` | Data Types (guided fields + schema source, child/list contract), Agent Outputs, Result Repository |
 | `modules/schedules.html` | Schedules (create/edit dialog, execution history, details) |
-| `modules/integrations.html` | MCP Hub, Notification Integration, API Keys, Agent Client, Agent Gateway |
-| `modules/system.html` | System Config (identity providers, general), Model Configs (+ authoring model, optimizer model), Permissions, Observability, Security Audit |
+| `modules/integrations.html` | MCP Hub, Notification Integration, **Platform Email Integration** (four-state derived availability, test send, delivery record, tenant-notification boundary), API Keys, Agent Client, Agent Gateway |
+| `modules/system.html` | System Config (optimizer, plan & workflow authoring and assistant models — status, selector and action inline, detail behind `?`, and *Manage model configurations* when the workspace catalogue is empty), Model Configs, Permissions, Observability, Security Audit |
 | `modules/decision.html` | Decision Tools, Decision Model Providers |
-| `modules/tenancy.html` | Tenant Settings, Members, Identity Providers, Platform Settings, Tenants, Platform Security Audit |
+| `modules/tenancy.html` | Tenant Settings, Members, Identity Providers, Platform Settings (incl. platform email status), Tenants, Platform Security Audit, **Workspace Sign-In** (branded `/workspace/login`, remembered workspace, finder, recovery, chooser, unverified refusal), **Check Your Email**, **Verify Email**, **Password Reset & Change** |
 | `modules/chat.html` | Chat (conversation + activity + resume states), Conversational Intervention, Intervene Requests |
 
-## Recently reflected flows
+## Key flows in the prototype
 
-- **Separate optimization from execution** — Agents → Agent Types exposes **▶ Run** and
-  **✨ Optimize** as two distinct actions. Optimize is gated (disabled with the reason in its
-  tooltip: no successful execution, no authoring model, conversational agent) and never converts a
-  run into an optimization mission. The Optimized Plan dialog adds explicit **Generate plan /
-  Regenerate plan**, the *No implementation plan yet* empty state, the **requires a fix** alert with
-  auto-recorded feedback and **Re-optimize**, and the conversational-agent explanation. Model
-  Configs carries the **Plan & Workflow Authoring Model** card with its unset reminder.
-- **Conversational optimizer** — the Optimized Plan dialog offers **💬 Talk to optimizer**
-  (identity parity, scope, the optimizer model disclosed). The conversation is scoped to that agent,
-  shows a default-collapsed **What ran in this session** bar (replay-only until an approval is
-  spent), exactly one processing indicator per turn, an in-chat **ask/decide** card that pauses the
-  composer, and a live-test approval card that collapses to a one-line history summary
-  (approved / running / executed / failed / denied / expired / cancelled). Model Configs adds the
-  **Optimizer Model** section with inherit-from-authoring-model and stale-value handling.
-- **Persistent agent activity state** — Conversational Intervention keeps one indicator across
-  *thinking → using tool → delegating → waiting → waiting for your input → finished*, with no blank
-  gap before an intervention prompt and no spinner left behind after a terminal state
-  (`failed` / `timed out`).
-- **Resumable agent turn persistence** — the same surface exposes the shared resume vocabulary
-  **Waiting for your input / Resumed · continuing / Resolved / No longer resumable**, a single
-  reason-specific terminal card (*This confirmation can no longer be resumed* — expired, pause point
-  lost, stopped unexpectedly) with **Reevaluate again** and **Dismiss** instead of a generic timeout, a
-  re-enabled composer, and a "nothing to replay" guard for stale approvals.
-- **MCP session re-authentication** — Integrations → MCP Hub shows a cross-server banner when a
-  session's OAuth refresh failed unrecoverably. The Sessions dialog lists a **Token Status** column
-  (`Valid (Nd)` / `Expired` / `Needs re-authentication`), carries the stored failure reason as a
-  tooltip, and offers a red re-auth action. Completing re-auth updates the same session row in place.
-- **Optimized Plan failure and retire states** — Agents → Agent Types → **🧩 Plan** shows the
-  persisted failure reason above the plan content (error severity when the run `failed`, warning
-  when `needs_feedback`), and renders **Nothing to retire** with a disabled retire action once the
-  plan is `retired`. A successful retire shows the success hint while keeping the plan for reference.
-- **Configuration-authoritative delegation depth** — Agents → Agent Types → Guardrails (and the
-  Agent Management Panel properties) expose **Max Delegation Depth** with a non-negative floor and
-  **no platform ceiling**. The execution summary shows **Delegation depth current / limit · from
-  configuration**, and changing the guardrail changes the maximum the log reports. The delegation
-  card's peek is **direct-child scoped**: it lists the child's own init/tool/model activity, filters
-  out the child's delegation events, and offers **View Execution Logs** for the next hop. A hop that
-  would exceed the configured maximum renders a **delegation_depth_blocked** card naming the next
-  depth and the configured maximum — policy enforcement, not a failure, with no child log.
-- **Unified agent I/O contract** — the result type is explicit **Typed** or **Text** (`auto`,
-  `markdown` and `json` read as **Text** and are never rewritten); conversational agents expose no
-  selector and render **Text — automatic**. Input is **None / Conversational / Typed (data type) /
-  Text** (Text requires an input description and submits `{ text: … }`). Data Types defines both the
-  input and output contract in one registry entry, with guided **Fields** and **Schema source** views
-  over one definition, one child level, list flags and multi-line `text` fields. The agent type dialog
-  adds a **read-only contract preview**; the launch surface renders a **contract-derived structured
-  form** (nested child groups, repeatable list rows, field name *and* description) and rejects invalid
-  input before the run. Results render from the **envelope** with a visible declared result type,
-  raw fallback on validation failure and no payload on failure.
+A short pointer list; each linked page and doc carries the detail.
+
+- **Agents and plans** — Run vs Optimize, the Optimized Plan dialog and conversational optimizer
+  ([`modules/agents.html`](prototype/modules/agents.html)), plus identity and role assignment
+  ([`modules/agent-identities.html`](prototype/modules/agent-identities.html)).
+- **Conversation sessions** — chat header, one activity indicator, and the shared resume /
+  intervention vocabulary ([`modules/chat.html`](prototype/modules/chat.html),
+  [`conversation-sessions.md`](conversation-sessions.md)).
+- **Results and logs** — unified typed/text I/O contract, result envelope, and configuration-scoped
+  delegation depth ([`modules/data-results.html`](prototype/modules/data-results.html),
+  [`modules/executions.html`](prototype/modules/executions.html),
+  [`agent-session-log-ui.md`](agent-session-log-ui.md)).
+- **Integrations** — MCP session re-authentication and token state, plus the platform-scoped email
+  sender and its tenant-notification boundary
+  ([`modules/integrations.html`](prototype/modules/integrations.html)).
+- **Sign-in and account access** — shareable workspace sign-in, the post-credential workspace
+  chooser, email verification and password reset/change
+  ([`modules/tenancy.html`](prototype/modules/tenancy.html)).
+- **Configuration clarity** — status, selector and action inline with the explanation behind the
+  shared `?` control ([`modules/system.html`](prototype/modules/system.html),
+  [`modules/integrations.html`](prototype/modules/integrations.html)).

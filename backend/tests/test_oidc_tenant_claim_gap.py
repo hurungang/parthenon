@@ -287,16 +287,35 @@ class TestOidcTokenTenantClaimGap:
         )
         assert claim_error is None
 
-    async def test_platform_account_token_control_passes_for_its_tenant(self):
+    async def test_platform_account_token_control_passes_for_its_tenant(self, engine):
         """Control: the password sign-in / sign-up path works end-to-end —
         ``create_platform_account_token`` embeds ``tenant`` (slug), so the
         same pipeline accepts it.  Proves the rig is correct and ONLY the
-        OIDC path is broken."""
+        OIDC path is broken.
+
+        Since platform-user-password-reset the platform tier also enforces the
+        account's credential generation, so the account must exist (generation
+        0 here) — the token is minted at that generation.
+        """
+        from app.db.models.platform_user import PlatformUser
         from app.middleware.auth import validate_raw_token
         from app.services.tenancy.platform_account_auth_service import (
             create_platform_account_token,
             validate_platform_account_token,
         )
+
+        SessionLocal = async_sessionmaker(
+            bind=engine, class_=AsyncSession, expire_on_commit=False
+        )
+        async with SessionLocal() as db:
+            db.add(
+                PlatformUser(
+                    sub="platform-alice",
+                    email="alice@example.com",
+                    display_name="Alice",
+                )
+            )
+            await db.commit()
 
         user = SimpleNamespace(
             sub="platform-alice", email="alice@example.com", display_name="Alice"
@@ -308,8 +327,10 @@ class TestOidcTokenTenantClaimGap:
         claims = validate_platform_account_token(token)
         assert claims is not None
         assert claims.get("tenant") == "test-com"
+        assert claims.get("credential_version") == 0
 
-        validated, is_super_admin = await validate_raw_token(token, CTX_TESTCOM)
+        with _audit_patch(engine):
+            validated, is_super_admin = await validate_raw_token(token, CTX_TESTCOM)
         assert validated is not None
         assert is_super_admin is False
 

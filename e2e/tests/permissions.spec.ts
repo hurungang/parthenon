@@ -51,13 +51,15 @@ test.describe('Permissions Page', () => {
   test('navigates to /permissions and renders page', async ({ page }) => {
     await page.goto('/user-permissions')
     await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
     // Should not redirect to login
     expect(page.url()).not.toContain('/login')
   })
 
   test('renders tabs for tag/role/group/user/access management', async ({ page }) => {
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
     // Tabs should be visible (MUI tabs)
     const tabs = page.locator('[role="tab"]')
     const count = await tabs.count()
@@ -69,7 +71,8 @@ test.describe('Permissions Page', () => {
     const errors: string[] = []
     page.on('pageerror', (err) => errors.push(err.message))
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
     const criticalErrors = errors.filter(
       (e) => !e.includes('ResizeObserver') && !e.includes('Warning:')
     )
@@ -85,7 +88,8 @@ test.describe('Tags Management', () => {
 
   test('renders tag definitions table', async ({ page }) => {
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
     // Page should render - look for 'env' if data loaded, otherwise check page is valid
     const envText = page.getByText('env').first()
     const isVisible = await envText.isVisible().catch(() => false)
@@ -100,7 +104,8 @@ test.describe('Tags Management', () => {
 
   test('Add Tag button is present on Tags tab', async ({ page }) => {
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
     // At least one button should exist on the page
     const buttons = page.locator('button')
     const count = await buttons.count()
@@ -116,7 +121,8 @@ test.describe('Roles Management', () => {
 
   test('navigates to Roles tab and shows role data', async ({ page }) => {
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
 
     // Find tabs - may use i18n keys in built app
     const tabs = page.locator('[role="tab"]')
@@ -125,7 +131,7 @@ test.describe('Roles Management', () => {
     if (tabCount >= 2) {
       // Roles is the 2nd tab (index 1)
       await tabs.nth(1).click()
-      await page.waitForLoadState('networkidle')
+      await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
       // Check for admin-role data; if mocks worked it should be there
       const adminRole = page.getByText('admin-role').first()
       const isVisible = await adminRole.isVisible().catch(() => false)
@@ -150,14 +156,15 @@ test.describe('Groups Management', () => {
 
   test('groups tab shows group data', async ({ page }) => {
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
 
     // Try to click a Groups-related tab
     const tabs = page.locator('[role="tab"]')
     const tabCount = await tabs.count()
     if (tabCount >= 3) {
       await tabs.nth(2).click()
-      await page.waitForLoadState('networkidle')
+      await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true')
     }
     // dev-team should be visible somewhere
     const devTeam = page.getByText('dev-team').first()
@@ -175,14 +182,15 @@ test.describe('Access Request Flow', () => {
 
   test('access requests tab renders', async ({ page }) => {
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
 
     // Navigate to last tab (Access Requests)
     const tabs = page.locator('[role="tab"]')
     const tabCount = await tabs.count()
     if (tabCount >= 5) {
       await tabs.nth(4).click()
-      await page.waitForLoadState('networkidle')
+      await expect(tabs.nth(4)).toHaveAttribute('aria-selected', 'true')
     }
     expect(page.url()).not.toContain('/login')
   })
@@ -196,14 +204,15 @@ test.describe('User Access Management', () => {
 
   test('users tab shows user data', async ({ page }) => {
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
 
     // Navigate to Users tab (4th tab typically)
     const tabs = page.locator('[role="tab"]')
     const tabCount = await tabs.count()
     if (tabCount >= 4) {
       await tabs.nth(3).click()
-      await page.waitForLoadState('networkidle')
+      await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true')
       // Alice should be visible
       const alice = page.getByText('Alice').first()
       const visible = await alice.isVisible().catch(() => false)
@@ -234,14 +243,15 @@ test.describe('Bug Reproduction: Group View Members', () => {
 
   test('View Members button for groups should open members drawer', async ({ page }) => {
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
 
     // Navigate to Groups tab (3rd tab)
     const tabs = page.locator('[role="tab"]')
     const tabCount = await tabs.count()
     if (tabCount >= 3) {
       await tabs.nth(2).click()
-      await page.waitForLoadState('networkidle')
+      await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true')
     }
 
     // Wait for table to load and find the "View Members" button by title attribute or ARIA label
@@ -286,13 +296,14 @@ test.describe('Bug Reproduction: Role Policy Management', () => {
   test.skip('should allow editing role policy as JSON', async ({ page }) => {
     // TODO: This feature is not yet implemented in the UI
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
 
     // Navigate to Roles tab (2nd tab)
     const tabs = page.locator('[role="tab"]')
     if ((await tabs.count()) >= 2) {
       await tabs.nth(1).click()
-      await page.waitForLoadState('networkidle')
+      await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
     }
 
     // Wait for table to load
@@ -317,13 +328,14 @@ test.describe('Bug Reproduction: Role Policy Management', () => {
   test.skip('should allow editing individual policy items', async ({ page }) => {
     // TODO: This feature is not yet implemented in the UI
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('[role="tab"]').first()).toBeVisible({ timeout: 10000 })
 
     // Navigate to Roles tab
     const tabs = page.locator('[role="tab"]')
     if ((await tabs.count()) >= 2) {
       await tabs.nth(1).click()
-      await page.waitForLoadState('networkidle')
+      await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
     }
 
     // Wait for table to load

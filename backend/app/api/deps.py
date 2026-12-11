@@ -100,9 +100,13 @@ _CH_ALLOWLIST: set[tuple[str, str]] = {
     ("POST", "/api/v1/internal/system-tools/query-result"),
     ("POST", "/api/v1/internal/mcp/proxy-tool"),
     ("POST", "/api/v1/internal/skills/load"),
+    ("POST", "/api/v1/internal/skills/invoke-tool"),
     ("POST", "/api/v1/internal/data/intervene/respond"),
     ("POST", "/api/v1/internal/data/sessions/{session_id}/log"),
     ("POST", "/api/v1/internal/auth/validate-api-key"),
+    # Platform-issued token validation incl. credential generation (CH has no
+    # database access; its /mcp* platform-token path delegates here).
+    ("POST", "/api/v1/internal/auth/validate-platform-token"),
     # Third-party agent integration (clients): validate credential, invoke the
     # agent type, and poll the execution session.
     ("POST", "/api/v1/internal/clients/validate"),

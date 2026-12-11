@@ -24,9 +24,19 @@ target_metadata = Base.metadata
 settings = get_settings()
 
 
+def _database_url() -> str:
+    """Resolve the database URL the same way the application does.
+
+    Per-component POSTGRES_* variables take precedence over a monolithic
+    ``DATABASE_URL``; without this the migration task would target the
+    localhost default when the deployment injects per-component values.
+    """
+    return getattr(settings, "computed_database_url", None) or settings.database_url
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
-    url = settings.database_url
+    url = _database_url()
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -52,7 +62,7 @@ def do_run_migrations(connection):  # type: ignore[no-untyped-def]
 
 async def run_async_migrations() -> None:
     """Run migrations using an async engine."""
-    connectable = create_async_engine(settings.database_url)
+    connectable = create_async_engine(_database_url())
 
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

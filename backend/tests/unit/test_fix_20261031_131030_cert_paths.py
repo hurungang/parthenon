@@ -154,11 +154,15 @@ def test_ensure_cert_files_exist_passes_when_present(tmp_path: Path) -> None:
 def test_ensure_cert_files_exist_resolves_relative_under_foreign_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The real certs live under backend/certs — validation must find them
-    from any CWD."""
-    monkeypatch.chdir(tmp_path)
+    """Relative cert paths must resolve against the backend root, not the CWD."""
+    import app.core.cert_paths as cert_paths
+
+    monkeypatch.setattr(cert_paths, "BACKEND_ROOT", tmp_path)
+    (tmp_path / "certs").mkdir()
+    (tmp_path / "certs" / "ca-cert.pem").write_text("test-cert")
+    monkeypatch.chdir(tmp_path / "certs")
     resolved = ensure_cert_files_exist(["certs/ca-cert.pem"])
-    assert resolved == [BACKEND_ROOT / "certs" / "ca-cert.pem"]
+    assert resolved == [tmp_path / "certs" / "ca-cert.pem"]
 
 
 def test_startup_fail_fast_ch_main_raises_when_cert_unloadable(

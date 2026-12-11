@@ -17,24 +17,19 @@ The agent session log UI presents agent execution logs in a clear, accessible fo
 - Ensure the UI is accessible and usable for non-technical users (clear language, no jargon)
 - Validate usability and comprehension through user testing with business and compliance personas
 
-## Conversation Activity (as shipped)
+## Conversation Activity
 
-- A conversational turn always shows one activity indicator while it is live — `thinking`,
-  `using a tool`, `delegating`, `waiting for a delegated response`, `waiting for your input` — and
-  the same indicator becomes the terminal label (`finished`, `failed`, `timed out`) when the turn
-  ends. It is never left spinning, and a reload or reconnect restores the persisted state.
-- When a turn pauses for human input the indicator switches to `Waiting for your input` in place;
-  there is no blank window between the agent's message and the intervention request.
-- A paused turn that can no longer be resumed shows one reason-specific terminal card
-  (`expired`, pause point lost, stopped unexpectedly) with what happened, what was not written, a
-  next step and **Reevaluate again** / **Dismiss** — never a generic timeout message.
+The execution log renders the same single activity indicator and resume vocabulary as the
+conversation surface, so a log and the chat it describes never disagree. That vocabulary is owned by
+[Conversation Sessions](conversation-sessions.md): one indicator per live turn, the terminal label
+when the turn ends, and a reload or reconnect restoring the persisted state without a stray spinner.
 
 ## Out of Scope
 - Backend log capture or storage changes
 - Export formats (CSV, PDF, etc.)
 - Changes to agent execution logic
 
-## Result Envelope and Declared Result Type (as shipped)
+## Result Envelope and Declared Result Type
 
 - The result tab renders from the **Agent Result Envelope**, never from an inferred shape: status,
   **declared result type**, payload, validation status and contract metadata.
@@ -47,7 +42,7 @@ The agent session log UI presents agent execution logs in a clear, accessible fo
 - The same status, declared type and payload format appear in the execution log, result repository,
   agent outputs, delegation hand-off and third-party delivery.
 
-## Delegation Depth and Log Scoping (as shipped)
+## Delegation Depth and Log Scoping
 
 - The guardrail summary shows **Delegation depth current / limit**, where the limit is the agent
   type's **configured** maximum — never a fixed platform value. The same maximum is shown on the

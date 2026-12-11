@@ -261,3 +261,99 @@ def test_meta_tools_are_not_parity_tools() -> None:
     for meta in SystemToolRegistry.get_meta_tool_names():
         assert meta not in parity
         assert not SystemToolRegistry.is_management_tool(meta)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — catalogue keyword filter (S37)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.asyncio
+async def test_catalogue_without_keyword_returns_the_full_catalogue(
+    authed_client,
+) -> None:
+    result = await _post_meta(authed_client, "list_management_tools", {})
+    names = {t["name"] for t in result["tools"]}
+    assert result["count"] == len(result["tools"])
+    assert names == set(SystemToolRegistry.get_management_tool_names())
+    assert "keyword" not in result
+
+
+@pytest.mark.asyncio
+async def test_catalogue_keyword_narrows_to_the_family(authed_client) -> None:
+    full = await _post_meta(authed_client, "list_management_tools", {})
+    filtered = await _post_meta(
+        authed_client, "list_management_tools", {"keyword": "notification_channel"}
+    )
+    names = {t["name"] for t in filtered["tools"]}
+    assert names == {
+        "create_notification_channel",
+        "update_notification_channel",
+        "list_notification_channels",
+        "get_notification_channel",
+    }
+    assert filtered["count"] == 4
+    assert filtered["keyword"] == "notification_channel"
+    assert filtered["count"] < full["count"]
+    for entry in filtered["tools"]:
+        assert entry["requires_permission"] == "integration::notifications:manage" or (
+            entry["requires_permission"] == "integration::notifications:read"
+        )
+
+
+@pytest.mark.asyncio
+async def test_catalogue_keyword_matches_the_revoke_verb(authed_client) -> None:
+    filtered = await _post_meta(
+        authed_client, "list_management_tools", {"keyword": "revoke"}
+    )
+    names = {t["name"] for t in filtered["tools"]}
+    assert {
+        "revoke_agent_api_key",
+        "revoke_agent_client",
+        "revoke_tenant_invitation",
+    } <= names
+    # Every returned entry genuinely matches the keyword somewhere in its
+    # name/description/family/permission haystack.
+    for entry in filtered["tools"]:
+        haystack = " ".join(
+            str(entry.get(key) or "")
+            for key in ("name", "description", "family", "requires_permission")
+        ).lower()
+        assert "revoke" in haystack, entry["name"]
+
+
+@pytest.mark.asyncio
+async def test_catalogue_keyword_matches_a_permission_string(authed_client) -> None:
+    filtered = await _post_meta(
+        authed_client, "list_management_tools", {"keyword": "agent::clients"}
+    )
+    names = {t["name"] for t in filtered["tools"]}
+    assert names == {
+        "create_agent_client",
+        "update_agent_client",
+        "list_agent_clients",
+        "get_agent_client",
+        "revoke_agent_client",
+    }
+    for entry in filtered["tools"]:
+        assert entry["requires_permission"].startswith("agent::clients:")
+
+
+def test_meta_tool_set_and_schema_budget_are_unchanged() -> None:
+    """S37 — growth in families never grows the always-loaded meta set."""
+    import json
+
+    meta = SystemToolRegistry.get_meta_tool_names()
+    assert meta == frozenset(
+        {
+            "invoke_management_tool",
+            "get_management_tool_schema",
+            "list_management_tools",
+            "search_assistant_knowledge",
+            "human_intervene",
+        }
+    )
+    total = sum(
+        len(json.dumps(SystemToolRegistry.get(name).openai_schema)) for name in meta
+    )
+    assert total < 10_000, total

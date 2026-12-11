@@ -39,6 +39,7 @@ Every tenant uses **only its own identity provider**. There is no shared provide
 - **Tenant-bound agents and chat**: agent sessions (including WebSocket chat) are bound to their tenant at creation. Users of one workspace can never reach another workspace's data, MCP servers (identical slugs are fine — each resolves per tenant), or decision tools.
 - **A2A delegation is tenant-qualified**: delegation targets (including `agent____<slug>`-style names) resolve by tenant and name; a name collision across tenants never routes to the wrong tenant's agent.
 - **Tenant-scoped notifications**: recipient groups and notification dispatch resolve within the calling tenant; the legacy global "shared" recipient-group slot no longer exists on the data plane.
+- **Tenant-scoped credential health**: dashboard credential-expiry indicators are resolved through tenant-scoped records — an MCP session is reached through its owning server, which carries the tenant binding — so a workspace sees only its own session and agent-identity health. A workspace with no servers of its own shows no session items, even when other workspaces have expired sessions.
 - **Tenant-bound scheduling**: scheduled jobs are bound to a tenant at creation and always dispatched under their owning tenant's context; a job created in tenant A never runs with access to tenant B resources.
 
 ### Fail-Closed Internal Service Endpoints
@@ -53,6 +54,14 @@ Persisting and resuming in-flight conversational work does not widen any boundar
 - A resumed turn stays inside its conversation's tenant and inside the existing service boundaries: Control Center remains the only service that reads or writes the stored turn state, and the execution service continues to hold no identity material.
 - An intervention response can be relayed to a turn paused by a different instance, but the relay only carries the operator's decision — it grants no additional data access to any service.
 - Optimization artifacts — the optimization conversation, optimized plans, live-test requests, approvals, and results, and the workspace's optimization model choice — are tenant-owned and resolve only inside the owning tenant. An approved live script run executes inside the session's tenant under the agent's identity and permissions.
+
+### Conversational Administration of Workspace Modules
+
+Administration performed through conversation obeys exactly the same containment as the equivalent screens:
+
+- Every conversational request resolves its resource types inside the session's tenant; nothing is read or written across the boundary, including in the Integrations, System and tenant-admin areas.
+- Platform modules — tenant registry and lifecycle, platform settings, license tiers, platform-wide audit — are unreachable from a tenant session, even for a member who holds platform permissions in another session.
+- Each conversational change runs under the requesting member's identity and tenant, carries the same preview-and-approve step, and is audited with tenant attribution. A session's conversation history stays tenant- and user-scoped.
 
 ### System Tools Are Tenant-Scoped
 
@@ -87,6 +96,8 @@ Existing tenant-less (NULL-tenant) shared rows — data types, seeded skills, sc
 - Each tenant's notifications go to that tenant's own recipient group; no global/shared slot exists.
 - A tenant user cannot see or reference another tenant's (or the root tenant's) data types, skills, or jobs; scheduled jobs always execute in their owning tenant's context.
 - Agent and chat sessions are tenant-bound; one workspace's users can never reach another workspace's data, MCP servers, or decision tools.
+- Dashboard credential-health indicators resolve through tenant-scoped records: a workspace never displays another workspace's agent-identity or MCP-session token health, including when it has no servers of its own.
+- Conversational administration of workspace modules resolves only inside the session's tenant, and platform-module requests from a workspace session are refused.
 - A paused conversational turn is resumed only within its conversation's tenant; the durable turn information carries no sensitive material, and resumption requires no new data access for any service.
 - Every tenant authenticates solely through its own identity provider; with multi-tenancy disabled only root-tenant providers work and non-root sign-ins are rejected; there is no workspace switching.
 - With multi-tenancy disabled, all of the above behaves identically with everything bound to the root tenant.

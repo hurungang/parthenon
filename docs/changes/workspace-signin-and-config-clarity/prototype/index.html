@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Parthenon — Workspace sign-in & config clarity (UX prototype)</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --primary:#2563EB;--primary-dark:#1D4ED8;--primary-light:#DBEAFE;
+    --surface:#fff;--bg:#FAFAFA;--border:#E0E0E0;
+    --success:#4CAF50;--warning:#FF9800;--error:#F44336;
+    --text-primary:#212121;--text-secondary:#757575;
+    --radius:8px;--radius-sm:4px;--radius-lg:12px;
+    --shadow:0 1px 2px 0 rgba(60,64,67,.3),0 1px 3px 1px rgba(60,64,67,.15);
+    --shadow-md:0 4px 6px 0 rgba(60,64,67,.3),0 4px 8px 3px rgba(60,64,67,.15);
+  }
+  body{font-family:'Inter','Roboto',system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.5;color:var(--text-primary);background:var(--bg);display:flex;min-height:100vh}
+  button{font-family:inherit;cursor:pointer;font-size:14px}
+  input,select{font-family:inherit;font-size:14px}
+  [hidden]{display:none !important}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+  .mono-sm{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px}
+  .muted{color:var(--text-secondary)}
+
+  /* ── Prototype navigator ── */
+  .rail{width:248px;flex:0 0 248px;background:#fff;border-right:1px solid var(--border);height:100vh;position:sticky;top:0;overflow-y:auto;padding:18px 12px 28px;z-index:40}
+  .rail-head{display:flex;align-items:center;gap:10px;padding:0 6px 14px;border-bottom:1px solid var(--border)}
+  .rail-logo{width:30px;height:30px;border-radius:8px;background:var(--primary);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff;font-size:15px}
+  .rail-title{font-size:13px;font-weight:700}
+  .rail-sub{font-size:10.5px;color:var(--text-secondary)}
+  .rail-badge{display:inline-block;margin:12px 6px 0;font-size:9px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;background:#FEF3C7;color:#92400E;padding:2px 6px;border-radius:3px}
+  .rail-group{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:#94A3B8;padding:16px 8px 6px}
+  .rail-item{display:flex;align-items:baseline;gap:8px;width:100%;text-align:left;background:none;border:0;padding:7px 9px;border-radius:6px;font-size:12.5px;color:#475569;line-height:1.35;margin-bottom:1px}
+  .rail-item .n{font-size:10.5px;font-weight:700;color:#94A3B8;min-width:18px;flex-shrink:0;font-variant-numeric:tabular-nums}
+  .rail-item:hover{background:#F8FAFC;color:var(--text-primary)}
+  .rail-item.active{background:var(--primary-light);color:var(--primary-dark);font-weight:600}
+  .rail-item.active .n{color:var(--primary-dark)}
+  .rail-foot{margin:18px 8px 0;padding-top:12px;border-top:1px solid var(--border);font-size:10.5px;line-height:1.55;color:#94A3B8}
+
+  .stage{flex:1;min-width:0}
+  .screen{display:none}.screen.active{display:block}
+
+  /* ── App chrome ── */
+  .appbar{height:56px;background:#fff;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:11px;padding:0 20px;position:sticky;top:0;z-index:30}
+  .logo-sm{width:28px;height:28px;border-radius:8px;background:var(--primary);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff;font-size:14px}
+  .app-name{font-weight:700;font-size:14px}
+  .crumb{font-size:12px;color:var(--text-secondary);border-left:1px solid var(--border);padding-left:11px}
+  .spacer{flex:1}
+  .avatar{width:30px;height:30px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700}
+  .app-main{min-height:calc(100vh - 56px);background:var(--bg);padding:30px 24px 64px}
+  .page{max-width:900px;margin:0 auto}
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}
+  .page-head h2{font-size:22px;font-weight:600;letter-spacing:-.3px}
+  .page-desc{font-size:13px;color:var(--text-secondary);margin-top:3px;max-width:640px;line-height:1.55}
+
+  /* ── Auth layout ── */
+  .auth{min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:40px 24px 64px;background:linear-gradient(135deg,#f0f4ff 0%,#e8edf5 100%)}
+  .auth-card{background:#fff;border-radius:var(--radius-lg);box-shadow:var(--shadow-md);width:100%;max-width:480px;padding:28px 30px 30px}
+  .auth-card h2{font-size:19px;font-weight:600;letter-spacing:-.2px}
+  .auth-sub{font-size:12.5px;color:var(--text-secondary);margin-top:5px;line-height:1.6}
+  .back{background:none;border:0;color:var(--text-secondary);font-size:12px;padding:0;margin-bottom:14px}
+  .back:hover{color:var(--primary)}
+  .ws-pill{display:flex;align-items:center;gap:8px;border:1px solid var(--border);background:#F8FAFC;border-radius:8px;padding:9px 12px;font-size:12.5px;margin:14px 0 18px}
+  .ws-pill .dot{width:7px;height:7px;border-radius:50%;background:var(--success);flex-shrink:0}
+  .ws-pill .addr{margin-left:auto;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--text-secondary)}
+  .auth-alt{background:#F8FAFC;border:1px dashed var(--border);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--text-secondary);line-height:1.55;margin-top:14px}
+
+  /* ── Fields & buttons ── */
+  .field{margin-bottom:12px}
+  .field label{display:block;font-size:12.5px;font-weight:600;margin-bottom:5px;color:#374151}
+  .input{width:100%;padding:9px 11px;border:1px solid var(--border);border-radius:var(--radius-sm);background:#fff;color:var(--text-primary)}
+  .input:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+  .hint{font-size:11.5px;color:var(--text-secondary);line-height:1.55;margin-top:5px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid transparent;border-radius:6px;padding:9px 14px;font-weight:600;font-size:13px;background:#F1F5F9;color:var(--text-primary)}
+  .btn:hover{filter:brightness(.97)}
+  .btn.primary{background:var(--primary);color:#fff}
+  .btn.outlined{background:#fff;border-color:var(--border);color:var(--text-primary)}
+  .btn.ghost{background:none;color:var(--text-secondary);border-color:transparent}
+  .btn.block{width:100%}
+  .btn.sm{padding:6px 11px;font-size:12px}
+  .btn.link{background:none;border:0;color:var(--primary);padding:0;font-weight:600}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+  /* ── Cards ── */
+  .card{background:#fff;border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;margin-bottom:16px}
+  .card-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:15px 18px;border-bottom:1px solid var(--border)}
+  .card-hd h3{font-size:15px;font-weight:600;display:flex;align-items:center;gap:6px}
+  .card-sub{font-size:12.5px;color:var(--text-secondary);margin-top:2px}
+  .card-bd{padding:16px 18px}
+  .card-ft{padding:10px 18px;border-top:1px solid var(--border);background:#FAFAFA;font-size:11.5px;color:var(--text-secondary);display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+
+  /* ── Chips / alerts ── */
+  .chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap}
+  .chip.gray{background:#F1F5F9;color:#475569}
+  .chip.blue{background:#DBEAFE;color:#1D4ED8}
+  .chip.green{background:#DCFCE7;color:#15803D}
+  .chip.yellow{background:#FEF3C7;color:#92400E}
+  .chip.red{background:#FEE2E2;color:#B91C1C}
+  .alert{display:flex;gap:11px;border-radius:6px;padding:11px 13px;font-size:12.8px;line-height:1.55;margin-bottom:12px}
+  .alert:last-child{margin-bottom:0}
+  .alert .ai{flex-shrink:0;font-weight:700;width:14px;text-align:center}
+  .alert .at{display:block;font-weight:600;margin-bottom:1px}
+  .alert.info{background:#EFF6FF;color:#1E40AF;border-left:4px solid #3B82F6}
+  .alert.warn{background:#FFFBEB;color:#92400E;border-left:4px solid #F59E0B}
+  .alert.error{background:#FEF2F2;color:#991B1B;border-left:4px solid #EF4444}
+  .alert.success{background:#F0FDF4;color:#166534;border-left:4px solid #22C55E}
+
+  /* ── Prototype controls ── */
+  .pc{border:1px dashed #CBD5E1;background:#F8FAFC;border-radius:6px;padding:10px 12px;margin-bottom:14px}
+  .pc-label{font-size:9.5px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:#64748B;margin-bottom:5px}
+  .seg{display:inline-flex;flex-wrap:wrap;gap:3px;background:#E2E8F0;border-radius:5px;padding:3px}
+  .seg button{border:0;background:none;font-size:11px;padding:5px 9px;border-radius:3px;color:#475569;font-weight:600}
+  .seg button.on{background:#fff;color:var(--primary-dark);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+  .pc-note{font-size:11px;color:#94A3B8;margin-top:6px;line-height:1.5}
+
+  /* ── Shared `?` help popover ── */
+  .help-q{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--border);background:#fff;color:var(--text-secondary);font-size:11px;font-weight:700;line-height:1;padding:0;flex-shrink:0}
+  .help-q:hover,.help-q[data-help-open]{background:var(--primary-light);border-color:var(--primary);color:var(--primary-dark)}
+  .help-pop{position:fixed;z-index:900;background:#fff;border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-md);padding:14px 16px;font-size:12.5px;line-height:1.6;color:var(--text-secondary);max-height:70vh;overflow-y:auto;width:420px}
+  .help-pop h5{font-size:12.5px;font-weight:700;color:var(--text-primary);margin-bottom:6px}
+  .help-pop p{margin:0 0 8px}.help-pop p:last-child{margin-bottom:0}
+  .help-pop ul{margin:0 0 8px 16px}
+  .kv-k{font-size:9.5px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#94A3B8;display:block;margin-bottom:3px}
+  table{width:100%;border-collapse:collapse}
+  th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:#94A3B8;padding:8px 12px;border-bottom:1px solid var(--border);background:#FAFAFA}
+  td{padding:9px 12px;border-bottom:1px solid #F1F5F9;font-size:12.5px;vertical-align:top}
+  .nav-demo{display:flex;flex-direction:column;gap:2px;max-width:260px}
+  .nav-demo .item{font-size:12px;padding:5px 8px;border-radius:4px;color:#475569}
+  .nav-demo .item.on{background:var(--primary-light);color:var(--primary-dark);font-weight:600}
+  .nav-demo .group{font-size:9.5px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#94A3B8;padding:6px 8px 2px}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(12px);background:#1E293B;color:#fff;padding:10px 16px;border-radius:6px;font-size:12.5px;opacity:0;pointer-events:none;transition:all .2s ease;z-index:1000}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  @media(max-width:900px){body{flex-direction:column}.rail{width:100%;flex:none;height:auto;position:static;border-right:0;border-bottom:1px solid var(--border)}.rail-item{white-space:nowrap;width:auto;display:inline-flex;margin-right:4px}.rail-item .n{display:none}.rail-head,.rail-foot{display:none}}
+</style>
+</head>
+<body>
+
+<aside class="rail">
+  <div class="rail-head">
+    <div class="rail-logo">⚡</div>
+    <div><div class="rail-title">Workspace sign-in</div><div class="rail-sub">& config clarity</div></div>
+  </div>
+  <span class="rail-badge">UX prototype</span>
+
+  <div class="rail-group">1 · Workspace sign-in</div>
+  <button class="rail-item active" data-screen="signin" data-state="branded" onclick="go('signin',{state:'branded'})"><span class="n">1a</span>/acme/login — branded</button>
+  <button class="rail-item" data-screen="signin" data-state="plain" onclick="go('signin',{state:'plain'})"><span class="n">1b</span>Plain sign-in · remembered</button>
+  <button class="rail-item" data-screen="signin" data-state="find" onclick="go('signin',{state:'find'})"><span class="n">1c</span>Find your workspace</button>
+  <button class="rail-item" data-screen="signin" data-state="recovery" onclick="go('signin',{state:'recovery'})"><span class="n">1d</span>Workspace not found</button>
+  <button class="rail-item" data-screen="signin" data-state="chooser" onclick="go('signin',{state:'chooser'})"><span class="n">1e</span>Choose a workspace</button>
+  <button class="rail-item" data-screen="signin" data-state="blocked" onclick="go('signin',{state:'blocked'})"><span class="n">1f</span>Email not verified</button>
+
+  <div class="rail-group">2 · Verification</div>
+  <button class="rail-item" data-screen="verify" data-state="check" onclick="go('verify',{state:'check'})"><span class="n">2a</span>Check your email</button>
+  <button class="rail-item" data-screen="verify" data-state="verified" onclick="go('verify',{state:'verified'})"><span class="n">2b</span>Link verified · workspace</button>
+  <button class="rail-item" data-screen="verify" data-state="expired" onclick="go('verify',{state:'expired'})"><span class="n">2c</span>Link expired</button>
+
+  <div class="rail-group">3 · Configuration clarity</div>
+  <button class="rail-item" data-screen="config" data-state="available" onclick="go('config',{state:'available'})"><span class="n">3a</span>System Config · concise</button>
+  <button class="rail-item" data-screen="config" data-state="none" onclick="go('config',{state:'none'})"><span class="n">3b</span>No model configurations</button>
+
+  <div class="rail-group">4 · Dashboard isolation</div>
+  <button class="rail-item" data-screen="tokens" data-state="acme" onclick="go('tokens',{state:'acme'})"><span class="n">4a</span>Workspace with no sessions</button>
+  <button class="rail-item" data-screen="tokens" data-state="globex" onclick="go('tokens',{state:'globex'})"><span class="n">4b</span>Workspace with its own sessions</button>
+
+  <div class="rail-foot">Prototype only — no backend, no real accounts. Copy matches the shipped screens.</div>
+</aside>
+
+<div class="stage">
+
+  <!-- ══════════════ 1 · WORKSPACE SIGN-IN ══════════════ -->
+  <section class="screen active" id="s-signin">
+    <div class="auth">
+      <div class="auth-card" id="signin-body"></div>
+    </div>
+  </section>
+
+  <!-- ══════════════ 2 · VERIFICATION ══════════════ -->
+  <section class="screen" id="s-verify">
+    <div class="auth">
+      <div class="auth-card" id="verify-body"></div>
+    </div>
+  </section>
+
+  <!-- ══════════════ 3 · SYSTEM CONFIG ══════════════ -->
+  <section class="screen" id="s-config">
+    <header class="appbar">
+      <div class="logo-sm">⚡</div><span class="app-name">Parthenon</span>
+      <span class="crumb">Acme Corp / System Config</span>
+      <span class="spacer"></span><span class="chip blue">Workspace admin</span>
+      <div class="avatar">AH</div>
+    </header>
+    <div class="app-main">
+      <div class="page">
+        <div class="page-head">
+          <div><h2>System Config</h2><div class="page-desc">Status, the selector and the action stay inline — the explanation sits behind the <strong>?</strong> beside each section. Model Configurations now lives in the same <em>System</em> sidebar group.</div></div>
+        </div>
+
+        <div class="grid2" style="margin-bottom:18px">
+          <div class="card" style="margin:0">
+            <div class="card-hd"><h3>Sidebar — System group</h3><span class="chip gray">Order</span></div>
+            <div class="card-bd">
+              <div class="nav-demo">
+                <div class="group">System</div>
+                <div class="item">📊 Observability</div>
+                <div class="item">🔐 Permissions</div>
+                <div class="item on">🧩 Model Configs</div>
+                <div class="item">⚙️ System Config</div>
+                <div class="item">🧠 Decision Model Providers</div>
+              </div>
+              <p class="hint">Model Configurations was moved into the System group; its route (<span class="mono-sm">/agents/model-configs</span>) is unchanged, so bookmarks keep working.</p>
+            </div>
+          </div>
+          <div class="card" style="margin:0">
+            <div class="card-hd"><h3>Prototype control — catalogue</h3><span class="chip gray">Demo</span></div>
+            <div class="card-bd">
+              <div class="seg" id="cfg-seg">
+                <button data-s="available" onclick="go('config',{state:'available'})">Models available</button>
+                <button data-s="none" onclick="go('config',{state:'none'})">No model configurations</button>
+              </div>
+              <p class="pc-note">With no model configuration in the workspace, every section replaces its selector with the reason and a <strong>Manage model configurations</strong> action. Blocking warnings stay inline; only explanations hide behind <span class="mono-sm">?</span>.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="cfg-sections"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════ 4 · DASHBOARD TOKEN-HEALTH ISOLATION ══════════════ -->
+  <section class="screen" id="s-tokens">
+    <header class="appbar">
+      <div class="logo-sm">⚡</div><span class="app-name">Parthenon</span>
+      <span class="crumb">Dashboard · session health</span>
+      <span class="spacer"></span><span class="chip blue" id="tk-ws-chip">Acme Corp</span>
+      <div class="avatar">PR</div>
+    </header>
+    <div class="app-main">
+      <div class="page">
+        <div class="page-head">
+          <div><h2>Dashboard — MCP session token health</h2><div class="page-desc">Session health is resolved through the tenant-scoped parent server, so one workspace never sees another workspace's credentials.</div></div>
+        </div>
+
+        <div class="pc">
+          <div class="pc-label">Prototype control — signed-in workspace</div>
+          <div class="seg" id="tk-seg">
+            <button data-s="acme" onclick="go('tokens',{state:'acme'})">Acme Corp (no MCP servers)</button>
+            <button data-s="globex" onclick="go('tokens',{state:'globex'})">Globex Industries (own sessions)</button>
+          </div>
+          <p class="pc-note">Globex has one expired and one expiring MCP session. Acme has none — and must show none, even though the same deployment holds Globex's sessions.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-hd">
+            <div><h3>MCP session token health</h3><div class="card-sub" id="tk-sub">Scoped to the signed-in workspace</div></div>
+            <span class="chip" id="tk-chip">0 items</span>
+          </div>
+          <div id="tk-body"></div>
+          <div class="card-ft"><span>Rows are constrained by the workspace-scoped parent server — never by a client-side filter.</span><span>Identity token health is a separate category.</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* ═══════════════ state ═══════════════ */
+var current = { screen: 'signin', state: 'branded' };
+var qs = function (s, r) { return (r || document).querySelector(s); };
+var qsa = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+
+function toast(msg) {
+  var el = qs('#toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(function () { el.classList.remove('show'); }, 3000);
+}
+
+/* ═══════════════ shared `?` help popover ═══════════════ */
+var helpEl = null;
+function closeHelp() {
+  if (helpEl) { helpEl.parentNode.removeChild(helpEl); helpEl = null; }
+  qsa('[data-help-open]').forEach(function (b) { b.removeAttribute('data-help-open'); });
+}
+function helpPop(btn, title, html) {
+  var was = btn.getAttribute('data-help-open') === '1';
+  closeHelp(); if (was) return;
+  btn.setAttribute('data-help-open', '1');
+  var pop = document.createElement('div');
+  pop.className = 'help-pop'; pop.setAttribute('role', 'dialog');
+  pop.innerHTML = '<h5>' + title + '</h5>' + html;
+  document.body.appendChild(pop); helpEl = pop;
+  var r = btn.getBoundingClientRect(), w = 420;
+  pop.style.left = Math.min(Math.max(12, r.right - w), window.innerWidth - w - 12) + 'px';
+  pop.style.top = (r.bottom + 8) + 'px';
+  requestAnimationFrame(function () {
+    if (r.bottom + 8 + pop.offsetHeight > window.innerHeight - 12) pop.style.top = Math.max(12, r.top - pop.offsetHeight - 8) + 'px';
+  });
+}
+document.addEventListener('click', function (e) {
+  if (!helpEl) return;
+  if (helpEl.contains(e.target)) return;
+  if (e.target.closest && e.target.closest('[data-help-open]')) return;
+  closeHelp();
+}, true);
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeHelp(); });
+window.addEventListener('scroll', function () { if (helpEl) closeHelp(); }, true);
+
+/* ═══════════════ navigation ═══════════════ */
+function go(screen, opts) {
+  opts = opts || {};
+  current = { screen: screen, state: opts.state || null };
+  qsa('.screen').forEach(function (s) { s.classList.toggle('active', s.id === 's-' + screen); });
+  qsa('.rail-item').forEach(function (b) {
+    var on = b.getAttribute('data-screen') === screen && b.getAttribute('data-state') === current.state;
+    b.classList.toggle('active', on);
+  });
+  if (screen === 'signin') renderSignin(current.state || 'branded');
+  if (screen === 'verify') renderVerify(current.state || 'check');
+  if (screen === 'config') renderConfig(current.state || 'available');
+  if (screen === 'tokens') renderTokens(current.state || 'acme');
+  window.scrollTo(0, 0);
+}
+
+/* ═══════════════ 1 · sign-in surfaces ═══════════════ */
+var ACCOUNTS = [
+  { name: 'Acme Corp', slug: 'acme', role: 'Workspace admin', def: true },
+  { name: 'Globex Industries', slug: 'globex', role: 'Member', def: false }
+];
+var layout = function (inner) { return inner; };
+
+var SIGNIN = {
+  branded: function () {
+    return '<div class="ws-pill"><span class="dot"></span><strong>Acme Corp</strong><span class="addr">/acme/login</span></div>'
+      + '<h2>Sign in to Acme Corp</h2><p class="auth-sub">Parthenon · Enterprise AI Harness Platform</p>'
+      + '<div style="margin-top:14px"><div class="field"><label>Email</label><input class="input" value="priya.raman@northwind.example"></div>'
+      + '<div class="field"><label>Password</label><input class="input" type="password" value="password123"></div></div>'
+      + '<button class="btn primary block" onclick="toast(\'Signed in to Acme Corp — one session, one workspace.\')">Sign in to Acme Corp</button>'
+      + '<p class="hint">The workspace <strong>name</strong> is shown, not only the address: <span class="mono-sm">/acme/login</span> is a link an administrator can share.</p>'
+      + '<div class="row" style="margin-top:14px"><button class="btn outlined sm" onclick="go(\'signin\',{state:\'find\'})">Use a different workspace</button>'
+      + '<button class="btn outlined sm" onclick="go(\'signin\',{state:\'blocked\'})">Unverified account →</button></div>';
+  },
+  plain: function () {
+    return '<h2>Parthenon</h2><p class="auth-sub">Sign in with your workspace account</p>'
+      + '<div style="margin-top:14px"><div class="field"><label>Email</label><input class="input" value="priya.raman@northwind.example"></div>'
+      + '<div class="field"><label>Password</label><input class="input" type="password" value="password123"></div></div>'
+      + '<button class="btn primary block" onclick="go(\'signin\',{state:\'chooser\'})">Sign in</button>'
+      + '<div class="auth-alt"><strong>Remembered workspace: Acme Corp</strong> — highlighted like an account alias. Signing in without an address still reaches it; an account with several workspaces chooses after the password.</div>'
+      + '<div class="row" style="margin-top:14px"><button class="btn outlined sm" onclick="go(\'signin\',{state:\'find\'})">Sign in to a specific workspace</button>'
+      + '<button class="btn outlined sm" onclick="go(\'signin\',{state:\'chooser\'})">Multi-workspace account →</button></div>'
+      + '<p class="hint" style="margin-top:12px">Forgot the workspace? Sign in without an address — one workspace opens directly, several are offered after the credentials.</p>';
+  },
+  find: function () {
+    return '<h2>Find your workspace</h2><p class="auth-sub">Enter your workspace address to sign in.</p>'
+      + '<div class="field" style="margin-top:14px"><label>Workspace address</label>'
+      + '<div style="display:flex"><span style="padding:9px 10px;background:#F1F5F9;border:1px solid var(--border);border-right:0;border-radius:4px 0 0 4px;font-family:monospace;font-size:13px;color:var(--text-secondary)">https://</span>'
+      + '<input class="input" value="ghost" style="border-radius:0;font-family:monospace">'
+      + '<span style="padding:9px 10px;background:#F1F5F9;border:1px solid var(--border);border-left:0;border-radius:0 4px 4px 0;font-family:monospace;font-size:13px;color:var(--text-secondary)">.parthenon.app</span></div>'
+      + '<p class="hint">Looking up workspace “ghost” from this address</p></div>'
+      + '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin:4px 0 12px"><input type="checkbox" checked style="accent-color:var(--primary)"> Remember this workspace</label>'
+      + '<button class="btn primary block" onclick="go(\'signin\',{state:\'recovery\'})">Continue</button>'
+      + '<div class="row" style="margin-top:12px"><button class="btn outlined sm" onclick="go(\'signin\',{state:\'branded\'})">acme (exists)</button>'
+      + '<button class="btn ghost sm" onclick="go(\'signin\',{state:\'plain\'})">Back to sign in</button></div>';
+  },
+  recovery: function () {
+    return '<h2>Workspace not found</h2>'
+      + '<div class="alert error" style="margin-top:12px"><span class="ai">!</span><div><span class="at">We couldn\'t find a workspace at “/ghost”</span>Check the address, or sign in to your account and choose a workspace.</div></div>'
+      + '<div class="alert warn"><span class="ai">!</span><div><span class="at">Suspended workspaces look different</span>“/globex” can\'t be signed in to right now (suspended). No password form is ever offered for a workspace that cannot be entered.</div></div>'
+      + '<button class="btn outlined block" onclick="go(\'signin\',{state:\'plain\'})">Sign in elsewhere</button>'
+      + '<p class="hint">Nothing beyond the public discovery surface is revealed for an unknown address.</p>';
+  },
+  chooser: function () {
+    return '<h2>Choose a workspace</h2>'
+      + '<p class="auth-sub">Your account belongs to more than one workspace. Choose the one you want to enter — one session is bound to one workspace.</p>'
+      + '<div style="margin-top:14px;border:1px solid var(--border);border-radius:8px;overflow:hidden">'
+      + ACCOUNTS.map(function (a, i) {
+          return '<button style="display:block;width:100%;text-align:left;background:#fff;border:0;border-bottom:' + (i === ACCOUNTS.length - 1 ? '0' : '1px solid var(--border)') + ';padding:12px 14px" onclick="toast(\'Signed in to ' + a.name + '\')">'
+            + '<strong style="font-size:13.5px">' + a.name + (a.def ? ' <span class="chip blue" style="margin-left:6px">Default</span>' : '') + '</strong>'
+            + '<div class="hint" style="margin:0">' + a.role + ' · /' + a.slug + '</div></button>';
+        }).join('')
+      + '</div>'
+      + '<button class="btn outlined block" style="margin-top:12px" onclick="go(\'signin\',{state:\'plain\'})">Back to sign in</button>'
+      + '<p class="hint">The chooser holds a short-lived, single-purpose selection credential — never the password and never an API bearer token. If it expires, the user returns to sign-in.</p>';
+  },
+  blocked: function () {
+    return '<div class="alert warn"><span class="ai">!</span><div><span class="at">Email not verified — sign-in is locked</span>Your password is correct, but this account can\'t sign in until priya.raman@northwind.example is verified.</div></div>'
+      + '<div class="alert info"><span class="ai">i</span><div><span class="at">This isn\'t a wrong password</span>The password was accepted. Only the address confirmation is missing — no session and no workspace access is granted until it is completed.</div></div>'
+      + '<div style="font-weight:600;font-size:13px;margin:12px 0 6px">What to do</div>'
+      + '<ol style="margin:0 0 14px 18px;font-size:12.5px;line-height:1.8;color:var(--text-secondary)">'
+      + '<li>Open the verification email and follow the link.</li><li>Check spam, then request a new message.</li><li>The link works once and expires in 24 hours.</li></ol>'
+      + '<button class="btn primary block" onclick="toast(\'Verification requested — the link works once and expires in 24 hours.\')">Resend verification email</button>'
+      + '<div class="row" style="margin-top:12px"><button class="btn outlined sm" onclick="go(\'verify\',{state:\'check\'})">Check-email screen →</button>'
+      + '<button class="btn ghost sm" onclick="go(\'signin\',{state:\'plain\'})">Back to sign in</button></div>';
+  }
+};
+function renderSignin(state) {
+  qs('#signin-body').innerHTML = layout(SIGNIN[state] ? SIGNIN[state]() : SIGNIN.branded());
+}
+
+/* ═══════════════ 2 · verification carries the workspace ═══════════════ */
+var VERIFY = {
+  check: function () {
+    return '<h2>Check your email</h2>'
+      + '<p class="auth-sub">Your workspace was created, but you\'re not signed in. Sign-in is locked until priya.raman@northwind.example is verified.</p>'
+      + '<div class="alert success" style="margin-top:14px"><span class="ai">✓</span><div><span class="at">Verification email sent</span>Sent to priya.raman@northwind.example just now. It names <strong>Acme Corp</strong> and works once.</div></div>'
+      + '<ul style="list-style:none;margin:14px 0 0;padding:0;font-size:12.5px;line-height:1.6">'
+      + '<li style="padding:7px 0;border-top:1px solid var(--border)"><strong>Workspace created</strong><div class="muted">Acme Corp is reserved but cannot be used until verification.</div></li>'
+      + '<li style="padding:7px 0;border-top:1px solid var(--border)"><strong>Sign-in locked</strong><div class="muted">A correct password is refused with an “email not verified” message until the link is opened.</div></li>'
+      + '<li style="padding:7px 0;border-top:1px solid var(--border)"><strong>Link carries the workspace</strong><div class="muted">The email names Acme Corp and the link targets <span class="mono-sm">/verify-email?token=…&amp;workspace=acme</span>. Older links without it still work.</div></li>'
+      + '</ul>'
+      + '<button class="btn outlined block" style="margin-top:12px" onclick="toast(\'Resend is throttled — try again in 60s.\')">Resend verification email</button>'
+      + '<div class="row" style="margin-top:12px"><button class="btn outlined sm" onclick="go(\'verify\',{state:\'verified\'})">Open the link →</button>'
+      + '<button class="btn ghost sm" onclick="go(\'signin\',{state:\'plain\'})">Back to sign in</button></div>';
+  },
+  verified: function () {
+    return '<div class="alert success"><span class="ai">✓</span><div><span class="at">Your email address is verified</span>Your address is confirmed. You can now sign in and use your workspace.</div></div>'
+      + '<div class="ws-pill"><span class="dot"></span><strong>Acme Corp</strong><span class="addr">/acme/login</span></div>'
+      + '<button class="btn primary block" onclick="go(\'signin\',{state:\'branded\'})">Continue to workspace sign-in</button>'
+      + '<p class="hint">The landing page shows the workspace and continues to <em>that workspace\'s</em> login. Confirmation issues no session.</p>'
+      + '<div class="row" style="margin-top:12px"><button class="btn outlined sm" onclick="toast(\'Re-opening a spent link reports “already verified” with no further effect.\')">Re-open this link</button>'
+      + '<button class="btn ghost sm" onclick="go(\'signin\',{state:\'plain\'})">Back to sign in</button></div>';
+  },
+  expired: function () {
+    return '<div class="alert warn"><span class="ai">!</span><div><span class="at">This verification link has expired</span>Verification links expire 24 hours after they are sent. This one is past that window, so it can\'t confirm your address. Your account stays unverified until a new link is opened.</div></div>'
+      + '<button class="btn primary block" onclick="toast(\'New verification email requested.\')">Request a new verification email</button>'
+      + '<div class="row" style="margin-top:12px"><button class="btn outlined sm" onclick="go(\'signin\',{state:\'blocked\'})">Sign-in refusal →</button>'
+      + '<button class="btn ghost sm" onclick="go(\'signin\',{state:\'plain\'})">Back to sign in</button></div>';
+  }
+};
+function renderVerify(state) {
+  qs('#verify-body').innerHTML = (VERIFY[state] || VERIFY.check)();
+}
+
+/* ═══════════════ 3 · System Config — concise + `?` ═══════════════ */
+var SECTIONS = [
+  {
+    id: 'optimizer', title: 'Optimizer Model', chip: 'Applies to this workspace only',
+    reminder: 'No usable optimizer model is configured for this workspace. Optimization conversations cannot start until you select one — or set the plan authoring model they inherit from.',
+    noOptions: 'No model configurations available in this workspace. Add a model configuration first.',
+    options: ['Inherit the plan authoring model', 'gpt-4.1 (OpenAI Production)', 'claude-sonnet-4 (Anthropic Primary)'],
+    selected: 0,
+    state: 'Inheriting “gpt-4.1” from the plan authoring model.',
+    help: '<p>The model that powers the optimization-mode conversation — the chat that refines an optimized plan for one agent type. That conversation runs as the agent itself, with the agent\'s own identity and permissions; this is not a runtime model and it never changes how an agent runs.</p>'
+      + '<p><strong>What this model is used for:</strong></p><ul><li>The optimization conversation: every optimization-mode conversation in this workspace uses this model.</li><li>Defaults to your plan authoring model: leave it unset and optimization uses this workspace\'s authoring model — one editor, no second setting to keep in sync.</li><li>Workspace boundary: changing it affects subsequent optimization in this workspace only.</li></ul>'
+      + '<p>Only models enabled in this workspace\'s approved catalogue can be chosen. No substitution: when the chosen model is unavailable, optimization reports it and stops — it never silently falls back.</p>'
+  },
+  {
+    id: 'authoring', title: 'Plan &amp; Workflow Authoring Model', chip: 'Configured',
+    reminder: 'No authoring model is configured for this workspace. Plan and workflow generation (including the Optimize action) is unavailable until you select one.',
+    noOptions: 'No model configurations available in this workspace. Add a model configuration first.',
+    options: ['Not configured', 'gpt-4.1 (OpenAI Production)', 'claude-sonnet-4 (Anthropic Primary)'],
+    selected: 1,
+    state: 'Options are limited to this workspace\'s enabled model configurations.',
+    help: '<p>One model per workspace authors plans and workflows. The choice applies to the current workspace only — other workspaces keep their own selection.</p>'
+      + '<p><strong>This model is used for:</strong></p><ul><li>Skill and SOP workflow generation</li><li>Implementation-plan generation</li><li>Optimization-plan generation</li></ul>'
+      + '<p>Recommendation: choose a larger, higher-end model for the best plan quality. This is advisory — any enabled model can be saved — and it does not change the model your agents run on.</p>'
+  },
+  {
+    id: 'assistant', title: 'Control Center Assistant Model', chip: 'Per workspace',
+    reminder: '',
+    noOptions: 'No model configurations available in this workspace. Add a model configuration first.',
+    options: ['Not configured (assistant cannot converse until a model is selected)', 'gpt-4o (OpenAI Production)', 'deepseek-chat (DeepSeek)'],
+    selected: 1,
+    state: '✓ Configured — the assistant can converse in this workspace.',
+    help: '<p>Select the model used by the Control Center Assistant for your workspace. The choice is per tenant and only applies to this workspace.</p><p>With no assistant model configured, the launcher routes here and closes any open chat; the chat itself shows setup guidance and closes before navigating.</p>'
+  }
+];
+
+function sectionHTML(sec, mode) {
+  var none = mode === 'none';
+  return '<div class="card">'
+    + '<div class="card-hd"><h3>' + sec.title
+    + ' <button class="help-q" aria-label="Help" onclick="event.stopPropagation();helpPop(this,\'' + sec.title + '\',SECTIONS_HELP[\'' + sec.id + '\'])">?</button></h3>'
+    + '<span class="chip ' + (none ? 'yellow' : 'gray') + '">' + (none ? 'No model available' : sec.chip) + '</span></div>'
+    + '<div class="card-bd">'
+    + (sec.reminder ? '<div class="alert warn"' + (none ? '' : ' hidden') + '><span class="ai">!</span><div>' + sec.reminder + '</div></div>' : '')
+    + (none
+        ? '<p style="font-size:12.5px;color:var(--text-secondary);margin-bottom:8px">' + sec.noOptions + '</p>'
+          + '<button class="btn outlined sm" onclick="go(\'config\',{state:\'available\'})">Manage model configurations</button>'
+          + '<p class="hint">Manage model configurations opens the workspace catalogue (Model Configs, in the System group). Saving a configuration makes the selector reappear here.</p>'
+        : '<div class="row"><select class="input" style="max-width:380px">'
+          + sec.options.map(function (o, i) { return '<option' + (i === sec.selected ? ' selected' : '') + '>' + o + '</option>'; }).join('')
+          + '</select><button class="btn primary sm" onclick="toast(\'Settings saved successfully\')">Save</button></div>'
+          + '<p class="hint" style="margin-top:8px">' + sec.state + '</p>')
+    + '</div></div>';
+}
+var SECTIONS_HELP = {};
+SECTIONS.forEach(function (s) { SECTIONS_HELP[s.id] = s.help; });
+
+function renderConfig(mode) {
+  qsa('#cfg-seg button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-s') === mode); });
+  qs('#cfg-sections').innerHTML = SECTIONS.map(function (s) { return sectionHTML(s, mode); }).join('');
+}
+
+/* ═══════════════ 4 · dashboard token-health isolation ═══════════════ */
+var TOKENS = {
+  acme: { chip: 'Acme Corp', items: [] },
+  globex: {
+    chip: 'Globex Industries',
+    items: [
+      { name: 'globex-slack', server: 'Slack Tools', state: 'Expired', cls: 'red', hint: 'Re-authenticate the session before the next agent run.' },
+      { name: 'globex-github', server: 'GitHub Integration', state: 'Expiring', cls: 'yellow', hint: 'Access token expires in 2 days.' }
+    ]
+  }
+};
+function renderTokens(ws) {
+  var data = TOKENS[ws] || TOKENS.acme;
+  qsa('#tk-seg button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-s') === ws); });
+  qs('#tk-ws-chip').textContent = data.chip;
+  qs('#tk-sub').textContent = 'Scoped to ' + data.chip + ' — joined through the tenant-scoped parent server';
+  var chip = qs('#tk-chip');
+  chip.className = 'chip ' + (data.items.length ? 'yellow' : 'green');
+  chip.textContent = data.items.length + (data.items.length === 1 ? ' item' : ' items');
+  qs('#tk-body').innerHTML = data.items.length
+    ? '<table><thead><tr><th>Session</th><th>Server</th><th>State</th><th>Next step</th></tr></thead><tbody>'
+      + data.items.map(function (i) {
+          return '<tr><td><strong>' + i.name + '</strong></td><td>' + i.server + '</td>'
+            + '<td><span class="chip ' + i.cls + '">' + i.state + '</span></td><td class="muted">' + i.hint + '</td></tr>';
+        }).join('') + '</tbody></table>'
+    : '<div style="padding:26px 18px;text-align:center">'
+      + '<div style="font-size:26px;margin-bottom:4px">✅</div>'
+      + '<strong style="display:block;font-size:13.5px">No MCP sessions in this workspace</strong>'
+      + '<span style="font-size:12.5px;color:var(--text-secondary)">Another workspace on this deployment has an expired session. It is not shown here — the query is scoped to this workspace, not filtered in the browser.</span></div>';
+}
+
+/* ═══════════════ boot ═══════════════ */
+go('signin', { state: 'branded' });
+</script>
+</body>
+</html>

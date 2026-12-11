@@ -44,6 +44,28 @@ class TenantAuditEventType(str, enum.Enum):
     # Phase 6 — secret-key rotation (tenant data-key re-encryption and
     # platform-wide master-key re-wrap). Scope and counts only, no values.
     secret_rotation = "secret_rotation"
+    # Platform email integration (platform-scoped lifecycle mail sender) and
+    # account email verification. Payloads name settings and outcomes only —
+    # never a credential, fragment or length.
+    platform_email_integration_created = "platform_email_integration_created"
+    platform_email_integration_updated = "platform_email_integration_updated"
+    platform_email_integration_tested = "platform_email_integration_tested"
+    platform_email_integration_disabled = "platform_email_integration_disabled"
+    platform_email_integration_removed = "platform_email_integration_removed"
+    platform_email_verification_requested = "platform_email_verification_requested"
+    platform_email_verification_completed = "platform_email_verification_completed"
+    # Password lifecycle (platform-user-password-reset).  All four carry
+    # ``is_security_relevant = true``; payloads name outcomes and the request
+    # source only — never the token, digest or link.
+    password_reset_requested = "password_reset_requested"
+    password_reset_completed = "password_reset_completed"
+    password_reset_failed = "password_reset_failed"
+    password_changed = "password_changed"
+    # Workspace sign-in (workspace-signin-and-config-clarity): a password
+    # sign-in resolved a workspace (directly or through the chooser).  The
+    # detail names the phase and the workspace count only — never credentials,
+    # passwords or workspace names.
+    workspace_sign_in = "workspace_sign_in"
 
 
 class TenantAuditActorType(str, enum.Enum):

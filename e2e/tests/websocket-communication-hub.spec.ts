@@ -48,7 +48,8 @@ test.describe('WebSocket Communication Hub Integration', () => {
   test('Frontend connects to Communication Hub for conversational agent', async ({ page }) => {
     // Navigate to agents page
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('body')).toBeVisible()
 
     // Mock the conversations API response (from Control Center)
     await page.route('**/api/v1/conversations', async (route) => {
@@ -160,7 +161,8 @@ test.describe('WebSocket Real Backend Integration', () => {
 
     // Navigate to agents page
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('body')).toBeVisible()
 
     // Look for conversational agent
     const conversationalAgent = page.locator('[data-testid*="agent-card"]').first()

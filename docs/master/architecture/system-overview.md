@@ -11,44 +11,14 @@ Four rules hold for every diagram and flow in this folder. They are not negotiab
 
 ## Secret Protection at Rest
 
-The rules above extend to stored credentials. The platform holds two credential classes: **one-way hashed values** that are never recoverable (API keys, invitation tokens, passwords) and **reversibly protected secrets** that a component must replay on an outbound call (provider API keys, MCP OAuth client secrets, identity tokens, notification credentials, decision-vendor keys). Reversible secrets are never stored in plaintext:
+The rules above extend to stored credentials. Values a component must replay on an outbound call (provider keys, MCP client secrets, identity tokens, notification credentials, decision-vendor keys, the platform email credential) are stored only as **tenant- and record-bound envelopes** — one family binds to **platform scope** instead, because it belongs to no tenant; values that never need replaying (API keys, invitation tokens, passwords) are one-way hashed and unrecoverable. Four properties hold:
 
-- **Control Center is the sole crypto holder** — it owns the key service, unwraps the calling tenant's data key, and performs every encrypt/decrypt. Agent Runtime and Communication Hub hold no key, no key fragment, and no data key, and never decrypt.
-- **The root key lives outside the database** — the operator-held key-encryption key is loaded and validated at startup; only *wrapped* per-tenant data keys are persisted. A database copy or backup without that key yields nothing decryptable.
-- **Every value is tenant- and record-bound** — an envelope carries format version, tenant, and key generation, and its authenticated binding names the owning tenant, location, and record, so ciphertext cannot be replayed into another tenant, field, or record.
-- **Rotation is routine** — re-wrapping tenant keys moves no data; re-encrypting one tenant's envelopes is batched and resumable; neither blocks normal traffic, and legacy-format rows stay readable until upgraded on read/write.
-- **Startup refuses an unsafe key** — a missing, placeholder, or weak root key fails startup in production (an explicit warning elsewhere); there is no degraded mode and no fallback to plaintext storage.
-- **Loss of the key is unrecoverable by design** — protection audit enumerates secret-bearing locations and reports counts and classifications only, never a value.
+- **Control Center is the sole crypto holder** — it owns the key service and performs every encrypt/decrypt. Agent Runtime and Communication Hub hold no key, no key fragment, and no data key, and never decrypt.
+- **The root key lives outside the database** — only *wrapped* per-tenant data keys are persisted, so a database copy or backup without the operator-held key yields nothing decryptable; a missing, placeholder, or weak key refuses startup in production, with no degraded mode and no plaintext fallback.
+- **Every value is bound to its tenant, location and record** — ciphertext cannot be replayed into another tenant, field, or record, and loss of the key is unrecoverable by design. An envelope's scope may be **platform** rather than tenant: it is then bound to the platform settings record that owns it, with no tenant and no tenant parent.
+- **Rotation is routine and responses never echo values** — re-wrapping and re-encrypting are resumable and non-blocking, legacy rows stay readable until upgraded, API responses return configured indicators, and omitting a secret on update preserves it.
 
-```mermaid
-flowchart TB
-    KEK["Operator-held root key<br/>outside the database"]
-    subgraph CC["Control Center — sole crypto holder"]
-        KS["Key & envelope service<br/>unwrap · encrypt · decrypt"]
-        TKS[("Tenant key store<br/>wrapped data keys only")]
-        ROT["Rotation & backfill"]
-        AUD["Protection audit"]
-        API["API responses<br/>configured indicators only"]
-        CCAPI["CC internal API<br/>tenant-scoped callers"]
-    end
-    SEC[("Secret-bearing tables<br/>envelopes only")]
-    AR["Agent Runtime<br/>no keys"]
-    CH["Communication Hub<br/>no keys"]
-    TGT["External systems<br/>MCP · model · IdP · channels"]
-
-    KEK -->|"validated · loaded at startup"| KS
-    KS <-->|"wrap / unwrap"| TKS
-    ROT -->|"re-wrap · re-encrypt"| KS
-    AUD -->|"classify in place"| SEC
-    KS <-->|"envelope read / write"| SEC
-    SEC -->|"configured indicator only"| API
-    CCAPI -->|"decrypt for one call"| KS
-    KS -->|"resolved credential"| TGT
-    AR -->|"tool call · no credential"| CH
-    CH -->|"signed internal call"| CCAPI
-```
-
-See [Secret Protection & Key Custody](security/secret-protection.md).
+See [Secret Protection & Key Custody](security/secret-protection.md) for the envelope and binding guarantees, key lifecycle, failure boundaries, and the protection audit.
 
 ## Infrastructure & Configuration
 
@@ -73,6 +43,8 @@ flowchart TB
 ### Runtime Startup Validation & Configuration Resolution
 
 At startup, each service validates that external infrastructure is reachable. Configuration is resolved in priority order: environment variables (primary), YAML config files (fallback), and built-in defaults (last resort). On startup, every service logs which source was used for each infrastructure connection.
+
+The **platform email integration** is an outbound dependency, not a startup-blocking one: it is operator-configured in platform settings and is required for self-serve onboarding and password-lifecycle mail. Its absence never prevents Control Center from starting, never affects federated sign-in, and degrades only the email-dependent account steps — visibly and honestly. It adds no service, no endpoint and no trust path.
 
 ```mermaid
 flowchart TB
@@ -137,7 +109,7 @@ back to the authoring model when unset — never the agent's runtime model.
 Reference-transcript replay is the default verification, and a live
 verification is one explicitly approved script run under the agent's own
 identity, consumed once. In test environments the LLM Mock Layer
-(`LLM_MOCK_MODE`) serves deterministic model responses so runs complete with
+serves deterministic model responses so runs complete with
 zero LLM API usage.
 
 ```mermaid
@@ -263,7 +235,7 @@ flowchart LR
 
 ## Multi-Tenancy
 
-One shared deployment serves many organizations (tenants) with hard logical isolation. A **tenancy platform switch** (default OFF) gates all tenant features; when off, the deployment resolves to the **root tenant** (workspace `root`) — a one-tenant world that preserves legacy behavior. The root tenant hosts platform staff and holds the migrated legacy global roles; it is a tenant like any other, not a separate plane. Tenant context is established once per request from a verified source (tenant address subdomain, or tenant header for API/MCP clients), enforced centrally in Control Center (the sole database gateway), and propagated read-only to Agent Runtime and Communication Hub over the existing mTLS channels as signed headers that cannot be widened. Self-serve registration creates a tenant, a platform-issued owner account, and an immutable tenant root membership atomically; license tiers (free / team / enterprise) govern quotas for users, agent types, **built-in agent identities**, and monthly executions. Each tier carries one editable default limit set, a new tenant is seeded with an explicit licence from its tier, and a tenant's effective limit is its own override falling back to the tier default — Control Center remains the single decision point, and stored tenant secrets are bound to the tenant that owns them. For the full module architecture, see [Multi-Tenancy Architecture](modules/multi-tenancy.md).
+One shared deployment serves many organizations (tenants) with hard logical isolation. A **tenancy platform switch** (default OFF) gates all tenant features; when off, the deployment resolves to the **root tenant** (workspace `root`) — a one-tenant world that preserves legacy behavior. The root tenant hosts platform staff and holds the migrated legacy global roles; it is a tenant like any other, not a separate plane. Tenant context is established once per request from a verified source (tenant address subdomain, or tenant header for API/MCP clients), enforced centrally in Control Center (the sole database gateway), and propagated read-only to Agent Runtime and Communication Hub over the existing mTLS channels as signed headers that cannot be widened. Self-serve registration is offered only while the platform email integration can send: it creates a tenant, a platform-issued owner account, and an immutable tenant root membership in one commit, issues **no session**, and leaves the account **unverified and unusable until the address is verified**. Platform lifecycle mail precedes any tenant context and never resolves a tenant. License tiers (free / team / enterprise) govern quotas for users, agent types, **built-in agent identities**, and monthly executions. Each tier carries one editable default limit set, a new tenant is seeded with an explicit licence from its tier, and a tenant's effective limit is its own override falling back to the tier default — Control Center remains the single decision point, and stored tenant secrets are bound to the tenant that owns them. For the full module architecture, see [Multi-Tenancy Architecture](modules/multi-tenancy.md).
 
 ### Strict Tenant Isolation (Cross-Cutting Property)
 
@@ -372,7 +344,7 @@ Parthenon uses a **deny-by-default** authorization model with **policy-based all
 
 ## Control Center Assistant
 
-The Control Center Assistant is a seeded, system-provided conversational agent type that performs Agents-menu management tasks (create / update / read of skills, SOPs, agent types, roles, identities, model configurations, schedules, data types, and MCP Hub connections) from natural language. It is an ordinary agent: it runs in Agent Runtime and reaches management capability only as MCP tools on a dedicated per-tenant Control Center entity, authenticated by the *user's* OAuth token, so its permission scope is the user's own scope. Every write is previewed and approved by the operator first, and deletion is not registered as a tool. Conversational management reaches **full parity with the web UI edit surface**: routing carries the complete field set each resource family accepts, payloads are validated with structured, actionable errors the agent can self-correct from, and per-tool permission parity is unchanged. The overall service topology is unchanged — no new service is introduced.
+The Control Center Assistant is a seeded, system-provided conversational agent type that performs management tasks from natural language across the **Agents, Integrations, System and Tenant Admin** families — create / update / read of skills, SOPs, agent types, roles, identities, model configurations, schedules, data types, MCP Hub servers and sessions, notification channels and recipient groups, agent clients and API keys, decision providers and model availability, system configuration, dashboard indicators, execution history, tenant settings, members and invitations, and the tenant's own identity-provider slot. It is an ordinary agent: it runs in Agent Runtime and reaches management capability only as MCP tools on a dedicated per-tenant Control Center entity, authenticated by the *user's* OAuth token, so its permission scope is the user's own scope. Every write is previewed and approved by the operator first, and deletion is not registered as a tool — the only state verb beyond create/update is a non-destructive revoke. Conversational management reaches **full parity with the web UI edit surface**: routing carries the complete field set each resource family accepts, payloads are validated with structured, actionable errors the agent can self-correct from, and per-tool permission parity is unchanged — the assistant is never looser than the REST route it mirrors. **Read-only observation families** (dashboard indicators, tool discovery, delivery logs, execution and session history) register no write verb, so no write path exists. **Credential-minting families** never carry a secret into the conversation: one-time material is delivered only by the existing web-UI reveal, which the assistant states before the write. The overall service topology is unchanged — no new service is introduced.
 
 ```mermaid
 flowchart LR
@@ -383,7 +355,7 @@ flowchart LR
     EXT["External MCP client<br/>user's own credentials"]
 
     subgraph CC["Control Center — sole database owner"]
-        MT["Management MCP tools<br/>full-field payloads"]
+        MT["Management MCP tools<br/>Agents · Integrations · System · Tenant Admin<br/>full-field payloads"]
         ACT[("Activity state ·<br/>turn resume index ·<br/>checkpoint payload")]
         DB[(PostgreSQL)]
     end
@@ -448,7 +420,51 @@ Because ownership is centralized, a paused confirmation survives a restart, fail
 
 ## Authentication Pipeline
 
-The Control Center establishes the tenant context once per request (fail-closed in multi-tenant mode), then applies a three-tier authentication pipeline — super-admin break-glass auth at the root workspace (top tier), per-tenant OIDC JWT validation (middle tier, tenant claim bound to the resolved tenant), and public path fallback (bottom tier; the public registration endpoint group is the only switch-gated exemption). Platform-issued owner accounts (email + password) authenticate independently of the per-tenant OIDC registry. For the full pipeline architecture, component responsibilities, and OIDC provider modes, see [Control Center Architecture](modules/control-center/architecture.md) and [Identity](modules/identity.md).
+The Control Center establishes the tenant context once per request (fail-closed in multi-tenant mode), then applies a three-tier authentication pipeline — super-admin break-glass auth at the root workspace (top tier), per-tenant OIDC JWT validation (middle tier, tenant claim bound to the resolved tenant), and public path fallback (bottom tier; the public registration endpoint group is the only switch-gated exemption). Platform-issued owner accounts (email + password) authenticate independently of the per-tenant OIDC registry. A successful password verification is followed by a **sign-in admission gate**: an account whose email is unverified is refused with a distinct `email_not_verified` outcome plus a resend affordance and **no session**, while federated sign-in is unaffected. Registration itself mints no session at all — it returns a verification-required result. For the full pipeline architecture, component responsibilities, and OIDC provider modes, see [Control Center Architecture](modules/control-center/architecture.md) and [Identity](modules/identity.md).
+
+## Platform Email Integration
+
+Email has **two scopes that never mix**. Tenant notification channels stay tenant-owned and resolved from the workspace in which an action happens. Beside them, the platform itself is a first-class sender for the account-lifecycle messages that are produced *before any workspace exists*: one **Platform Email Integration**, its own entity in platform settings (not a settings key), independent of the tenancy switch and cluster-wide cached.
+
+Four properties define it:
+
+- **One authoritative sender** — a singleton, so a lifecycle message's origin is never ambiguous; it is configured and test-sent by a platform administrator and stores only non-secret settings plus an operator `enabled` switch.
+- **Availability is derived, never asserted** — the integration stores objective facts (last success, last failure, last test time, failure reason) and the four states — *not configured*, *configured-not-verified*, *working*, *failing* — are computed from them together with the recorded outcomes of real attempts. There is no stored status a caller could set, so only a successful attempt can produce *working*, and unavailability degrades only email-dependent steps.
+- **It is an admission input, not just a label** — the same derived fact closes self-serve registration and clarifies the email-dependent paths, so the operator's view and the visitor's view can never disagree.
+- **Attempts are recorded without content** — a platform-scoped delivery record per attempt carries consumer, recipient, outcome, time and failure reason, and never a credential, message body, link or token.
+
+The consumer set is closed: registration verification, password reset, password-changed notice, and operator test send. All of them run in Control Center before or without tenant context, so the platform mail path **never resolves a tenant, a tenant setting, a tenant credential or a tenant channel**. Its credential is protected as a platform-scoped envelope; Control Center remains the sole crypto holder and decrypts only at send time.
+
+```mermaid
+flowchart LR
+    OP["Platform admin"]
+    VIS["Visitor · signed-in account"]
+
+    subgraph CC["Control Center — sole DB gateway · sole credential owner"]
+        EI["Platform Email Integration<br/>singleton · platform scope"]
+        GATE["Registration availability gate"]
+        ADM["Sign-in admission gate"]
+        MAIL["Platform mail dispatch<br/>no tenant resolution"]
+        REC[("Platform email delivery record")]
+    end
+
+    EP["Email provider<br/>outbound only"]
+    TEN["Tenant notification channels<br/>unchanged · separate path"]
+    FED["Federated sign-in<br/>unaffected"]
+
+    OP -->|"configure · enable · test send"| EI
+    EI --> GATE
+    GATE -->|"available"| VIS
+    VIS -->|"register · verify · resend · reset"| MAIL
+    ADM -->|"resend on unverified refusal"| MAIL
+    ADM -.->|"not gated"| FED
+    EI -->|"decrypt at send time only"| MAIL
+    MAIL -->|"one outbound message"| EP
+    MAIL --> REC
+    TEN -->|"separate"| EP
+```
+
+For the module detail — provider reuse, the availability model, the admission gates and the delivery record — see [Platform Email Integration](modules/platform-email.md) and [Identity](modules/identity.md).
 
 ## Decision Model Providers
 
@@ -503,49 +519,21 @@ flowchart LR
 
 ### Decision Contract & Plan Expiry
 
-A decision tool's returned shape is explicit and persisted. On save, Control Center's decision tool service **materialises an answer contract** — one field per question (key, type, required, options/rubric) — plus a **signature of the input data type** it consumes, and stores both with the tool. The editor previews the contract derived from the questions in the form, compares it with the saved contract, and warns when the input data type has drifted since the last save. A data type is consumed as **input only**; the legacy output reference seeds a contract for tools authored without questions and never gates readiness, execution or data-type deletion.
+A decision tool's returned shape is **explicit and persisted**: on save, Control Center materialises an **answer contract** from the tool's questions — one field per question (key, type, required, options/rubric) — plus a **signature of the input data type** it consumes. The editor previews the derived contract, warns when the input data type has drifted since the last save, and a data type is consumed as **input only**.
 
-Because a decision tool is part of what an agent composes, creating, editing or deleting one — and editing a data type a decision tool consumes — **expires the authored plans of every agent that reaches it** (direct skill binding, role grant, or SOP step). Expiry reuses the existing plan-staleness mechanism: a stale implementation plan, optimized plan and compiled scripts stop being served, and regeneration stays explicit. The contract is descriptive — provider answers are not re-validated against it at execution time.
+Because a decision tool is part of what an agent composes, creating, editing or deleting one — and editing a data type it consumes — **expires the authored plans of every agent that reaches it** (direct skill binding, role grant, or SOP step). Expiry reuses the existing plan-staleness mechanism: stale plans and compiled scripts stop being served, and regeneration stays explicit. The contract is descriptive — provider answers are not re-validated against it at execution time.
 
-```mermaid
-flowchart LR
-    AU["Author edits decision tool"] --> DTS["Decision tool service<br/>materialise contract · input signature"]
-    DTS --> STORE[("Persisted contract<br/>+ input signature")]
-    DTS --> DRIFT["Input drift check<br/>warn · re-save clears"]
-    DTS --> FAN["Plan-expiry fan-out<br/>agents via skill · role · SOP step"]
-    DTC["Referenced data type edit"] --> FAN
-    FAN --> STAMP["Stamp authored plans stale<br/>(Control Center)"]
-    STAMP --> SERVE["Serving refuses stale plan<br/>model-driven path · no auto-regeneration"]
-```
-
-For the module detail see [Decision Tools Architecture](modules/decision-tools/architecture.md).
+See [Decision Tools Architecture](modules/decision-tools/architecture.md#output-contract-input-signature--plan-expiry) for the contract, drift and fan-out detail.
 
 ## Token Expiry Alerting
 
-Control Center owns token expiry state end to end via the **Token Health Service** — the sole DB reader of token metadata — classifying agent identity and MCP session **refresh tokens** as `expired` / `expiring-within-7-days` / `healthy`. Access-token expiry is not an alert state while the refresh token remains valid (access tokens renew automatically); entities with no refresh token fall back to access-token expiry, and MCP `requires_reauth` always maps to `expired`. A **preflight gate** in the Communication Hub Agent Gateway validates every refresh-token credential an execution (including subagents) will use before it starts: expired refresh tokens **block** (422, re-auth message), expiring-soon **warns** without blocking. The dashboard shows token health cards, and the topology view is enriched client-side with warning/error badges via the dashboard token-health endpoint. Agents never receive tokens; the Gateway Lifecycle Handler in Control Center is unchanged.
+Control Center owns token expiry state end to end via the **Token Health Service** — the sole reader of token metadata — classifying agent identity and MCP session **refresh tokens** as expired, expiring-within-7-days, or healthy. Access-token expiry is not an alert state while the refresh token remains valid (access tokens renew automatically), entities with no refresh token fall back to access-token expiry, and an MCP session that needs re-authentication always maps to expired. A **preflight gate** in the Communication Hub Agent Gateway validates every refresh-token credential an execution (including subagents) will use before it starts: an expired refresh token **blocks** with a re-authentication message, expiring-soon **warns** without blocking. The dashboard shows token health cards and topology badges; agents never receive tokens, and built-in identities — which hold no token — are never classified.
 
-```mermaid
-flowchart LR
-    subgraph CC["Control Center (sole DB reader)"]
-        THS[Token Health Service]
-        DB[(Platform DB)]
-    end
-    CH[Communication Hub<br/>Agent Gateway preflight]
-    AR[Agent Runtime]
-    FE[Dashboard + Topology<br/>health cards and badges]
-
-    THS --> DB
-    CH -->|preflight check| THS
-    CH -->|proceed / warn| AR
-    FE -->|token health API| THS
-    THS -.->|expiry classification| CH
-```
-
-See [Token Refresh Service](modules/token-refresh.md), [Communication Hub Architecture](modules/communication-hub/architecture.md), and [Dashboard](modules/dashboard.md).
+See [Token Refresh Service](modules/token-refresh.md) for classification rules, the re-authentication flow, and preflight behaviour.
 
 ## Key Responsibilities
 
-- **Control Center** — Central authority for configuration, authentication, tenant resolution and enforcement (sole database gateway, including tenant-scoped queries and quota usage counting, and tier-default licence resolution), per-tenant OIDC provider registry, permission resolution, certificate authority, API key management, **credential vault and key custody** (sole crypto holder: tenant- and record-bound envelopes, key rotation, protection audit, startup refusal of an unsafe root key), agent data type registry, agent outputs, **the agent I/O contract** (one registry data type as input and/or output contract, the sole origin of contract resolution, input validation before dispatch and output validation at completion, and persistence of the result envelope), the Software 3.0 **script registry** (lifecycle, lineage, serving of validated compositions to Agent Runtime), and scheduling. Owns the **conversational turn**: the persisted, authoritative activity state (with a terminal resolver that closes stale or unresumable work) and the durable **turn resume index plus checkpoint payload store** that make a paused turn answerable on any instance after a restart. Resolves the workspace **authoring model** and the **optimizer model** (tenant-scoped, optimizer falling back to the authoring model), enforces the Optimize gate, marks a plan `requires_fix` on fallback, and keeps the single-use audit ledger behind approved live optimization tests. Hosts the per-tenant **Control Center MCP entity** and its management MCP tools, which power the conversational assistant strictly within the signed-in user's permission scope at full web-UI field parity. Validates infrastructure dependencies at startup and fails fast. It is the **only signing origin** for internal tenant headers and the only issuer of new tenant bindings on internal calls.
+- **Control Center** — Central authority for configuration, authentication, tenant resolution and enforcement (sole database gateway, including tenant-scoped queries and quota usage counting, and tier-default licence resolution), per-tenant OIDC provider registry, permission resolution, certificate authority, API key management, **credential vault and key custody** (sole crypto holder: tenant- and record-bound envelopes, key rotation, protection audit, startup refusal of an unsafe root key), agent data type registry, agent outputs, **the agent I/O contract** (one registry data type as input and/or output contract, the sole origin of contract resolution, input validation before dispatch and output validation at completion, and persistence of the result envelope), the Software 3.0 **script registry** (lifecycle, lineage, serving of validated compositions to Agent Runtime), and scheduling. Owns the **conversational turn**: the persisted, authoritative activity state (with a terminal resolver that closes stale or unresumable work) and the durable **turn resume index plus checkpoint payload store** that make a paused turn answerable on any instance after a restart. Resolves the workspace **authoring model** and the **optimizer model** (tenant-scoped, optimizer falling back to the authoring model), enforces the Optimize gate, marks a plan `requires_fix` on fallback, and keeps the single-use audit ledger behind approved live optimization tests. Hosts the per-tenant **Control Center MCP entity** and its management MCP tools, which power the conversational assistant strictly within the signed-in user's permission scope at full web-UI parity across the Agents, Integrations, System and Tenant Admin families. Owns the **platform email integration** (its platform-scoped credential, the platform mail path for registration verification and password lifecycle mail, the platform email delivery record) and the two admission gates it drives — registration availability and sign-in email verification. Validates infrastructure dependencies at startup and fails fast. It is the **only signing origin** for internal tenant headers and the only issuer of new tenant bindings on internal calls.
 - **Agent Runtime** — Deep agent execution via LangChain with tool call orchestration through Communication Hub. Executes workflows **script-first with unconditional LLM fallback**: a fresh, sandbox-validated optimized composition runs as a sandboxed script; any sandbox violation or resource-cap breach falls back to the LLM path with a recorded reason (see [Sandboxed Scripting](modules/sandboxed-scripting.md)). Runs a dedicated **Optimize command execution** separately from normal runs (the authoring model arrives as an execution-context identifier, never credentials), and reports a fallback attributed to an optimized artifact so Control Center can mark the plan `requires_fix`. Runs the seeded conversational assistant and every conversational turn, including **optimization-mode conversations** (routed to the conversational loop regardless of the agent type's input type; replay verification by default, one approved live script run under the agent's own identity). Produces and reloads **durable paused-turn checkpoints as a courier** and claims a turn before continuing it — no datastore, no credentials, no new infrastructure dependency. Injects the inherent self-context / workflow-optimization skills into every agent without per-agent configuration. Produces the **Agent Result Envelope** on every path — LLM loop, fully-scripted run, delegated step, conversational turn, and failure — validating payloads against the read-only contract snapshot resolved at dispatch. Enforces delegation depth from the agent type's configured guardrail (the sole depth limit; no platform cap) and emits delegation status events. Executes strictly within the signed tenant context received from Control Center — the tenant is resolved once from the signed execution context (fail-closed) and applied to **all** tool, MCP, and A2A resolution and every downstream internal call during the run; scope cannot be widened, and no quota logic runs here. Agents never hold identity tokens.
 - **Communication Hub** — Message broker and agent gateway supporting parallel authentication (mTLS cert, tenant-bound API key, and the user's OAuth Bearer token for the management surface). Exposes a standard MCP protocol endpoint (SSE + Streamable HTTP) in addition to the REST skills-loading endpoint; the MCP protocol server's `tools/list` / `tools/call` are **per-tenant** — a client sees and calls only the namespaced tools its own scope permits. Runs the conversational WebSocket flow: binds the tenant from the verified token, delegates turns to Agent Runtime, keeps long turns alive with heartbeats and a turn watchdog, **projects and hydrates the authoritative activity state** owned by Control Center instead of holding status itself, and **routes interventions and resumes to any Agent Runtime instance able to load the paused turn**, collapsing duplicate responses into a single dispatch. It relays delegation hand-offs carrying the result envelope plus its declared result type without inspecting payload semantics, and gains no data access and no signing rights — it remains a forward-only receiver. Routes tool calls, agent sessions, and A2A messages strictly within the tenant context received from Control Center; cross-tenant routing is impossible.
 - **Setup Tool** — Operator-invoked CLI (outside running system) for Keycloak provisioning, certificate authority bootstrap, and database seeding. All operations are idempotent.

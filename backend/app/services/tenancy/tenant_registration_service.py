@@ -15,9 +15,16 @@ root membership) all reject with zero partial data.  The flow reuses
 point), which now stamps the first admin membership as the root — this
 service SUPERSEDES the authenticated ``register-organization`` path.
 
-Switch-gated (rejected when ``multi_tenancy_enabled = false``) and
-basically throttled (simple in-process per-IP sliding window; the
-public endpoints additionally sit behind the global slowapi limiter).
+Admission-gated **before any write**: the tenancy switch must be on, and the
+platform email integration must be configured, enabled and not derivably
+failing (the same derived fact the public registration probe reports).  A
+closed email gate refuses with one deployment-level reason and writes no
+account, tenant, membership or verification request.  Self-serve accounts are
+created ``unverified`` and no session or verification token is produced here —
+verification issuance happens after the caller commits.
+
+Basically throttled (simple in-process per-IP sliding window; the public
+endpoints additionally sit behind the global slowapi limiter).
 """
 from __future__ import annotations
 
@@ -28,7 +35,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models.platform_user import PlatformUser
+from app.db.models.platform_user import EmailStatus, PlatformUser
 from app.db.models.tenant import Tenant
 from app.db.models.tenant_audit_event import (
     TenantAuditActorType,
@@ -37,6 +44,9 @@ from app.db.models.tenant_audit_event import (
 from app.db.models.tenant_membership import (
     TenantUserMembership,
     TenantUserMembershipStatus,
+)
+from app.services.email.platform_email_availability import (
+    require_registration_email_available,
 )
 from app.services.tenancy.platform_account_auth_service import (
     hash_password,
@@ -133,6 +143,13 @@ class TenantRegistrationService:
                 status_code=403,
             )
 
+        # ── Email admission gate (same derived fact as the public probe) ──
+        # Enforced BEFORE every validation/write step, immediately after the
+        # switch gate, so a direct service call can never bypass a closed
+        # sign-up form.  A closed gate writes no account, tenant, membership or
+        # verification request.
+        await require_registration_email_available(db)
+
         # ── Field validation (no writes yet) ─────────────────────────────
         normalized_email = normalize_email(email)
         if not is_valid_email(normalized_email):
@@ -200,6 +217,10 @@ class TenantRegistrationService:
             email=normalized_email,
             display_name=normalized_email.split("@", 1)[0],
             password_credential=hash_password(password),
+            # Explicit (the model default agrees): a self-serve account is
+            # created unusable-until-verified.  No session is minted and no
+            # verification token is produced inside this transaction.
+            email_status=EmailStatus.unverified,
         )
         db.add(user)
         await db.flush()  # assigns user.id

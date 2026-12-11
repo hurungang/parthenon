@@ -21,7 +21,8 @@ test.describe('Page Consistency', () => {
       await page.goto(path);
       
       // Wait for page to render
-      await page.waitForLoadState('networkidle');
+      await page.waitForLoadState('load');
+      await expect(page.locator('#root > *').first()).toBeVisible();
       
       // Check Inter font
       const fontFamily = await page.evaluate(() => {

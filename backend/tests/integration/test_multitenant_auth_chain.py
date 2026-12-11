@@ -35,7 +35,7 @@ from __future__ import annotations
 import os
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI, Depends
@@ -259,21 +259,34 @@ class TestTokenLayer:
             ), "A's token must NOT validate in tenant B's context"
 
     async def test_platform_account_token_validates_via_tier1_hs256(
-        self, db, two_tenant_setup
+        self, db, two_tenant_setup, db_session_factory_patch
     ):
         """Tier 1b: a platform-issued account JWT (HS256, ``platform_account``
         marker, kid-default secret) validates through the tier pipeline and
-        NEVER touches the per-tenant OIDC registry."""
+        NEVER touches the per-tenant OIDC registry.
+
+        The tier also enforces the account's credential generation since
+        platform-user-password-reset, so the account row must exist (the token
+        is minted at its current generation, 0 here)."""
         import app.middleware.auth as auth_module
 
         tenant_a, _tenant_b, registry, _tag_a, _tag_b = two_tenant_setup
+        from app.db.models.platform_user import PlatformUser
         from app.services.tenancy.platform_account_auth_service import (
             create_platform_account_token,
         )
 
+        tag = uuid.uuid4().hex[:8]
+        sub = f"platform_account:{uuid.uuid4()}"
+        email = f"owner-{tag}@example.test"
+        db.add(
+            PlatformUser(sub=sub, email=email, display_name="Owner")
+        )
+        await db.commit()
+
         user = SimpleNamespace(
-            sub=f"platform_account:{uuid.uuid4()}",
-            email="owner@example.test",
+            sub=sub,
+            email=email,
             display_name="Owner",
         )
         token = create_platform_account_token(user=user, tenant=tenant_a)
@@ -295,13 +308,14 @@ class TestTokenLayer:
         assert claims["tenant_id"] == str(tenant_a.id)
 
     async def test_both_token_kinds_carry_and_bind_tenant_claim(
-        self, two_tenant_setup, db_session_factory_patch
+        self, two_tenant_setup, db, db_session_factory_patch
     ):
         """Both kinds bind the tenant claim: OIDC gets it injected from the
         validating login context; the platform token carries it natively —
         both equal to the resolved tenant slug, so the claim check admits
         them and rejects any other tenant."""
         import app.middleware.auth as auth_module
+        from app.db.models.platform_user import PlatformUser
         from app.services.tenancy.platform_account_auth_service import (
             create_platform_account_token,
         )
@@ -317,9 +331,21 @@ class TestTokenLayer:
         assert oidc_claims is not None
         assert oidc_claims["tenant"] == tenant_a.slug
 
+        # The platform tier enforces the credential generation, so the account
+        # must exist (minted at its current generation, 0 here).
+        platform_sub = f"platform_account:{uuid.uuid4()}"
+        db.add(
+            PlatformUser(
+                sub=platform_sub,
+                email=f"owner-{uuid.uuid4().hex[:8]}@example.test",
+                display_name="Owner",
+            )
+        )
+        await db.commit()
+
         platform_token = create_platform_account_token(
             user=SimpleNamespace(
-                sub=f"platform_account:{uuid.uuid4()}",
+                sub=platform_sub,
                 email="owner@example.test",
                 display_name="Owner",
             ),
@@ -818,6 +844,13 @@ class TestWsChatAuth:
         monkeypatch.setattr(
             chat, "get_oidc_client", lambda: _FakeOIDCGateway(accept=False)
         )
+        # This test is about WS tenant binding, not the credential-generation
+        # tier; the synthetic account has no DB row to compare against.
+        monkeypatch.setattr(
+            "app.services.tenancy.platform_account_auth_service."
+            "validate_platform_token_with_generation",
+            AsyncMock(return_value=True),
+        )
         with TestClient(ws_app) as client:
             with client.websocket_connect(
                 f"/ws/sessions/{uuid.uuid4()}?token={token}"
@@ -847,6 +880,11 @@ class TestWsChatAuth:
         )
         monkeypatch.setattr(
             chat, "get_oidc_client", lambda: _FakeOIDCGateway(accept=False)
+        )
+        monkeypatch.setattr(
+            "app.services.tenancy.platform_account_auth_service."
+            "validate_platform_token_with_generation",
+            AsyncMock(return_value=True),
         )
         with TestClient(ws_app) as client:
             with client.websocket_connect(
@@ -881,6 +919,11 @@ class TestWsChatAuth:
         )
         monkeypatch.setattr(
             chat, "get_oidc_client", lambda: _FakeOIDCGateway(accept=False)
+        )
+        monkeypatch.setattr(
+            "app.services.tenancy.platform_account_auth_service."
+            "validate_platform_token_with_generation",
+            AsyncMock(return_value=True),
         )
 
         import app.core.tenant_context as tenant_ctx_module

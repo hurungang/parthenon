@@ -4,6 +4,8 @@
 
 The dashboard metrics feature provides a permission-aware operational metrics overview that replaces the placeholder dashboard page. A single aggregation endpoint on the Control Center performs server-side `COUNT(*)` queries across ten data domains (seven snapshot, three time-filtered), checks the caller's permissions per domain via the existing `PermissionEngine`, and returns a consolidated `DashboardSummary` JSON response containing counts and per-card permission flags. The frontend renders ten metric cards based on this response, displaying permission-denied placeholders for inaccessible domains without any 403 errors reaching the UI. Snapshot counts are not date-dependent; time-sensitive counts are filtered by a user-defined date range that drives a React Query key change. The existing identity provider status cards are retained in a de-emphasised secondary section. The feature introduces no new database tables, no inter-service communication, and no changes to the authentication or authorization infrastructure.
 
+Two counting rules keep the snapshot honest: the **MCP servers** count excludes platform-managed entity slugs (`system`, `decision`, `cc`) so it reflects user-managed integrations, and the **token-health** cards resolve sessions through the tenant-scoped parent server so a session in another workspace can never be counted.
+
 ---
 
 ## API Endpoints
@@ -45,14 +47,16 @@ The dashboard metrics feature provides a permission-aware operational metrics ov
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `DashboardMetricsService` | class | Per-domain permission check + `COUNT(*)` aggregation service; accepts `start_time` and `end_time` datetimes; composes `DashboardSummary` | `backend/app/services/dashboard_metrics_service.py` |
+| `DashboardMetricsService` | class | Per-domain permission check + `COUNT(*)` aggregation service; accepts `start_time` and `end_time` datetimes; composes `DashboardSummary`; the MCP-server count excludes `SYSTEM_MANAGED_SERVER_SLUGS` | `backend/app/services/dashboard_metrics_service.py` |
 | `aggregate_metrics` | async method | Entry point: iterates each data domain, checks permission, executes count query, returns `DashboardSummary` | `backend/app/services/dashboard_metrics_service.py` |
+| `SYSTEM_MANAGED_SERVER_SLUGS` | constant | Built-in MCP entity slugs (`system`, `decision`, `cc`) excluded from the user-managed server count | `backend/app/db/models/mcp_hub.py` |
 
 ### Backend API
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `DashboardRouter` | APIRouter | FastAPI APIRouter exposing `GET /dashboard/summary` with optional `start_time`/`end_time` query params; extended with `GET /dashboard/token-health` | `backend/app/api/v1/dashboard.py` |
+| `_summarize_sessions` | function | Token-health session summary; joins the tenant-scoped parent server so only the current workspace's MCP sessions count | `backend/app/api/v1/dashboard.py` |
 | `router` (v1) | APIRouter | Updated to include `DashboardRouter` via `include_router()` | `backend/app/api/v1/__init__.py` |
 
 ### Backend Dependencies (Existing, Unchanged)

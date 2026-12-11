@@ -30,7 +30,7 @@
     </a>
     <div class="nav-children">
       <a class="nav-item sub-item" data-view="agent-roles" data-group="agents" href="agents.html#view-agent-roles"><span class="nav-icon">👤</span>Agent Roles</a>
-      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="agents.html#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
+      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="agent-identities.html#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
       <a class="nav-item sub-item" data-view="agents" data-group="agents" href="agents.html#view-agents"><span class="nav-icon">🤖</span>Agent Types</a>
       <a class="nav-item sub-item" data-view="agent-management-panel" data-group="agents" href="agent-panel.html#view-agent-management-panel"><span class="nav-icon">🎛️</span>Agent Management Panel</a>
       <a class="nav-item sub-item" data-view="agent-executions" data-group="agents" href="executions.html#view-agent-executions"><span class="nav-icon">▶️</span>Agent Executions</a>
@@ -80,8 +80,8 @@
     <div class="nav-children">
       <a class="nav-item sub-item" data-view="observability" data-group="system" href="system.html#view-observability"><span class="nav-icon">📊</span>Observability</a>
       <a class="nav-item sub-item" data-view="permissions" data-group="system" href="system.html#view-permissions"><span class="nav-icon">🔐</span>Permissions</a>
-      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="system.html#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
       <a class="nav-item sub-item" data-view="model-configs" data-group="system" href="system.html#view-model-configs"><span class="nav-icon">🧩</span>Model Configs</a>
+      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="system.html#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
       <a class="nav-item sub-item" data-view="decision-tools" data-group="system" href="decision.html#view-decision-tools"><span class="nav-icon">⚖️</span>Decision Tools</a>
       <a class="nav-item sub-item" data-view="sysone-providers" data-group="system" href="decision.html#view-sysone-providers"><span class="nav-icon">🧠</span>Decision Model Providers</a>
       <a class="nav-item sub-item" data-view="security-audit" data-group="system" href="system.html#view-security-audit"><span class="nav-icon">🛡️</span>Security Audit</a>
@@ -659,6 +659,59 @@ Returns: { request_id, status }</div>
   </div>
 </div>
 
+<!-- ═══════════════════════════════ VIEW: PLATFORM EMAIL INTEGRATION ═══════════════════════════════ -->
+<div id="view-platform-email" class="view">
+  <div class="view-header">
+    <div>
+      <h2>Platform Email Integration</h2>
+      <div class="view-desc">One platform-wide sender for account lifecycle mail — verification, password reset and password-changed notices. <strong>Not</strong> a tenant notification channel.</div>
+    </div>
+    <span class="chip chip-purple">Platform admin</span>
+  </div>
+
+  <!-- Prototype control: the derived availability is a function of stored facts -->
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-body" style="padding:14px 18px">
+      <div class="state-seg-label">Prototype control — derived availability</div>
+      <div class="state-seg" id="pe-seg" style="margin-bottom:6px">
+        <button data-mode="none" onclick="peNav('none')">Not configured</button>
+        <button data-mode="unverified" class="on" onclick="peNav('unverified')">Configured — not verified</button>
+        <button data-mode="working" onclick="peNav('working')">Working</button>
+        <button data-mode="failing" onclick="peNav('failing')">Failing</button>
+        <button data-mode="disabled" onclick="peNav('disabled')">Disabled (kept)</button>
+      </div>
+      <div class="text-sm text-secondary">There is no stored status. <em>Working</em> only appears after a real send succeeds, a disabled integration never claims health, and <strong>not configured</strong>, <strong>disabled</strong> and <strong>failing</strong> all close self-serve registration.</div>
+    </div>
+  </div>
+
+  <div id="pe-card"></div>
+  <div id="pe-records" class="card" style="margin-top:16px"></div>
+
+  <!-- Boundary: platform mail never touches tenant channels -->
+  <div class="card" style="margin-top:16px">
+    <div class="card-header"><h3>Tenant notification boundary</h3><span class="chip chip-gray">Independent</span></div>
+    <div class="card-body">
+      <p class="text-sm text-secondary" style="margin-bottom:12px">Tenant channels are workspace-owned notification integrations. Platform account mail uses its own sender, its own credential (encrypted under the platform scope) and its own delivery record — no channel row, no recipient group, no tenant resolution.</p>
+      <div class="table-wrap" style="border:none;box-shadow:none;margin-bottom:12px">
+        <table>
+          <thead><tr><th></th><th>Platform email</th><th>Tenant notification channel</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Scope</strong></td><td>Deployment (root)</td><td>One workspace</td></tr>
+            <tr><td><strong>Carries</strong></td><td>Verification, password reset, password-changed</td><td>Agent alerting per channel / recipient group</td></tr>
+            <tr><td><strong>Delivery record</strong></td><td>Platform delivery record (no body, link or token)</td><td>Tenant delivery log</td></tr>
+            <tr><td><strong>Availability</strong></td><td>Derived from real attempts; gates registration</td><td>Per-channel test result</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-secondary btn-sm" onclick="showView('notifications')">Open Notification Integration →</button>
+        <button class="btn btn-secondary btn-sm" onclick="showView('platform-settings')">Platform Settings →</button>
+        <button class="btn btn-secondary btn-sm" onclick="showView('check-email')">Visitor: check-email screen →</button>
+      </div>
+    </div>
+  </div>
+</div>
+
   </div><!-- /main-content -->
 </div><!-- /main-wrapper -->
 </div><!-- /app-shell -->
@@ -740,6 +793,41 @@ Returns: { request_id, status }</div>
     <div class="modal-footer">
       <button class="btn btn-secondary" onclick="closeModal('modal-notif')">Cancel</button>
       <button class="btn btn-primary">Add Channel</button>
+    </div>
+  </div>
+</div>
+
+
+<!-- PLATFORM EMAIL — edit / test / destructive dialogs -->
+<div class="modal-overlay" id="pe-edit-modal" onclick="if(event.target===this)peClose('pe-edit-modal')">
+  <div class="modal modal-lg">
+    <div class="modal-header"><h3 id="pe-edit-title">Configure platform email</h3><button class="modal-close" onclick="peClose('pe-edit-modal')">×</button></div>
+    <div class="modal-body" id="pe-edit-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="peClose('pe-edit-modal')">Cancel</button>
+      <button class="btn btn-primary" onclick="peSaveIntegration()">Save integration</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="pe-test-modal" onclick="if(event.target===this)peClose('pe-test-modal')">
+  <div class="modal">
+    <div class="modal-header"><h3>Send test email</h3><button class="modal-close" onclick="peClose('pe-test-modal')">×</button></div>
+    <div class="modal-body" id="pe-test-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="peClose('pe-test-modal')">Close</button>
+      <button class="btn btn-primary" id="pe-test-send" onclick="peSendTest()">Send test email</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="pe-destructive-modal" onclick="if(event.target===this)peClose('pe-destructive-modal')">
+  <div class="modal">
+    <div class="modal-header"><h3 id="pe-destructive-title">Disable integration</h3><button class="modal-close" onclick="peClose('pe-destructive-modal')">×</button></div>
+    <div class="modal-body" id="pe-destructive-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="peClose('pe-destructive-modal')">Cancel</button>
+      <button class="btn btn-primary" id="pe-destructive-confirm" onclick="peConfirmDestructive()">Confirm</button>
     </div>
   </div>
 </div>
@@ -1375,6 +1463,313 @@ Returns: { request_id, status }</div>
   // Init API keys on load
   akInit();
 
+})();
+</script>
+<script>
+/* ═══ Platform email integration (platform-scoped singleton) ═══
+   The card keeps the status, the derived availability and the actions inline;
+   the long explanation is behind the shared `?` (HelpPopover). Availability is
+   never stored — it is derived from recorded attempts. */
+(function(){
+  'use strict';
+  var MODE = 'unverified';
+  var DESTRUCTIVE = null;
+  var CONFIG = {
+    provider: 'SMTP relay', providerKey: 'smtp',
+    senderName: 'Parthenon', senderAddress: 'no-reply@acme.example',
+    host: 'smtp.postmarkapp.com', port: '587', username: 'parthenon',
+    tls: true, cred: true,
+    lastTest: 'Today 09:14', lastSuccess: 'Today 09:14',
+    lastFail: 'Yesterday 17:02', reason: '550 5.1.1 recipient rejected by the relay'
+  };
+  var RECORDS = {
+    unverified: [],
+    working: [
+      { t:'Today 09:14', consumer:'Test send', recipient:'ops@acme.example', outcome:'Delivered', detail:'' },
+      { t:'Today 08:02', consumer:'Registration verification', recipient:'priya.raman@northwind.example', outcome:'Delivered', detail:'' }
+    ],
+    failing: [
+      { t:'Yesterday 17:02', consumer:'Password reset', recipient:'maria.chen@acme.example', outcome:'Failed', detail:'550 5.1.1 recipient rejected by the relay' },
+      { t:'Yesterday 16:40', consumer:'Registration verification', recipient:'new.hire@acme.example', outcome:'Failed', detail:'550 5.1.1 recipient rejected by the relay' },
+      { t:'2 days ago', consumer:'Test send', recipient:'ops@acme.example', outcome:'Delivered', detail:'' }
+    ],
+    disabled: [
+      { t:'Yesterday 17:02', consumer:'Password reset', recipient:'maria.chen@acme.example', outcome:'Failed', detail:'integration disabled before send' }
+    ],
+    none: []
+  };
+  var LABEL = {
+    none:'Not configured', unverified:'Configured — not yet verified',
+    working:'Working', failing:'Failing', disabled:'Not configured'
+  };
+  var CHIP = { none:'chip-gray', unverified:'chip-yellow', working:'chip-green', failing:'chip-red', disabled:'chip-gray' };
+  var effective = function(){ return MODE === 'disabled' ? 'none' : MODE; };
+  var registrationClosed = function(){ return effective() === 'none' || effective() === 'failing'; };
+
+  function esc(v){ var d=document.createElement('div'); d.textContent = v==null?'':v; return d.innerHTML; }
+  function $id(id){ return document.getElementById(id); }
+
+  function helpBody(){
+    var out = '<p>One platform-wide sender for account lifecycle mail — verification, password reset and password-changed notices. Not a tenant notification channel.</p>';
+    if (MODE === 'none') {
+      out += '<p>Verification and password-reset email cannot be sent. Self-serve registration is unavailable while this is the case — no account or workspace is created. Existing accounts, workspaces and OIDC sign-in keep working.</p>';
+      out += '<p class="hp-strong">What email-dependent screens show right now</p><p>“Email delivery isn\'t configured on this deployment.” The same message is shown to every visitor, with no address-specific behaviour, and the sign-up form is replaced by that message.</p>';
+    } else if (MODE === 'working') {
+      out += '<p>Verification, password-reset and password-changed email are being delivered through this integration.</p>';
+    } else if (MODE === 'failing') {
+      out += '<p>The last send failed: <span class="font-mono">' + esc(CONFIG.reason) + '</span>. Verification and reset email degrade visibly for every visitor, and self-serve registration is unavailable — no account is created. Nothing else in the platform is affected and nothing is retried into a silent success.</p>';
+    } else if (MODE === 'disabled') {
+      out += '<p>No platform email is sent while the integration is off, so availability reads Not configured. Verification and reset steps say so honestly, and self-serve registration is unavailable — no account is created. Enabling it again sends nothing by itself until a real attempt succeeds.</p>';
+    } else {
+      out += '<p>The settings are saved and the credential is stored — but nothing has been sent with them yet. Status becomes Working only after a send succeeds, and a failure moves it to Failing. Registration is offered, but verification delivery cannot be guaranteed.</p>';
+    }
+    out += '<p>Platform email is independent of the tenancy switch — it works the same whether multi-tenancy is on or off, and it is never a tenant notification channel.</p>';
+    return out;
+  }
+
+  function helpBtn(){
+    return '<button class="help-q" aria-label="Help" onclick="event.stopPropagation();protoHelp(this,\'How platform email works\',peHelpBody())">?</button>';
+  }
+
+  function stateTitle(){
+    if (MODE === 'disabled') return { cls:'alert-warning', title:'Integration disabled — configuration kept' };
+    if (MODE === 'failing') return { cls:'alert-danger', title:'Platform email is failing' };
+    if (MODE === 'working') return { cls:'alert-success', title:'Tested and working' };
+    return { cls:'alert-warning', title:'Configured is not the same as working' };
+  }
+
+  function availNote(){
+    if (MODE === 'working') return 'Last successful send ' + CONFIG.lastSuccess + '. Status only becomes Working after a real send succeeds.';
+    if (MODE === 'failing') return 'Last failure ' + CONFIG.lastFail + '. A later successful send moves it back to Working.';
+    if (MODE === 'disabled') return 'Switched off by an operator. The configuration and credential are kept, but nothing is sent while it is off.';
+    return 'Saved configuration. No message has been sent yet, so delivery is unproven.';
+  }
+
+  function actions(){
+    if (MODE === 'disabled') {
+      return '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px">'
+        + '<button class="btn btn-primary btn-sm" onclick="peEnable()">Enable integration</button>'
+        + '<button class="btn btn-secondary btn-sm" onclick="peOpenEdit()">Edit configuration</button>'
+        + '<span style="flex:1"></span>'
+        + '<button class="btn btn-sm" style="background:#fff;border:1px solid #FECACA;color:#B91C1C" onclick="peOpenDestructive(\'remove\')">Remove integration</button>'
+        + '</div>';
+    }
+    return '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px">'
+      + '<button class="btn btn-primary btn-sm" onclick="peOpenEdit()">Edit configuration</button>'
+      + '<button class="btn btn-secondary btn-sm" onclick="peOpenTest()">Send test email</button>'
+      + '<span style="flex:1"></span>'
+      + '<button class="btn btn-sm btn-secondary" onclick="peOpenDestructive(\'disable\')">Disable</button>'
+      + '<button class="btn btn-sm" style="background:#fff;border:1px solid #FECACA;color:#B91C1C" onclick="peOpenDestructive(\'remove\')">Remove integration</button>'
+      + '</div>';
+  }
+
+  function renderCard(){
+    var host = $id('pe-card'); if (!host) return;
+    var head = '<div class="card-header" style="align-items:flex-start">'
+      + '<div><h3 style="display:flex;align-items:center;gap:6px">📧 Email integration ' + helpBtn() + '</h3>'
+      + '<div class="text-sm text-secondary" style="margin-top:2px">One platform-wide sender for account lifecycle mail — not a tenant notification channel.</div></div>'
+      + '<span class="chip ' + CHIP[MODE] + '">' + LABEL[MODE] + '</span></div>';
+
+    if (MODE === 'none') {
+      host.innerHTML = head
+        + '<div class="card-body" style="text-align:center;padding:34px 20px">'
+        + '<div style="font-size:30px;margin-bottom:6px">📭</div>'
+        + '<h4 style="font-size:15px;font-weight:600;margin-bottom:6px">No platform email integration is configured</h4>'
+        + '<p class="text-sm text-secondary" style="max-width:560px;margin:0 auto 14px">Verification and password-reset email cannot be sent. <strong>Self-serve registration is unavailable</strong> while this is the case — no account or workspace is created. Existing accounts, workspaces and OIDC sign-in keep working.</p>'
+        + '<button class="btn btn-primary" onclick="peOpenEdit()">Configure email</button>'
+        + '<div class="form-hint" style="margin-top:10px">Self-serve registration is closed while email delivery is not configured or failing — no account or workspace is created.</div>'
+        + '</div>'
+        + '<div class="card-footer" style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><span class="text-sm text-secondary">Platform-scoped · visible only to platform admins</span>'
+        + '<button class="btn btn-link btn-sm" style="padding:0" onclick="showView(\'check-email\')">Registration is unavailable — see the visitor view →</button></div>';
+      return;
+    }
+
+    var st = stateTitle();
+    var sender = CONFIG.senderName ? CONFIG.senderName + ' <' + CONFIG.senderAddress + '>' : CONFIG.senderAddress;
+    var kv = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">'
+      + '<div><div class="state-seg-label" style="margin:0 0 3px">Provider family</div><div>' + esc(CONFIG.provider) + '</div></div>'
+      + '<div><div class="state-seg-label" style="margin:0 0 3px">Sender address</div><div class="font-mono" style="font-size:12.5px">' + esc(sender) + '</div></div>'
+      + '<div><div class="state-seg-label" style="margin:0 0 3px">Credential</div><span class="chip ' + (CONFIG.cred ? 'chip-blue' : 'chip-gray') + '">' + (CONFIG.cred ? 'Configured' : 'Not configured') + '</span></div>'
+      + '<div><div class="state-seg-label" style="margin:0 0 3px">Last test</div><div>' + esc(CONFIG.lastTest) + '</div></div>'
+      + '<div style="grid-column:1/-1"><div class="state-seg-label" style="margin:0 0 3px">Availability</div>'
+      + '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="chip ' + CHIP[MODE] + '">' + LABEL[MODE] + '</span><span class="text-sm text-secondary">' + esc(availNote()) + '</span></div></div>'
+      + '</div>';
+
+    host.innerHTML = head
+      + '<div class="card-body">' + kv
+      + '<div class="alert ' + st.cls + '" style="margin-top:16px"><div><strong>' + st.title + '</strong></div></div>'
+      + (registrationClosed() && MODE !== 'failing' ? '<div class="form-hint">Self-serve registration is closed while email delivery is not configured or failing — no account or workspace is created.</div>' : '')
+      + actions()
+      + '<div class="form-hint" style="margin-top:12px">Credential values are never returned to this page — only “configured”.</div>'
+      + '</div>'
+      + '<div class="card-footer" style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><span class="text-sm text-secondary">Platform-scoped · visible only to platform admins</span>'
+      + '<button class="btn btn-link btn-sm" style="padding:0" onclick="showView(\'check-email\')">' + (registrationClosed() ? 'Registration is unavailable — see the visitor view →' : 'What visitors see →') + '</button></div>';
+  }
+
+  function renderRecords(){
+    var host = $id('pe-records'); if (!host) return;
+    var rows = RECORDS[MODE] || [];
+    var body;
+    if (!rows.length) {
+      body = '<div class="card-body"><div style="text-align:center;padding:26px 12px;color:var(--text-secondary)">'
+        + '<div style="font-size:24px;margin-bottom:4px">🧾</div>'
+        + '<strong style="display:block;font-size:13px;color:var(--text-primary)">No platform email attempts yet</strong>'
+        + '<span class="text-sm">' + (MODE === 'none'
+            ? 'The integration is not configured, so no platform email has been sent.'
+            : 'No message has been sent with this integration yet. Status stays “configured, not yet verified” until a send succeeds.') + '</span>'
+        + '</div></div>';
+    } else {
+      body = '<div class="card-body" style="padding:0"><div class="table-wrap" style="border:none;border-radius:0;box-shadow:none"><table>'
+        + '<thead><tr><th>Time</th><th>Consumer</th><th>Recipient</th><th>Outcome</th><th>Failure reason</th></tr></thead><tbody>'
+        + rows.map(function(r){
+            var chip = r.outcome === 'Delivered' ? '<span class="chip chip-green">Delivered</span>'
+              : r.outcome === 'Failed' ? '<span class="chip chip-red">Failed</span>'
+              : '<span class="chip chip-yellow">' + esc(r.outcome) + '</span>';
+            return '<tr><td class="text-sm nowrap">' + esc(r.t) + '</td><td>' + esc(r.consumer) + '</td>'
+              + '<td class="font-mono" style="font-size:12px">' + esc(r.recipient) + '</td><td>' + chip + '</td>'
+              + '<td class="text-sm">' + (r.detail ? '<span class="font-mono" style="font-size:11.5px">' + esc(r.detail) + '</span>' : '<span class="text-secondary">—</span>') + '</td></tr>';
+          }).join('')
+        + '</tbody></table></div></div>';
+    }
+    host.innerHTML = '<div class="card-header" style="align-items:flex-start">'
+      + '<div><h3>Platform email delivery record</h3><div class="text-sm text-secondary" style="margin-top:2px">One record per attempt — support can answer “did it send, and why not?”. Filter by consumer, outcome and date.</div></div>'
+      + '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
+      + '<select class="form-control" style="width:auto;padding:5px 8px;font-size:12px"><option>All consumers</option><option>Registration verification</option><option>Password reset</option><option>Password-changed notice</option><option>Test send</option></select>'
+      + '<select class="form-control" style="width:auto;padding:5px 8px;font-size:12px"><option>All outcomes</option><option>Delivered</option><option>Failed</option><option>Pending</option></select>'
+      + '</div></div>'
+      + body
+      + '<div class="card-footer" style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><span class="text-sm text-secondary">Records never contain a credential, message body, link or token.</span><span class="text-sm text-secondary">Newest first</span></div>';
+  }
+
+  window.peNav = function(mode){
+    MODE = mode;
+    document.querySelectorAll('#pe-seg button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-mode') === mode); });
+    renderCard(); renderRecords();
+  };
+  window.peHelpBody = helpBody;
+
+  window.peEnable = function(){
+    MODE = 'unverified';
+    peNav('unverified');
+    mcFlashToast('Integration enabled. It reads Configured — not yet verified until a real send succeeds.');
+  };
+
+  window.peOpenEdit = function(){
+    var create = MODE === 'none';
+    var body = '<p class="text-sm text-secondary" style="margin-bottom:14px">Exactly one integration is in force. It sends verification, password-reset and password-changed email for every workspace.</p>'
+      + '<div class="form-row">'
+      + '<div class="form-group"><label>Provider family</label><select class="form-control" id="pe-edit-provider" onchange="peRenderProviderFields()">'
+      + [['smtp','SMTP relay'],['sendgrid','SendGrid'],['resend','Resend']].map(function(o){
+          return '<option value="' + o[0] + '"' + (CONFIG.providerKey === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+        }).join('') + '</select><div class="form-hint">The same families the platform already supports for notifications.</div></div>'
+      + '<div class="form-group"><label>Sender name</label><input class="form-control" id="pe-edit-name" value="' + esc(create ? '' : CONFIG.senderName) + '" placeholder="Parthenon"></div>'
+      + '</div>'
+      + '<div class="form-group"><label>Sender address <span style="color:var(--error)">*</span></label><input class="form-control" id="pe-edit-address" value="' + esc(create ? '' : CONFIG.senderAddress) + '" placeholder="no-reply@your-domain.com"><div class="form-hint">The From address every platform email uses. Your provider must authorise this sender.</div></div>'
+      + '<div id="pe-provider-fields"></div>'
+      + '<div class="form-group"><label style="display:flex;align-items:center;gap:8px">Credential <span class="chip ' + (CONFIG.cred && !create ? 'chip-blue' : 'chip-gray') + '">' + (CONFIG.cred && !create ? 'Configured' : 'Not configured') + '</span></label>'
+      + '<input class="form-control" type="password" id="pe-edit-cred" placeholder="' + (CONFIG.cred && !create ? 'Stored — leave blank to keep it' : 'Paste the credential') + '">'
+      + '<div class="form-hint">' + (CONFIG.cred && !create ? 'A credential is stored and marked configured. Leave this blank to keep it — the stored value is never returned to this screen.' : 'Stored encrypted at rest. After saving, only a configured indicator is shown — never the value.') + '</div></div>'
+      + '<div class="form-error" id="pe-edit-error" style="display:none"></div>'
+      + '<div class="alert alert-info" style="margin-bottom:0"><div><strong style="display:block;margin-bottom:2px">Credentials are never echoed</strong>Not in this form, a confirmation, a response, an export, a log or an audit entry. Saving without re-entering the secret preserves it.</div></div>';
+    $id('pe-edit-title').textContent = create ? 'Configure platform email' : 'Edit platform email integration';
+    $id('pe-edit-body').innerHTML = body;
+    peRenderProviderFields();
+    $id('pe-edit-modal').classList.add('open');
+  };
+
+  window.peRenderProviderFields = function(){
+    var fam = $id('pe-edit-provider').value;
+    var host = $id('pe-provider-fields'); if (!host) return;
+    if (fam === 'smtp') {
+      host.innerHTML = '<div class="form-row"><div class="form-group"><label>Relay host</label><input class="form-control" id="pe-edit-host" value="' + esc(CONFIG.host) + '" placeholder="smtp.example.com"></div>'
+        + '<div class="form-group"><label>Port</label><input class="form-control" id="pe-edit-port" value="' + esc(CONFIG.port) + '" placeholder="587"></div></div>'
+        + '<div class="form-row"><div class="form-group"><label>Username</label><input class="form-control" id="pe-edit-user" value="' + esc(CONFIG.username) + '" placeholder="apikey"></div>'
+        + '<div class="form-group"><label>Require TLS</label><label class="toggle" style="margin-top:8px"><input type="checkbox" ' + (CONFIG.tls ? 'checked' : '') + '><span class="toggle-slider"></span><span style="font-size:12px">Require TLS</span></label></div></div>';
+    } else {
+      host.innerHTML = '<div class="alert alert-info"><div><strong style="display:block;margin-bottom:2px">API-key provider</strong>No relay host is needed. The integration talks to the provider API using the credential below and sends from the sender address above.</div></div>';
+    }
+  };
+
+  window.peSaveIntegration = function(){
+    var addr = ($id('pe-edit-address').value || '').trim();
+    var err = $id('pe-edit-error');
+    if (!addr) { err.textContent = 'A sender address is required.'; err.style.display = 'block'; return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr)) { err.textContent = 'Enter a valid sender email address.'; err.style.display = 'block'; return; }
+    err.style.display = 'none';
+    CONFIG.providerKey = $id('pe-edit-provider').value;
+    CONFIG.provider = $id('pe-edit-provider').selectedOptions[0].textContent;
+    CONFIG.senderAddress = addr;
+    CONFIG.senderName = ($id('pe-edit-name').value || '').trim();
+    CONFIG.cred = true;
+    MODE = 'unverified';
+    peClose('pe-edit-modal');
+    peNav('unverified');
+    mcFlashToast('Integration saved. Configured is not the same as working — send a test to prove it.');
+  };
+
+  window.peOpenTest = function(){
+    $id('pe-test-body').innerHTML = '<p class="text-sm text-secondary" style="margin-bottom:12px">Sends one message through <strong>' + esc(CONFIG.provider) + '</strong> as <span class="font-mono" style="font-size:12px">' + esc(CONFIG.senderAddress) + '</span>. The outcome updates the integration status and last test time.</p>'
+      + '<div class="form-group"><label>Recipient</label><input class="form-control" id="pe-test-recipient" value="ops@acme.example" placeholder="you@company.com"><div class="form-hint">Any address you can check. This is a real send through the configured provider — the only way status earns “Working”.</div></div>'
+      + '<div id="pe-test-result"></div>';
+    $id('pe-test-send').style.display = '';
+    $id('pe-test-modal').classList.add('open');
+  };
+
+  window.peSendTest = function(){
+    var to = ($id('pe-test-recipient').value || '').trim();
+    var res = $id('pe-test-result');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) { res.innerHTML = '<div class="alert alert-warning"><div>Enter a valid email address to send a test message.</div></div>'; return; }
+    if (MODE === 'none' || MODE === 'disabled') {
+      res.innerHTML = '<div class="alert alert-warning"><div><strong style="display:block;margin-bottom:2px">Test message not sent</strong>Platform email is not configured or is disabled, so no message was sent. Nothing was retried.</div></div>';
+      return;
+    }
+    if (MODE === 'failing') {
+      res.innerHTML = '<div class="alert alert-danger"><div><strong style="display:block;margin-bottom:2px">Test message failed</strong>' + esc(CONFIG.reason) + '. Status stays Failing. Self-serve registration is unavailable, and verification and reset email degrade visibly for every visitor. Nothing else is affected, and nothing is retried into a false success.</div></div>';
+      RECORDS.failing.unshift({ t:'Just now', consumer:'Test send', recipient: to, outcome:'Failed', detail: CONFIG.reason });
+      CONFIG.lastTest = 'Just now';
+      peNav('failing');
+      return;
+    }
+    res.innerHTML = '<div class="alert alert-success"><div><strong style="display:block;margin-bottom:2px">Test message delivered</strong>Delivered to ' + esc(to) + ' just now. Status is now Working and the last test time is updated.</div></div>';
+    RECORDS.working.unshift({ t:'Just now', consumer:'Test send', recipient: to, outcome:'Delivered', detail:'' });
+    CONFIG.lastTest = 'Just now'; CONFIG.lastSuccess = 'Just now';
+    $id('pe-test-send').style.display = 'none';
+    peNav('working');
+  };
+
+  window.peOpenDestructive = function(kind){
+    DESTRUCTIVE = kind;
+    var disable = kind === 'disable';
+    $id('pe-destructive-title').textContent = disable ? 'Disable integration' : 'Remove integration';
+    $id('pe-destructive-confirm').textContent = disable ? 'Disable integration' : 'Remove integration';
+    $id('pe-destructive-body').innerHTML = disable
+      ? '<p class="text-sm" style="margin-bottom:10px">No platform email is sent while the integration is off. The configuration and the stored credential are kept, so re-enabling needs no re-entry.</p>'
+        + '<div class="alert alert-warning"><div>Availability reads <strong>Not configured</strong> and self-serve registration is unavailable — no account is created. Enabling it again sends nothing by itself until a real attempt succeeds.</div></div>'
+      : '<p class="text-sm" style="margin-bottom:10px">This removes the platform email integration and destroys its stored credential. Historical delivery records survive with their integration reference cleared.</p>'
+        + '<div class="alert alert-danger"><div><strong style="display:block;margin-bottom:2px">The credential cannot be recovered</strong>Verification and password-reset email stop immediately, and self-serve registration becomes unavailable until a new integration is configured and proven.</div></div>'
+        + '<div class="form-group" style="margin-top:12px"><label>Type <span class="font-mono">remove</span> to confirm</label><input class="form-control" id="pe-remove-phrase" placeholder="remove"></div>';
+    $id('pe-destructive-modal').classList.add('open');
+  };
+
+  window.peConfirmDestructive = function(){
+    if (DESTRUCTIVE === 'remove') {
+      var phrase = ($id('pe-remove-phrase').value || '').trim().toLowerCase();
+      if (phrase !== 'remove') { mcFlashToast('Type “remove” to confirm removal.'); return; }
+      MODE = 'none'; CONFIG.cred = false;
+      peClose('pe-destructive-modal'); peNav('none');
+      mcFlashToast('Integration removed and its credential destroyed.');
+      return;
+    }
+    MODE = 'disabled';
+    peClose('pe-destructive-modal'); peNav('disabled');
+    mcFlashToast('Integration disabled — configuration and credential kept.');
+  };
+
+  window.peClose = function(id){ var el = $id(id); if (el) el.classList.remove('open'); };
+
+  function peBoot(){ peNav('unverified'); }
+  window.peBoot = peBoot;
+  peBoot();
 })();
 </script>
 <script src="../shared/page-init.js"></script>

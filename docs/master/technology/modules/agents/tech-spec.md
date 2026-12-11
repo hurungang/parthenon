@@ -4,15 +4,13 @@
 
 ## Overview
 
-The agents module is the central execution layer for AI agents: agent type definitions, a role-governed permission model, first-class OIDC agent identities, model configuration and binding, the asynchronous session queue, the LangChain deep-agent runtime executor, structured outputs, the seeded Control Center Assistant, and the plan/optimization lifecycle.
+The agents module is the central execution layer for AI agents: agent type definitions, the role-governed permission model, first-class OIDC and built-in agent identities, model configuration and binding, the asynchronous session queue and LangChain deep-agent executor, structured outputs, the seeded Control Center Assistant, and the plan/optimization lifecycle. Detail lives on the four sibling pages below.
 
-**Permission model (current).** A role controls **permission**; an agent type controls **visibility**. `AgentPermissionManager.calculate_agent_allowed_tools` resolves the tools visible from the agent type's own bindings (its skills and its SOPs' `skill_invocation` steps) and intersects that set with `calculate_allowed_tools(role_id)` — the role still gates every call, but an agent type cannot reach anything it was not bound to. Agents with no bindings see nothing from the role; only the role-less Control Center Assistant is exempt. `calculate_agent_allowed_agent_types` does the same for delegation targets (`agent_delegation` SOP steps ∩ role-derived targets). Both are cached per agent type and invalidated on role writes and on agent-type binding changes.
+**Permission vs visibility.** A role controls permission; an agent type controls visibility — the callable set is the role's permissions intersected with what the agent type's own bindings expose.
 
-**Execution model.** A session (`AgentJob`) is enqueued by `AgentSessionService`, dispatched by `SessionDispatcher`, and executed by `AgentRuntimeExecutor` using the LangChain deep-agent observe-reason-act loop with guardrail and execution-logging callbacks. Every path normalises its outcome into one Agent Result Envelope. Delegation depth is configuration-authoritative: each job records its chain depth and the agent type's Max Delegation Depth is the sole limit at every hop. Agent identities are OIDC principals in a dedicated realm (plus provider-free built-in identities); tokens are protected with tenant-bound AES-256-GCM envelopes and refreshed. `ModelBindingLayer` resolves `AgentType.model_id` to a provider client; plan authoring uses the tenant's **authoring model**, not the agent's runtime model.
+**Execution.** A session (`AgentJob`) is enqueued, dispatched and executed by the LangChain deep-agent loop; every path normalises into one Agent Result Envelope, and delegation depth is configuration-authoritative on the agent type. Identities are OIDC principals (plus provider-free built-in identities), and plan authoring uses the tenant's authoring model — never the agent's runtime model.
 
-**Plan and optimization model.** The base implementation plan is authored with the tenant authoring model on an explicit `regenerate-plan` request only (never as a save side effect) and is high-level. Optimization is a separate action: a one-shot `optimize-and-verify` command execution, plus an optimization-mode **conversation** on the agent type itself. Verification is replay-only; a later execution that falls back to the LLM because of an optimized-artifact script marks the source plan `requires_fix`.
-
-**Admin surface.** The Agent Management Panel (`/agents/panel`) is the single editing surface for agent composition; a single Save maps a client-side draft onto one agent-type PUT.
+**Admin surface.** The Agent Management Panel (`/agents/panel`) is the single editing surface for agent composition.
 
 **Dependency**: `langchain` and `langchain-community`.
 
@@ -22,12 +20,12 @@ The agents module is the central execution layer for AI agents: agent type defin
 
 | Page | Covers |
 |------|--------|
-| [core.md](core.md) | Agent roles, identities, types, bindings, model configurations, permission/visibility resolution, agent CRUD pages, Agent Management Panel, topology, skill tool-binding editor |
-| [execution.md](execution.md) | Session queue and dispatcher, runtime executor, guardrails and model-usage hierarchy, structured outputs and data types, intervene/A2A delegation, runtime monitor |
-| [assistant.md](assistant.md) | Seeded Control Center Assistant: `cc____` management toolset at UI parity, payload validator, knowledge corpus, inherent skills, confirm-before-write, assistant model selection, assistant UI |
-| [plans-optimization.md](plans-optimization.md) | Authoring model, base-plan generation, Optimize action and gate, `optimize-and-verify`, optimized plan lifecycle (`ready` / `needs_feedback` / `requires_fix`), optimization conversation, live-test approval |
+| [core.md](core.md) | Roles, identities, agent types, bindings, permission/visibility, models, CRUD pages, panel & topology |
+| [execution.md](execution.md) | Queue & dispatcher, runtime executor, guardrails, structured output, delegation, runtime monitor |
+| [assistant.md](assistant.md) | Control Center Assistant: `cc____` toolset, payload validator, knowledge, inherent skills, confirm-before-write |
+| [plans-optimization.md](plans-optimization.md) | Authoring model, plan generation, Optimize gate, verification, optimized-plan lifecycle, live-test approval |
 
-Related modules: [conversations](../conversations/tech-spec.md) (session/turn substrate, activity, resume), [sandboxed-scripting](../sandboxed-scripting/tech-spec.md) (sandbox, script registry, replay), [control-center](../control-center/tech-spec.md) (internal data plane), [identity](../identity/tech-spec.md) (RBAC primitives), [data-types](../data-types/tech-spec.md) (registry UI/API detail).
+Related modules: [conversations](../conversations/tech-spec.md) (session/turn substrate), [sandboxed-scripting](../sandboxed-scripting/tech-spec.md) (sandbox, registry, replay), [control-center](../control-center/tech-spec.md) (internal data plane), [identity](../identity/tech-spec.md) (RBAC primitives), [data-types](../data-types/tech-spec.md) (registry UI/API).
 
 ---
 
@@ -35,15 +33,15 @@ Related modules: [conversations](../conversations/tech-spec.md) (session/turn su
 
 | Area | Responsibility | Page |
 |------|----------------|------|
-| Roles & identities | Role CRUD, SOP/skill grants, MCP session assignment, identity OAuth lifecycle, role↔identity assignment | [core.md](core.md) |
-| Agent types | Base properties, input/output contract, union of own bindings, guardrails, model id | [core.md](core.md) |
-| Permission & visibility | Role permission ∩ agent-type visibility; A2A target resolution; per-agent-type caches | [core.md](core.md) |
-| Models | Provider catalogue (12 providers, 2 dispatch families), encrypted credentials, model listing, authoring/assistant/optimizer selections | [core.md](core.md) |
-| Sessions | Enqueue (with recorded delegation depth), dispatch, state transitions, envelope results, execution logs | [execution.md](execution.md) |
-| Runtime | LangChain loops, tool wrappers, MCP session context, configuration-authoritative delegation, guardrails, envelope production | [execution.md](execution.md) |
-| Structured output | Data type validation, typed outputs, `save_data`/`get_data`/`get_output`/`query_result` | [execution.md](execution.md) |
-| Assistant | Seeder, management tools, meta tools, knowledge, HITL | [assistant.md](assistant.md) |
-| Plans & optimization | Plan authoring, gate, command, optimized plan, optimizer conversation, live test | [plans-optimization.md](plans-optimization.md) |
+| Roles & identities | Role grants and identity lifecycle | [core.md](core.md) |
+| Agent types | Properties, contracts, guardrails, model id | [core.md](core.md) |
+| Permission & visibility | Role permission ∩ type visibility | [core.md](core.md) |
+| Models | Provider catalogue and model selections | [core.md](core.md) |
+| Sessions | Enqueue, dispatch, results, execution logs | [execution.md](execution.md) |
+| Runtime | Loops, tool wrappers, delegation, envelopes | [execution.md](execution.md) |
+| Structured output | Data-type validation and typed outputs | [execution.md](execution.md) |
+| Assistant | Seeder, management tools, knowledge, HITL | [assistant.md](assistant.md) |
+| Plans & optimization | Plan authoring through live-test approval | [plans-optimization.md](plans-optimization.md) |
 
 ---
 

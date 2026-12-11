@@ -1,0 +1,487 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Parthenon on AWS - ECS cluster, Cloud Map namespace, log groups, IAM roles and
+  the five task definitions. Services are created separately so the load
+  balancer can be provisioned first.
+
+Parameters:
+  Prefix:
+    Type: String
+    Default: parthenon
+  Environment:
+    Type: String
+    Default: production
+    AllowedValues: [production, staging, development]
+  AppVersion:
+    Type: String
+    Default: "0.1.0"
+    Description: Release identity exposed by /health and APP_VERSION
+  Namespace:
+    Type: String
+    Default: parthenon.local
+    Description: Private Cloud Map DNS namespace
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: VPC that owns the private Cloud Map namespace
+  EfsFileSystemId:
+    Type: String
+  EfsAccessPointId:
+    Type: String
+  DbEndpoint:
+    Type: String
+  DbPort:
+    Type: String
+  DbName:
+    Type: String
+  DbUser:
+    Type: String
+  DbMasterSecretArn:
+    Type: String
+  RedisEndpoint:
+    Type: String
+  RedisPort:
+    Type: String
+  SecretKeyArn:
+    Type: String
+  CredentialVaultKeyArn:
+    Type: String
+  AgentRuntimeBootstrapKeyArn:
+    Type: String
+  CommunicationHubBootstrapKeyArn:
+    Type: String
+  SuperAdminPasswordArn:
+    Type: String
+  TenantSigningKeyArn:
+    Type: String
+  SuperAdminUsername:
+    Type: String
+    Default: admin
+  BackendImage:
+    Type: String
+    Description: Backend image reference including the commit-SHA tag
+  FrontendImage:
+    Type: String
+    Description: Frontend image reference including the commit-SHA tag
+  Hostname:
+    Type: String
+    Description: Public hostname (no scheme) used for absolute URLs
+
+Resources:
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub "${Prefix}-cluster"
+      ClusterSettings:
+        - Name: containerInsights
+          Value: enabled
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-cluster"
+
+  ServiceDiscoveryNamespace:
+    Type: AWS::ServiceDiscovery::PrivateDnsNamespace
+    Properties:
+      Name: !Ref Namespace
+      Vpc: !Ref VpcId
+      Description: Parthenon private service discovery
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-namespace"
+
+  ControlCenterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/${Prefix}/control-center"
+      RetentionInDays: 7
+
+  AgentRuntimeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/${Prefix}/agent-runtime"
+      RetentionInDays: 7
+
+  CommunicationHubLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/${Prefix}/communication-hub"
+      RetentionInDays: 7
+
+  FrontendLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/${Prefix}/frontend"
+      RetentionInDays: 7
+
+  OtelLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/${Prefix}/otel-collector"
+      RetentionInDays: 7
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${Prefix}-ecs-execution"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+      Policies:
+        - PolicyName: read-runtime-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref DbMasterSecretArn
+                  - !Ref SecretKeyArn
+                  - !Ref CredentialVaultKeyArn
+                  - !Ref AgentRuntimeBootstrapKeyArn
+                  - !Ref CommunicationHubBootstrapKeyArn
+                  - !Ref SuperAdminPasswordArn
+                  - !Ref TenantSigningKeyArn
+
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${Prefix}-ecs-task"
+      Description: Workload role with no AWS API permissions (least privilege)
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+
+  ControlCenterTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "${Prefix}-control-center"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      Volumes:
+        - Name: certs
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref EfsFileSystemId
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref EfsAccessPointId
+              IAM: DISABLED
+      ContainerDefinitions:
+        - Name: control-center
+          Image: !Ref BackendImage
+          Essential: true
+          Command:
+            - sh
+            - -c
+            - uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*
+          PortMappings:
+            - ContainerPort: 8000
+              Protocol: tcp
+          MountPoints:
+            - SourceVolume: certs
+              ContainerPath: /app/certs
+          Environment:
+            - { Name: ENVIRONMENT, Value: !Ref Environment }
+            - { Name: APP_VERSION, Value: !Ref AppVersion }
+            - { Name: FRONTEND_BASE_URL, Value: !Sub "https://${Hostname}" }
+            - { Name: PARTHENON_SUPER_ADMIN_ENABLED, Value: "true" }
+            - { Name: SUPER_ADMIN_USERNAME, Value: !Ref SuperAdminUsername }
+            - { Name: POSTGRES_HOST, Value: !Ref DbEndpoint }
+            - { Name: POSTGRES_PORT, Value: !Ref DbPort }
+            - { Name: POSTGRES_DB, Value: !Ref DbName }
+            - { Name: POSTGRES_USER, Value: !Ref DbUser }
+            - { Name: REDIS_HOST, Value: !Ref RedisEndpoint }
+            - { Name: REDIS_PORT, Value: !Ref RedisPort }
+            - { Name: OIDC_PROVIDER_URL, Value: !Sub "https://${Hostname}/realms/parthenon" }
+            - { Name: AGENT_RUNTIME_URL, Value: !Sub "http://agent-runtime.${Namespace}:8001" }
+            - { Name: COMMUNICATION_HUB_URL, Value: !Sub "http://communication-hub.${Namespace}:8002" }
+            - { Name: OTEL_ENABLED, Value: "true" }
+            - { Name: OTEL_SERVICE_NAME, Value: parthenon-control-center }
+            - { Name: OTEL_EXPORTER_OTLP_ENDPOINT, Value: !Sub "http://otel-collector.${Namespace}:4317" }
+            - { Name: TELEMETRY__EXPORTERS, Value: '["otlp"]' }
+            - { Name: TELEMETRY__OTLP__ENDPOINT, Value: !Sub "http://otel-collector.${Namespace}:4317" }
+            - { Name: TELEMETRY__OTLP__INSECURE, Value: "true" }
+          Secrets:
+            - { Name: POSTGRES_PASSWORD, ValueFrom: !Sub "${DbMasterSecretArn}:password::" }
+            - { Name: SECRET_KEY, ValueFrom: !Sub "${SecretKeyArn}:value::" }
+            - { Name: CREDENTIAL_VAULT_KEY, ValueFrom: !Sub "${CredentialVaultKeyArn}:value::" }
+            - { Name: AGENT_RUNTIME_BOOTSTRAP_KEY, ValueFrom: !Sub "${AgentRuntimeBootstrapKeyArn}:value::" }
+            - { Name: COMM_HUB_BOOTSTRAP_KEY, ValueFrom: !Sub "${CommunicationHubBootstrapKeyArn}:value::" }
+            - { Name: SUPER_ADMIN_PASSWORD, ValueFrom: !Sub "${SuperAdminPasswordArn}:password::" }
+            - { Name: TENANT_CONTEXT_SIGNING_KEY, ValueFrom: !Sub "${TenantSigningKeyArn}:value::" }
+          HealthCheck:
+            Command: [CMD-SHELL, "curl -fsS http://localhost:8000/health || exit 1"]
+            Interval: 30
+            Timeout: 5
+            Retries: 5
+            StartPeriod: 60
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref ControlCenterLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: control-center
+
+  AgentRuntimeTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "${Prefix}-agent-runtime"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      Volumes:
+        - Name: certs
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref EfsFileSystemId
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref EfsAccessPointId
+              IAM: DISABLED
+      ContainerDefinitions:
+        - Name: agent-runtime
+          Image: !Ref BackendImage
+          Essential: true
+          Command:
+            - sh
+            - -c
+            - uvicorn app.agent_runtime.main:app --host 0.0.0.0 --port 8001
+          PortMappings:
+            - ContainerPort: 8001
+              Protocol: tcp
+          MountPoints:
+            - SourceVolume: certs
+              ContainerPath: /app/certs
+          Environment:
+            - { Name: ENVIRONMENT, Value: !Ref Environment }
+            - { Name: APP_VERSION, Value: !Ref AppVersion }
+            - { Name: CONTROL_CENTER_URL, Value: !Sub "http://control-center.${Namespace}:8000" }
+            - { Name: OIDC_PROVIDER_URL, Value: !Sub "https://${Hostname}/realms/parthenon" }
+            - { Name: OTEL_ENABLED, Value: "true" }
+            - { Name: OTEL_SERVICE_NAME, Value: parthenon-agent-runtime }
+            - { Name: OTEL_EXPORTER_OTLP_ENDPOINT, Value: !Sub "http://otel-collector.${Namespace}:4317" }
+            - { Name: TELEMETRY__EXPORTERS, Value: '["otlp"]' }
+            - { Name: TELEMETRY__OTLP__ENDPOINT, Value: !Sub "http://otel-collector.${Namespace}:4317" }
+            - { Name: TELEMETRY__OTLP__INSECURE, Value: "true" }
+          Secrets:
+            - { Name: SECRET_KEY, ValueFrom: !Sub "${SecretKeyArn}:value::" }
+            - { Name: SERVICE_BOOTSTRAP_KEY, ValueFrom: !Sub "${AgentRuntimeBootstrapKeyArn}:value::" }
+          HealthCheck:
+            Command: [CMD-SHELL, "curl -fsS http://localhost:8001/health || exit 1"]
+            Interval: 30
+            Timeout: 5
+            Retries: 5
+            StartPeriod: 60
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AgentRuntimeLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: agent-runtime
+
+  CommunicationHubTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "${Prefix}-communication-hub"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      Volumes:
+        - Name: certs
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref EfsFileSystemId
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref EfsAccessPointId
+              IAM: DISABLED
+      ContainerDefinitions:
+        - Name: communication-hub
+          Image: !Ref BackendImage
+          Essential: true
+          Command:
+            - sh
+            - -c
+            - uvicorn app.communication_hub.main:app --host 0.0.0.0 --port 8002
+          PortMappings:
+            - ContainerPort: 8002
+              Protocol: tcp
+          MountPoints:
+            - SourceVolume: certs
+              ContainerPath: /app/certs
+          Environment:
+            - { Name: ENVIRONMENT, Value: !Ref Environment }
+            - { Name: APP_VERSION, Value: !Ref AppVersion }
+            - { Name: CONTROL_CENTER_URL, Value: !Sub "http://control-center.${Namespace}:8000" }
+            - { Name: REDIS_HOST, Value: !Ref RedisEndpoint }
+            - { Name: REDIS_PORT, Value: !Ref RedisPort }
+            - { Name: OIDC_PROVIDER_URL, Value: !Sub "https://${Hostname}/realms/parthenon" }
+            - { Name: CH_MCP_PROTOCOL_SERVER_ENABLED, Value: "true" }
+            - { Name: AGENT_RUNTIME_URL, Value: !Sub "http://agent-runtime.${Namespace}:8001" }
+            - { Name: OTEL_ENABLED, Value: "true" }
+            - { Name: OTEL_SERVICE_NAME, Value: parthenon-communication-hub }
+            - { Name: OTEL_EXPORTER_OTLP_ENDPOINT, Value: !Sub "http://otel-collector.${Namespace}:4317" }
+            - { Name: TELEMETRY__EXPORTERS, Value: '["otlp"]' }
+            - { Name: TELEMETRY__OTLP__ENDPOINT, Value: !Sub "http://otel-collector.${Namespace}:4317" }
+            - { Name: TELEMETRY__OTLP__INSECURE, Value: "true" }
+          Secrets:
+            - { Name: SECRET_KEY, ValueFrom: !Sub "${SecretKeyArn}:value::" }
+            - { Name: SERVICE_BOOTSTRAP_KEY, ValueFrom: !Sub "${CommunicationHubBootstrapKeyArn}:value::" }
+          HealthCheck:
+            Command: [CMD-SHELL, "curl -fsS http://localhost:8002/health || exit 1"]
+            Interval: 30
+            Timeout: 5
+            Retries: 5
+            StartPeriod: 60
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref CommunicationHubLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: communication-hub
+
+  FrontendTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "${Prefix}-frontend"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: frontend
+          Image: !Ref FrontendImage
+          Essential: true
+          PortMappings:
+            - ContainerPort: 80
+              Protocol: tcp
+          HealthCheck:
+            Command: [CMD-SHELL, "wget -q -O /dev/null http://localhost/health || exit 1"]
+            Interval: 30
+            Timeout: 5
+            Retries: 3
+            StartPeriod: 10
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref FrontendLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: frontend
+
+  OtelTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "${Prefix}-otel-collector"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: otel-collector
+          Image: otel/opentelemetry-collector-contrib:0.105.0
+          Essential: true
+          Command: ["--config=env:OTEL_CONFIG"]
+          PortMappings:
+            - ContainerPort: 4317
+              Protocol: tcp
+            - ContainerPort: 4318
+              Protocol: tcp
+          Environment:
+            - Name: OTEL_CONFIG
+              Value: |
+                receivers:
+                  otlp:
+                    protocols:
+                      grpc:
+                        endpoint: 0.0.0.0:4317
+                      http:
+                        endpoint: 0.0.0.0:4318
+                processors:
+                  batch:
+                    timeout: 5s
+                exporters:
+                  debug:
+                    verbosity: basic
+                service:
+                  pipelines:
+                    traces:
+                      receivers: [otlp]
+                      processors: [batch]
+                      exporters: [debug]
+                    metrics:
+                      receivers: [otlp]
+                      processors: [batch]
+                      exporters: [debug]
+                    logs:
+                      receivers: [otlp]
+                      processors: [batch]
+                      exporters: [debug]
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref OtelLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: otel-collector
+
+Outputs:
+  ClusterName:
+    Value: !Ref Cluster
+    Export:
+      Name: !Sub "${Prefix}-ClusterName"
+  NamespaceName:
+    Value: !Ref Namespace
+    Export:
+      Name: !Sub "${Prefix}-NamespaceName"
+  NamespaceId:
+    Value: !GetAtt ServiceDiscoveryNamespace.Id
+    Export:
+      Name: !Sub "${Prefix}-NamespaceId"
+  ExecutionRoleArn:
+    Value: !GetAtt ExecutionRole.Arn
+    Export:
+      Name: !Sub "${Prefix}-ExecutionRoleArn"
+  TaskRoleArn:
+    Value: !GetAtt TaskRole.Arn
+    Export:
+      Name: !Sub "${Prefix}-TaskRoleArn"
+  ControlCenterTaskDefinitionArn:
+    Value: !Ref ControlCenterTaskDefinition
+    Export:
+      Name: !Sub "${Prefix}-ControlCenterTaskDefinitionArn"
+  AgentRuntimeTaskDefinitionArn:
+    Value: !Ref AgentRuntimeTaskDefinition
+    Export:
+      Name: !Sub "${Prefix}-AgentRuntimeTaskDefinitionArn"
+  CommunicationHubTaskDefinitionArn:
+    Value: !Ref CommunicationHubTaskDefinition
+    Export:
+      Name: !Sub "${Prefix}-CommunicationHubTaskDefinitionArn"
+  FrontendTaskDefinitionArn:
+    Value: !Ref FrontendTaskDefinition
+    Export:
+      Name: !Sub "${Prefix}-FrontendTaskDefinitionArn"
+  OtelTaskDefinitionArn:
+    Value: !Ref OtelTaskDefinition
+    Export:
+      Name: !Sub "${Prefix}-OtelTaskDefinitionArn"

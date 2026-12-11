@@ -45,6 +45,11 @@
 - GroupClaimMapper creates UserGroup records for matching claims
 - Users receive group roles on first login
 - No regression in existing auth flow after group claim mapper provisioning changes
+- Platform-issued (email+password) sign-in admission: a correct password for an `unverified` account is refused with a distinct `email_not_verified` outcome and **no token minted**; a wrong password stays generic (no existence oracle); a verified account signs in normally; a federated account bypasses the gate
+- Workspace resolution after authentication: one-membership direct entry, multi-membership chooser, explicit-workspace entry, refusal for a workspace the user does not belong to, existing no-access outcome when no active workspace exists
+- The intermediate workspace-selection credential is short-lived and single-purpose and is rejected by every protected API (it can never act as an API token)
+- Platform-token validation on internal routes recalculates generation: a stale `credential_version` is refused while legacy tokens without the claim read as generation 0
+- Communication Hub delegates platform-token validation to Control Center and fails closed when Control Center is unreachable or answers non-200
 
 ## Edge Cases & Risks
 - **Empty groups**: Users with no Keycloak group memberships get an empty `groups` array — GroupClaimMapper returns no assignments (existing correct behavior)
@@ -55,6 +60,10 @@
 - **First-run setup interruption**: Aborted setup (DB row with is_setup_complete=False) returns NOT_CONFIGURED, allowing restart
 - **Auth middleware failures**: User Cache or Group Claim Mapper exceptions are caught and logged without crashing the request
 - **Token expiry mid-session**: Refresh flow is triggered; user is not logged out silently
+- **Verification gate as oracle**: returning `email_not_verified` for a wrong password, or only for existing addresses in a distinguishable way, would turn admission into an enumeration oracle
+- **Selection credential promoted to API token**: any protected endpoint accepting it is a security defect; expiry and replay must both be rejected
+- **Workspace removed between credential check and selection**: selection re-checks tenant status and fails safe instead of entering a dead workspace
+- **Legacy token without a generation claim**: must read as generation 0 or every pre-existing session is force-logged-out at deploy
 
 ## Acceptance Criteria Checklist
 - [x] Protocol mapper is created during provisioning
@@ -64,6 +73,11 @@
 - [x] Idempotent — reprovisioning does not duplicate mappers
 - [x] No regression in existing auth flow
 - [x] Bootstrap certificate issuance continues to work (agent-instance and service certs)
+- [ ] An unverified platform account is refused with `email_not_verified` and receives no token; a wrong password stays generic
+- [ ] A verified platform account signs in normally, and a federated account is unaffected by the gate
+- [ ] One-membership sign-in enters directly; multi-membership sign-in offers the chooser; an unauthorized workspace is refused
+- [ ] The workspace-selection credential is short-lived and rejected by protected APIs
+- [ ] Legacy platform tokens (no generation claim) still validate; stale generations are refused; CH fails closed without CC
 
 ## Test File References
 
@@ -75,6 +89,11 @@
 | `backend/tests/unit/test_group_claim_mapper.py` | Unit tests for `GroupClaimMapper`: matching claims to groups, empty claims, multi-group assignment |
 | `backend/tests/unit/test_bootstrap.py` | Unit tests for certificate bootstrap endpoint: agent-instance and service cert issuance, auth validation, CN format |
 | `backend/tests/security/test_bootstrap_security.py` | Security tests for bootstrap: unauthorized access, key validation, deny-by-default enforcement |
+| `backend/tests/api/v1/test_signin_admission_gate.py` | Platform sign-in admission: `email_not_verified` refusal with no token, generic wrong password, verified sign-in, federated bypass, confirm unlocking sign-in without a session |
+| `backend/tests/api/v1/test_workspace_selection_api.py` | Login-password branches, select-workspace exchange, selection credential rejected by protected APIs |
+| `backend/tests/services/test_credential_generation.py` | `credential_version` claim stamping/reading, DB-aware validation, reset/change invalidation, CC platform-tier enforcement |
+| `backend/tests/communication_hub/test_platform_token_validation_cc.py` | CH delegates platform-token validation to CC and fails closed for every failure mode |
+| `backend/tests/unit/test_platform_account_auth.py` | Membership resolution and selection-credential signing/expiry/purpose |
 
 ### Backend Integration Tests
 | File | Purpose |
@@ -87,6 +106,7 @@
 | `e2e/tests/auth-required/auth.spec.ts` | E2E auth flow: OIDC login, token handling, session management |
 | `e2e/tests/auth-required/group-claim-mapper.spec.ts` | E2E verification of JWT groups claim flow (planned — not yet implemented) |
 | `e2e/tests/auth-required/oidc-callback.spec.ts` | E2E verification of OIDC callback handling and user profile creation |
+| `e2e/tests/workspace-signin.spec.ts` | Branded `/<workspace>/login`, plain-login direct entry + workspace finder, multi-workspace chooser, unknown-workspace recovery |
 
 ### Related Test Plans
 - **Identity & Auth user-facing flows**: `docs/master/qa/test-plans/identity-test-plan.md` — covers role/permission enforcement, user group management, access requests, policy management. The auth infrastructure tests in this plan complement the user-facing identity tests in that plan.

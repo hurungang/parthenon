@@ -25,12 +25,26 @@ None of the theming concerns involve runtime state — the theme is a static con
 
 | Component | Description |
 |-----------|-------------|
-| `AppShell` | Fixed sidebar `Drawer` (`DRAWER_WIDTH`), white-surface `AppBar`, routed `<main>` outlet, and the globally mounted `PermissionErrorSnackbar`. Sidebar is data-driven: three collapsible groups (Agents, Integrations, System), a Tenant Admin group for tenant-bound sessions, a Platform group only on a granted probe, plus standalone entries (Dashboard) |
+| `AppShell` | Fixed sidebar `Drawer` (`DRAWER_WIDTH`), white-surface `AppBar`, routed `<main>` outlet, and the globally mounted `PermissionErrorSnackbar`. Sidebar is data-driven: three collapsible groups (Agents, Integrations, System), a Tenant Admin group for tenant-bound sessions, a Platform group only on a granted probe, plus standalone entries (Dashboard). Model Configurations lives in the **System** group (route `/agents/model-configs` unchanged) |
 | `NAV_GROUPS` / `STANDALONE_ITEMS` / `NavGroup` / `NavItem` | Declarative sidebar structure and its types |
 | `DEFAULT_EXPANDED_GROUPS` / `expandedGroups` / `toggleGroup` | Single-record expansion state; `lockedOpen` groups cannot collapse; active child force-expands its group |
 | Sidebar style tokens (`SIDEBAR_*`, `itemButtonSx`, `childItemButtonSx`, `groupHeaderSx`, `iconSx`, `childIconSx`, `groupLabelTypographyProps`) | Shared `sx` objects for consistent appearance |
 | `AppRouter` | Route configuration, first-run guard, protected routes (`/agents/panel`, `/access-denied`, `/platform/*`, tenant workspace, `/signup`, `/agents/executions` with legacy redirect) |
 | `AgentTrailsPage` / `NotificationConfigPage` | Consolidated tabbed pages at `/agent-trails` and `/notifications` |
+
+## Configuration surfaces and shared help
+
+The configuration screens keep one line of status or action inline and move explanation into a single shared help control, so the surfaces stay scannable.
+
+| Component | Description |
+|-----------|-------------|
+| `HelpPopover` | One `?` control (icon button + popover) reused everywhere: section explanations, field help, table/action hints, per-tool descriptions |
+| `SystemConfigPage` | Concise sections (assistant, authoring and optimizer model) with help popovers; each section shows a "Manage model configurations" link when no model is available |
+| `IdentityProvidersConfigPage` / `IdentityProviderConfigForm` | Setup guidance and field help behind `?` |
+| `SuperAdminConfigSection` | Status inline; explanation behind `?` |
+| `SystemOneProviderConfigPage` | Table and actions inline; hints behind `?` |
+| `PlatformSettingsPage` / `EmailIntegrationCard` | Tenancy/email key facts inline; long detail behind `?` |
+| `TenantSettingsPage` | Key fields visible; long hints behind `?` |
 
 ## Permission error handling
 
@@ -103,6 +117,16 @@ None of the theming concerns involve runtime state — the theme is a static con
 | `NotificationConfigPage` | component | Tabbed notification channels/groups/logs | `frontend/src/pages/notifications/NotificationConfigPage.tsx` |
 | `AppShell` test suite | test | Sidebar group structure and relocated items | `frontend/src/__tests__/AppShell.test.tsx` |
 | `AppShell.tenantAdmin` test | test | Platform-group probe gating and single identity-providers entry | `frontend/src/__tests__/AppShell.tenantAdmin.test.tsx` |
+
+### Configuration surfaces and shared help
+
+| Symbol | Type | Description | File |
+|--------|------|-------------|------|
+| `HelpPopover` | component | Shared `?` help control (icon button + popover) | `frontend/src/components/common/HelpPopover.tsx` |
+| `SystemConfigPage` | component | Concise model sections; `optimizer-manage-model-configs`, `authoring-manage-model-configs` and `assistant-manage-model-configs` links appear when no model is available | `frontend/src/pages/system/SystemConfigPage.tsx` |
+| `IdentityProvidersConfigPage` / `IdentityProviderConfigForm` / `SuperAdminConfigSection` | components | Provider setup and field help behind `?`; super-admin status inline | `frontend/src/pages/system/IdentityProvidersConfigPage.tsx`, `frontend/src/components/system/IdentityProviderConfigForm.tsx`, `SuperAdminConfigSection.tsx` |
+| `SystemOneProviderConfigPage` / `PlatformSettingsPage` / `TenantSettingsPage` | components | Table/actions inline, hints behind `?`; email card and tenant settings reuse the shared control | `frontend/src/pages/system/SystemOneProviderConfigPage.tsx`, `frontend/src/pages/platform/PlatformSettingsPage.tsx`, `frontend/src/pages/tenant/TenantSettingsPage.tsx` |
+| `HelpPopover` / `SystemConfigPage.*` suites | frontend tests | Popover behaviour and per-model "manage configurations" links | `frontend/src/__tests__/HelpPopover.test.tsx`, `SystemConfigPage.assistant-model.test.tsx`, `.authoring-model.test.tsx`, `.optimizer-model.test.tsx` |
 
 ### Permission and error infrastructure
 

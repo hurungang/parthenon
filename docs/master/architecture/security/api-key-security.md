@@ -26,6 +26,8 @@ stateDiagram-v2
 
 Keys cannot be re-activated once revoked. The clear-text key is shown exactly once at creation time and is never stored — only the SHA-256 hash persists in the database.
 
+Keys can also be **created, listed and revoked conversationally**, under `agent::api_keys` `manage` — reads included, mirroring the router, which guards even the list on `manage` rather than `read`. The clear-text key remains a single web-UI reveal: the assistant states that before the write and never receives, echoes or stores the value. Deletion is not exposed as a tool either — revocation is the only state change, and it is the same non-destructive `revoke` verb as in the UI.
+
 ## Hashing Approach
 
 API keys are stored using **SHA-256 one-way hashing** in the `agent_api_keys` table:

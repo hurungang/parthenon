@@ -46,11 +46,12 @@ def test_manifest_structure():
             assert len(action) > 0
 
 
-def test_manifest_has_29_entries():
-    """Manifest should contain exactly 29 resource types
-    (28 namespaced + bare 'agent'). FIX-20261101-014511 added
-    integration::control_center."""
-    assert len(ResourceTypeManifest) == 29
+def test_manifest_has_31_entries():
+    """Manifest should contain exactly 31 resource types
+    (30 namespaced + bare 'agent'). FIX-20261101-014511 added
+    integration::control_center; expand-cc-assistant-tool-coverage added
+    agent::clients and tenant::identity_providers."""
+    assert len(ResourceTypeManifest) == 31
 
 
 def test_all_resource_type_constants_exist():
@@ -118,9 +119,10 @@ def test_module_groups_have_five_modules():
     }
 
 
-def test_agent_module_has_14_submodules():
-    """Agent module should have 15 submodules (incl. agent::scripts)."""
-    assert len(MODULE_GROUPS["agent"]) == 15
+def test_agent_module_has_16_submodules():
+    """Agent module should have 16 submodules (incl. agent::scripts and
+    agent::clients)."""
+    assert len(MODULE_GROUPS["agent"]) == 16
 
 
 def test_integration_module_has_3_submodules():
@@ -141,9 +143,9 @@ def test_platform_module_has_3_submodules():
         assert rt in ResourceTypeManifest
 
 
-def test_tenant_module_has_2_submodules():
-    """Tenant module should have 2 submodules."""
-    assert len(MODULE_GROUPS["tenant"]) == 2
+def test_tenant_module_has_3_submodules():
+    """Tenant module should have 3 submodules (incl. tenant::identity_providers)."""
+    assert len(MODULE_GROUPS["tenant"]) == 3
     for rt in MODULE_GROUPS["tenant"]:
         assert rt.startswith("tenant::")
         assert rt in ResourceTypeManifest
@@ -207,3 +209,89 @@ def test_trails_merges_conversation_and_result():
     assert "read" in actions
     assert "update" in actions
     assert "delete" in actions
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — the two adopted submodules (S28)
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: Frozen action set per resource type at the time of this change.  A change
+#: here (other than a DELIBERATE reviewed one) is a permission regression.
+_MANIFEST_SNAPSHOT = {
+    "agent::api_keys": ["read", "manage"],
+    "agent": ["create", "read", "update", "delete", "execute"],
+    "agent::roles": ["read", "manage"],
+    "agent::identities": ["read", "manage"],
+    "agent::management": ["create", "read", "update", "delete", "execute"],
+    "agent::runtime_control": ["read", "execute"],
+    "agent::skills": ["create", "read", "update", "delete", "execute"],
+    "agent::sops": ["read", "manage"],
+    "agent::model_configs": ["read", "manage"],
+    "agent::schedules": ["create", "read", "update", "delete"],
+    "agent::trails": ["create", "read", "update", "delete"],
+    "agent::human_intervention": ["view", "respond"],
+    "agent::data_types": ["create", "read", "update", "delete", "manage"],
+    "agent::data": ["read"],
+    "agent::outputs": ["read"],
+    "agent::scripts": ["read", "manage"],
+    "agent::clients": ["read", "manage"],
+    "integration::mcp_hub": ["create", "read", "update", "delete", "execute", "manage"],
+    "integration::notifications": ["read", "manage"],
+    "integration::control_center": ["read", "manage"],
+    "system::observability": ["read"],
+    "system::permissions": [
+        "create", "read", "update", "delete", "manage", "approve", "reject",
+    ],
+    "system::system_config": ["read", "manage"],
+    "system::system_one": ["read", "manage"],
+    "system::decision_tools": ["create", "read", "update", "delete", "manage"],
+    "platform::tenants": ["create", "read", "update", "delete", "manage"],
+    "platform::settings": ["read", "manage"],
+    "platform::audit": ["read"],
+    "tenant::settings": ["read", "manage"],
+    "tenant::members": ["create", "read", "update", "delete", "manage"],
+    "tenant::identity_providers": ["read", "manage"],
+}
+
+
+def test_manifest_action_sets_are_unchanged_for_existing_types():
+    """No existing resource type gained or lost an action in this change."""
+    assert set(ResourceTypeManifest) == set(_MANIFEST_SNAPSHOT)
+    for resource_type, actions in _MANIFEST_SNAPSHOT.items():
+        assert ResourceTypeManifest[resource_type]["actions"] == actions, resource_type
+
+
+def test_agent_clients_submodule_declared():
+    from app.core.resource_types import RT_AGENT_CLIENTS
+
+    assert RT_AGENT_CLIENTS == "agent::clients"
+    assert ResourceTypeManifest[RT_AGENT_CLIENTS]["actions"] == ["read", "manage"]
+    assert RT_AGENT_CLIENTS in MODULE_GROUPS["agent"]
+
+
+def test_tenant_identity_providers_submodule_declared():
+    from app.core.resource_types import RT_TENANT_IDENTITY_PROVIDERS
+
+    assert RT_TENANT_IDENTITY_PROVIDERS == "tenant::identity_providers"
+    assert ResourceTypeManifest[RT_TENANT_IDENTITY_PROVIDERS]["actions"] == [
+        "read",
+        "manage",
+    ]
+    assert RT_TENANT_IDENTITY_PROVIDERS in MODULE_GROUPS["tenant"]
+
+
+def test_every_submodule_appears_in_exactly_one_module_group():
+    seen: dict[str, str] = {}
+    for group, resource_types in MODULE_GROUPS.items():
+        for resource_type in resource_types:
+            assert resource_type not in seen, (
+                resource_type,
+                seen.get(resource_type),
+                group,
+            )
+            seen[resource_type] = group
+    # Every namespaced type is grouped; bare ``agent`` is the only exception.
+    for resource_type in ResourceTypeManifest:
+        if resource_type == "agent":
+            continue
+        assert resource_type in seen, resource_type

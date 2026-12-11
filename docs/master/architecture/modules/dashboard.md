@@ -2,6 +2,8 @@
 
 The dashboard module provides an operational metrics overview, aggregating counts across multiple data domains into a single summary endpoint. Each data domain is individually permission-guarded, and the UI renders permission-denied placeholders rather than hiding cards.
 
+The indicators are also **answerable conversationally**, read-only: the Control Center Assistant answers dashboard questions with the same values the screen shows and the same per-card permission behaviour, so a caller without an underlying domain grant reads a permission-denied answer rather than a hidden one. No conversational write path into this module exists — the observation family registers no write verb.
+
 ```mermaid
 flowchart TD
     User([Operator]) --> DashboardPage[DashboardPage]

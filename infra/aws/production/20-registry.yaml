@@ -1,0 +1,95 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Parthenon on AWS - ECR repositories for the backend and frontend images
+
+Parameters:
+  Prefix:
+    Type: String
+    Default: parthenon
+  UntaggedImageRetentionDays:
+    Type: Number
+    Default: 14
+    MinValue: 1
+    MaxValue: 365
+
+Resources:
+  BackendRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${Prefix}/backend"
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      LifecyclePolicy:
+        LifecyclePolicyText: !Sub
+          - |
+            {
+              "rules": [
+                {
+                  "rulePriority": 1,
+                  "description": "Expire untagged images",
+                  "selection": {
+                    "tagStatus": "untagged",
+                    "countType": "sinceImagePushed",
+                    "countUnit": "days",
+                    "countNumber": ${RetentionDays}
+                  },
+                  "action": { "type": "expire" }
+                }
+              ]
+            }
+          - RetentionDays: !Ref UntaggedImageRetentionDays
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-backend"
+
+  FrontendRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${Prefix}/frontend"
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      LifecyclePolicy:
+        LifecyclePolicyText: !Sub
+          - |
+            {
+              "rules": [
+                {
+                  "rulePriority": 1,
+                  "description": "Expire untagged images",
+                  "selection": {
+                    "tagStatus": "untagged",
+                    "countType": "sinceImagePushed",
+                    "countUnit": "days",
+                    "countNumber": ${RetentionDays}
+                  },
+                  "action": { "type": "expire" }
+                }
+              ]
+            }
+          - RetentionDays: !Ref UntaggedImageRetentionDays
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-frontend"
+
+Outputs:
+  BackendRepositoryUri:
+    Value: !GetAtt BackendRepository.RepositoryUri
+    Export:
+      Name: !Sub "${Prefix}-BackendRepositoryUri"
+  FrontendRepositoryUri:
+    Value: !GetAtt FrontendRepository.RepositoryUri
+    Export:
+      Name: !Sub "${Prefix}-FrontendRepositoryUri"
+  BackendRepositoryArn:
+    Value: !GetAtt BackendRepository.Arn
+    Export:
+      Name: !Sub "${Prefix}-BackendRepositoryArn"
+  FrontendRepositoryArn:
+    Value: !GetAtt FrontendRepository.Arn
+    Export:
+      Name: !Sub "${Prefix}-FrontendRepositoryArn"

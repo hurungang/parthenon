@@ -253,3 +253,111 @@ async def test_data_type_create_requires_slug(authed_client: AsyncClient, allow_
         authed_client, "create_data_type", {"name": "no-slug"}
     )
     assert missing.status_code == 400
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — re-authorization and fail-closed paths
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.asyncio
+async def test_permission_revoked_between_list_and_write_is_403_and_writes_nothing(
+    authed_client: AsyncClient, test_engine, monkeypatch
+) -> None:
+    """S19 — a grant removed after the list call never authorizes the write."""
+    from fastapi import HTTPException
+
+    from app.api.v1.internal import management_tools
+    from app.db.models.notifications import NotificationChannel
+
+    calls = {"n": 0}
+
+    async def _list_then_deny(db, user_sub, resource_type, action, tenant_id):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return None  # the listing-time authorization
+        raise HTTPException(status_code=403, detail="permission denied")
+
+    monkeypatch.setattr(management_tools, "_authorize", _list_then_deny)
+
+    listed = await _post(authed_client, "list_notification_channels", {})
+    assert listed.status_code == 200
+
+    name = f"revoked-grant-{uuid.uuid4().hex[:8]}"
+    created = await _post(
+        authed_client,
+        "create_notification_channel",
+        {"name": name, "data": {"channel_type": "SMTP"}},
+    )
+    assert created.status_code == 403
+
+    async with async_sessionmaker(
+        bind=test_engine, class_=AsyncSession, expire_on_commit=False
+    )() as db:
+        rows = (
+            await db.execute(select(NotificationChannel).where(NotificationChannel.name == name))
+        ).scalars().all()
+        assert rows == []
+
+
+async def test_read_only_family_write_fails_closed_before_any_handler(
+    authed_client: AsyncClient, monkeypatch
+) -> None:
+    """S20 — a write-shaped request at a read-only family never reaches a write."""
+    from fastapi import HTTPException
+
+    from app.api.v1.internal import management_tools
+
+    async def _boom(*_args, **_kwargs):
+        raise AssertionError("permission/handler must not run for a read-only write")
+
+    monkeypatch.setattr(management_tools, "_authorize", _boom)
+
+    for tool_name in (
+        "create_notification_log",
+        "update_notification_log",
+        "revoke_notification_log",
+        "create_mcp_tool",
+        "update_dashboard_metrics",
+    ):
+        response = await _post(authed_client, tool_name, {})
+        assert response.status_code == 404, (tool_name, response.text)
+
+    # The dispatch-level guard is the defence-in-depth layer (a stale registry
+    # entry naming a write verb on an observation family fails closed too).
+    body = management_tools.ManagementToolRequest(
+        session_id=str(uuid.uuid4()), user_sub="user-1", tool_args={}
+    )
+    with pytest.raises(HTTPException) as excinfo:
+        await management_tools._dispatch(
+            None, "update_notification_log", body, uuid.uuid4()
+        )
+    assert excinfo.value.status_code == 404
+    assert excinfo.value.detail["error"] == "read_only_resource"
+
+
+@pytest.mark.asyncio
+async def test_unknown_verb_and_resource_fail_closed_before_permission(
+    authed_client: AsyncClient, monkeypatch
+) -> None:
+    """S27 — an unknown verb/resource can never reach a passing permission check."""
+    from fastapi import HTTPException
+
+    from app.api.v1.internal import management_tools
+
+    async def _boom(*_args, **_kwargs):
+        raise AssertionError("authorization must not run for an unknown tool")
+
+    monkeypatch.setattr(management_tools, "_authorize", _boom)
+
+    for tool_name in ("delete_skill", "destroy_skill", "create_widget", "revoke_skill"):
+        response = await _post(authed_client, tool_name, {})
+        assert response.status_code == 404, (tool_name, response.text)
+
+    body = management_tools.ManagementToolRequest(
+        session_id=str(uuid.uuid4()), user_sub="user-1", tool_args={}
+    )
+    for tool_name in ("destroy_skill", "list_widgets"):
+        with pytest.raises(HTTPException) as excinfo:
+            await management_tools._dispatch(None, tool_name, body, uuid.uuid4())
+        assert excinfo.value.status_code == 404

@@ -165,9 +165,11 @@ async function createBoundAgentType(page: Parameters<typeof test>[0]['page']) {
   await page.getByRole('button', { name: /create agent type/i }).click()
   await page.getByLabel('Name').fill('delegator-agent')
   await bindRoleSop(page)
-  await page.getByText('None (no input required)').click()
-  await page.locator('[role="option"][data-value="typed"]').click()
-  await page.getByRole('dialog').getByRole('button', { name: /save/i }).click()
+  // Leave Input Type at its default (None) — a typed input now requires an
+  // Input Data Type, which is not the concern of these slug/plan tests. The
+  // form is otherwise valid once the role + SOP binding is present.
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: /save/i }).click()
 }
 
 test.describe('Agent A2A Communication and Slug Enforcement', () => {

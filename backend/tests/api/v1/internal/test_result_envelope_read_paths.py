@@ -44,6 +44,8 @@ from app.services.results.store import (
 
 class TestReadAdapter:
     def test_new_row_recorded_fact_wins(self):
+        # Simplified vocabulary: a recorded legacy ``json`` fact normalises to
+        # ``text`` (only typed/text are current declared types).
         assert _job_declared_result_type(
             SimpleNamespace(
                 result_type=AgentOutputType.json,
@@ -52,7 +54,7 @@ class TestReadAdapter:
                     output_type=AgentOutputType.json, input_type=AgentInputType.none
                 ),
             )
-        ) == "json"
+        ) == "text"
 
     def test_legacy_result_body_reads_as_text(self):
         """``{"result": ...}`` with no recorded type is the legacy auto task
@@ -68,6 +70,8 @@ class TestReadAdapter:
         ) == "text"
 
     def test_legacy_conversational_row_reads_as_markdown(self):
+        # Conversational agents are fixed to text under the simplified
+        # vocabulary (the chat surface still renders it as markdown).
         assert _job_declared_result_type(
             SimpleNamespace(
                 result_type=None,
@@ -77,7 +81,7 @@ class TestReadAdapter:
                     input_type=AgentInputType.conversation,
                 ),
             )
-        ) == "markdown"
+        ) == "text"
 
     def test_legacy_output_type_marker_respected(self):
         assert _job_declared_result_type(
@@ -91,6 +95,8 @@ class TestReadAdapter:
         ) == "typed"
 
     def test_envelope_shaped_legacy_payload_uses_payload_type(self):
+        # Legacy ``markdown`` in the payload reads as ``text`` (simplified
+        # vocabulary); the payload itself is never rewritten.
         assert _job_declared_result_type(
             SimpleNamespace(
                 result_type=None,
@@ -103,7 +109,7 @@ class TestReadAdapter:
                     output_type=AgentOutputType.auto, input_type=AgentInputType.none
                 ),
             )
-        ) == "markdown"
+        ) == "text"
 
     def test_typed_agent_with_data_type_reads_typed_for_historical_rows(self):
         assert _job_declared_result_type(
@@ -119,6 +125,7 @@ class TestReadAdapter:
         ) == "typed"
 
     def test_no_payload_falls_back_to_agent_type(self):
+        # Legacy stored output ``markdown`` normalises to ``text``.
         assert _job_declared_result_type(
             SimpleNamespace(
                 result_type=None,
@@ -128,7 +135,7 @@ class TestReadAdapter:
                     input_type=AgentInputType.none,
                 ),
             )
-        ) == "markdown"
+        ) == "text"
 
     def test_no_agent_type_still_resolves_recorded_fact(self):
         assert _job_declared_result_type(
@@ -297,8 +304,10 @@ class TestResultRepositoryFacts:
 
     def test_content_type_for_result_type_mapping(self):
         assert content_type_for_result_type("typed") == "application/json"
-        assert content_type_for_result_type("json") == "application/json"
-        assert content_type_for_result_type("markdown") == "text/markdown"
+        # Legacy ``json`` folds to ``text`` under the simplified vocabulary.
+        assert content_type_for_result_type("json") == "text/plain"
+        # ``markdown`` is a legacy label too — it also reads as ``text``.
+        assert content_type_for_result_type("markdown") == "text/plain"
         assert content_type_for_result_type("text") == "text/plain"
         # Legacy rows: the agent type's stored output type is the fallback.
         assert content_type_for_result_type(None, "markdown") == "text/markdown"

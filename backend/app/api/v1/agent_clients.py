@@ -1,4 +1,10 @@
-"""Agent Client Admin CRUD endpoints — JWT-protected, admin-facing.
+"""Agent Client Admin CRUD endpoints — JWT-protected, permission-gated.
+
+Every route is authorized against the manifest-declared ``agent::clients``
+resource type: ``read`` for list/get, ``manage`` for create, update, status
+change, credential rotation and delete.  (It previously used the bare
+``agent`` type, whose manifest action set cannot express ``manage`` — only
+``*::*`` holders could administer clients.)
 
 A client is an access grant bound to one agent type (input-interface only),
 distinct from an API key (identity credential). Provides:
@@ -17,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import require_permission
-from app.core.resource_types import RT_AGENT
+from app.core.resource_types import RT_AGENT_CLIENTS
 from app.core.tenant_context import get_tenant_context
 from app.db.models.agent_client import (
     AgentClient,
@@ -46,7 +52,14 @@ logger = logging.getLogger(__name__)
 
 AdminAgentClientRouter = APIRouter(prefix="/clients", tags=["Agent Clients"])
 
-_PERMISSION = require_permission(RT_AGENT, "manage")
+#: Read gate — listing/inspecting clients mirrors the manifest-declared
+#: ``agent::clients`` ``read`` action (grantable through the permission UI; a
+#: ``*::*``/``agent::*`` holder keeps full access).
+_PERMISSION = require_permission(RT_AGENT_CLIENTS, "read")
+
+#: Write gate — create, update, status change, credential rotation and delete
+#: all require ``agent::clients`` ``manage``.
+_MANAGE_PERMISSION = require_permission(RT_AGENT_CLIENTS, "manage")
 
 
 def _to_read(client: AgentClient) -> AgentClientRead:
@@ -110,7 +123,7 @@ async def list_clients(
     "",
     response_model=AgentClientCredentialResponse,
     status_code=201,
-    dependencies=[Depends(_PERMISSION)],
+    dependencies=[Depends(_MANAGE_PERMISSION)],
 )
 async def create_client(
     body: AgentClientCreate,
@@ -201,7 +214,7 @@ async def create_client(
 @AdminAgentClientRouter.post(
     "/{client_id}/credential",
     response_model=AgentClientCredentialResponse,
-    dependencies=[Depends(_PERMISSION)],
+    dependencies=[Depends(_MANAGE_PERMISSION)],
 )
 async def rotate_client_credential(
     client_id: uuid.UUID,
@@ -228,7 +241,7 @@ async def rotate_client_credential(
 @AdminAgentClientRouter.patch(
     "/{client_id}",
     response_model=AgentClientRead,
-    dependencies=[Depends(_PERMISSION)],
+    dependencies=[Depends(_MANAGE_PERMISSION)],
 )
 async def update_client(
     client_id: uuid.UUID,
@@ -271,7 +284,7 @@ async def update_client(
 @AdminAgentClientRouter.patch(
     "/{client_id}/status",
     response_model=AgentClientRead,
-    dependencies=[Depends(_PERMISSION)],
+    dependencies=[Depends(_MANAGE_PERMISSION)],
 )
 async def update_client_status(
     client_id: uuid.UUID,
@@ -307,7 +320,7 @@ async def update_client_status(
 @AdminAgentClientRouter.delete(
     "/{client_id}",
     response_model=AgentClientRevokeResponse,
-    dependencies=[Depends(_PERMISSION)],
+    dependencies=[Depends(_MANAGE_PERMISSION)],
 )
 async def delete_client(
     client_id: uuid.UUID,

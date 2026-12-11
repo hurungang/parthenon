@@ -30,7 +30,7 @@
     </a>
     <div class="nav-children">
       <a class="nav-item sub-item" data-view="agent-roles" data-group="agents" href="agents.html#view-agent-roles"><span class="nav-icon">👤</span>Agent Roles</a>
-      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="agents.html#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
+      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="agent-identities.html#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
       <a class="nav-item sub-item" data-view="agents" data-group="agents" href="agents.html#view-agents"><span class="nav-icon">🤖</span>Agent Types</a>
       <a class="nav-item sub-item" data-view="agent-management-panel" data-group="agents" href="agent-panel.html#view-agent-management-panel"><span class="nav-icon">🎛️</span>Agent Management Panel</a>
       <a class="nav-item sub-item" data-view="agent-executions" data-group="agents" href="executions.html#view-agent-executions"><span class="nav-icon">▶️</span>Agent Executions</a>
@@ -80,8 +80,8 @@
     <div class="nav-children">
       <a class="nav-item sub-item" data-view="observability" data-group="system" href="#view-observability"><span class="nav-icon">📊</span>Observability</a>
       <a class="nav-item sub-item" data-view="permissions" data-group="system" href="#view-permissions"><span class="nav-icon">🔐</span>Permissions</a>
-      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
       <a class="nav-item sub-item" data-view="model-configs" data-group="system" href="#view-model-configs"><span class="nav-icon">🧩</span>Model Configs</a>
+      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
       <a class="nav-item sub-item" data-view="decision-tools" data-group="system" href="decision.html#view-decision-tools"><span class="nav-icon">⚖️</span>Decision Tools</a>
       <a class="nav-item sub-item" data-view="sysone-providers" data-group="system" href="decision.html#view-sysone-providers"><span class="nav-icon">🧠</span>Decision Model Providers</a>
       <a class="nav-item sub-item" data-view="security-audit" data-group="system" href="#view-security-audit"><span class="nav-icon">🛡️</span>Security Audit</a>
@@ -135,33 +135,103 @@
 <!-- ═══════════════════════════════ VIEW: SYSTEM CONFIG ═══════════════════════════════ -->
 <div id="view-system-config" class="view">
   <div class="view-header">
-    <div><h2>System Configuration</h2><div class="view-desc">Manage identity providers, authentication, and platform settings</div></div>
-    <button class="btn btn-primary" onclick="mcFlashToast('Configuration saved to database.')">💾 Save All Changes</button>
+    <div><h2>System Config</h2><div class="view-desc">Model selection for this workspace. Status, the selector and the primary action stay inline — the explanation sits behind the <strong>?</strong> beside each section title.</div></div>
+    <span class="chip chip-gray">This workspace only</span>
   </div>
 
-  <!-- Per-workspace model selection (workflow generation + Control Center Assistant) -->
-  <div class="cfg-model-grid">
-    <div class="card cfg-model-card">
-      <div class="card-body">
-        <h4>Workflow Generation Model</h4>
-        <div class="cfg-hint">Select the model used for AI workflow generation (Skills and SOPs) in this workspace. Each workspace configures its own model.</div>
-        <div class="cfg-model-row">
-          <select class="form-control" id="cfg-workflow-model">
-            <option value="">Not configured</option>
-            <option value="gpt-4o" selected>gpt-4o (OpenAI Production)</option>
-            <option value="deepseek-chat">deepseek-chat (DeepSeek)</option>
-            <option value="claude-3-5-sonnet">claude-3-5-sonnet (Anthropic)</option>
+  <!-- Prototype control: the workspace's approved model catalogue -->
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-body" style="padding:14px 18px">
+      <div class="state-seg-label">Prototype control — workspace model catalogue</div>
+      <div class="state-seg" style="margin-bottom:6px">
+        <button class="on" id="sys-mode-available" onclick="sysSetModelMode('available')">Model configurations available</button>
+        <button id="sys-mode-none" onclick="sysSetModelMode('none')">No model configurations</button>
+      </div>
+      <div class="text-sm text-secondary">With no model configuration in the workspace, each section replaces its selector with the reason and a <strong>Manage model configurations</strong> action — and the assistant launcher routes here instead of opening the chat.</div>
+    </div>
+  </div>
+
+  <!-- ── Optimizer Model ────────────────────────────────────────────────── -->
+  <div class="card" id="cfg-optimizer-section" style="margin-bottom:16px">
+    <div class="card-header">
+      <h3 style="display:flex;align-items:center;gap:6px">Optimizer Model
+        <button class="help-q" aria-label="Help" onclick="event.stopPropagation();protoHelp(this,'Optimizer Model','<p>The model that powers the optimization-mode conversation — the chat that refines an optimized plan for one agent type. That conversation runs as the agent itself, with the agent\'s own identity and permissions; this is not a runtime model and it never changes how an agent runs.</p><p class=\'hp-strong\'>What this model is used for:</p><ul><li>The optimization conversation: every optimization-mode conversation in this workspace uses this model — its questions, its reasoning about the execution log, and the script refinement it proposes.</li><li>Defaults to your plan authoring model: leave it unset and optimization uses this workspace\'s Agent Plan Authoring Model. One editor, no second setting to keep in sync.</li><li>Workspace boundary: changing it affects subsequent optimization in this workspace only. Other workspaces keep their own choice.</li></ul><p>Only models enabled in this workspace\'s approved catalogue can be chosen. The optimizer never uses the agent type\'s runtime model unless that model was explicitly chosen here.</p><p>No substitution: when the chosen model is unavailable, optimization reports it and stops. It never silently falls back to another model.</p><p>Replay-only verification, single-use live-test approval and the script lifecycle are unchanged by this choice — it decides which model thinks, not what is allowed.</p>')">?</button>
+      </h3>
+      <span class="chip chip-gray">Applies to this workspace only</span>
+    </div>
+    <div class="card-body">
+      <div class="alert alert-warning sys-reminder" style="display:none;margin-bottom:14px">
+        <div><strong style="display:block;margin-bottom:2px">No usable optimizer model is configured for this workspace</strong>
+        Optimization conversations cannot start until you select one — or set the plan authoring model they inherit from.</div>
+      </div>
+      <div class="sys-no-options" style="display:none">
+        <p class="text-sm text-secondary" style="margin-bottom:8px">No model configurations available in this workspace. Add a model configuration first.</p>
+        <a class="btn btn-secondary btn-sm" href="#view-model-configs">Manage model configurations</a>
+      </div>
+      <div class="sys-has-options">
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <select class="form-control" id="om-select" style="max-width:380px" onchange="omChange()">
+            <option value="inherit" selected>Inherit the plan authoring model</option>
+            <option value="gpt-4.1">gpt-4.1 (OpenAI Production)</option>
+            <option value="claude-sonnet-4">claude-sonnet-4 (Anthropic Primary)</option>
+            <option value="stale" id="om-stale" style="display:none">gpt-4o-mini — no longer available</option>
           </select>
-          <button class="btn btn-primary btn-sm" onclick="mcFlashToast('Workflow generation model saved for this workspace.')">Save</button>
+          <button class="btn btn-primary btn-sm" onclick="sysSaveOptimizer()">Save</button>
         </div>
+        <div class="form-hint" id="om-state-note" style="margin-top:8px">Inheriting “gpt-4.1” from the plan authoring model.</div>
+        <div style="margin-top:6px"><button class="btn btn-link btn-sm" style="padding:0;font-size:11.5px" onclick="omStaleDemo()">Demo: the saved model becomes unavailable</button></div>
       </div>
     </div>
-    <div class="card cfg-model-card">
-      <div class="card-body">
-        <h4>Assistant Model</h4>
-        <div class="cfg-hint">Select the model used by the Control Center Assistant for your workspace. The choice is per tenant and only applies to this workspace.</div>
-        <div class="cfg-model-row">
-          <select class="form-control" id="cfg-assistant-model" onchange="asstOnModelChange(this.value)">
+  </div>
+
+  <!-- ── Plan & Workflow Authoring Model ────────────────────────────────── -->
+  <div class="card" id="cfg-authoring-section" style="margin-bottom:16px">
+    <div class="card-header">
+      <h3 style="display:flex;align-items:center;gap:6px">Plan &amp; Workflow Authoring Model
+        <button class="help-q" aria-label="Help" onclick="event.stopPropagation();protoHelp(this,'Plan &amp; Workflow Authoring Model','<p>One model per workspace authors plans and workflows. The choice applies to the current workspace only — other workspaces keep their own selection.</p><p class=\'hp-strong\'>This model is used for:</p><ul><li>Skill and SOP workflow generation</li><li>Implementation-plan generation</li><li>Optimization-plan generation</li></ul><p>Recommendation: choose a larger, higher-end model for the best plan quality. This is advisory — any enabled model can be saved — and it does not change the model your agents run on.</p><p>Options are limited to this workspace\'s enabled model configurations.</p>')">?</button>
+      </h3>
+      <span class="chip chip-green" id="cfg-authoring-state">Configured</span>
+    </div>
+    <div class="card-body">
+      <div class="alert alert-warning sys-reminder" style="display:none;margin-bottom:14px">
+        <div><strong style="display:block;margin-bottom:2px">No authoring model is configured for this workspace</strong>
+        Plan and workflow generation (including the Optimize action) is unavailable until you select one.</div>
+      </div>
+      <div class="sys-no-options" style="display:none">
+        <p class="text-sm text-secondary" style="margin-bottom:8px">No model configurations available in this workspace. Add a model configuration first.</p>
+        <a class="btn btn-secondary btn-sm" href="#view-model-configs">Manage model configurations</a>
+      </div>
+      <div class="sys-has-options">
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <select class="form-control" id="wf-system-model" style="max-width:380px" onchange="wfSetModelFromSelect(this.value)">
+            <option value="">Not configured</option>
+            <option value="gpt-4.1" selected>gpt-4.1 (OpenAI Production)</option>
+            <option value="claude-sonnet-4">claude-sonnet-4 (Anthropic Primary)</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro (Google Gemini Production)</option>
+          </select>
+          <button class="btn btn-primary btn-sm" onclick="sysSaveAuthoring()">Save</button>
+        </div>
+        <div class="form-hint" style="margin-top:8px">Options are limited to this workspace\'s enabled model configurations.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Control Center Assistant Model ─────────────────────────────────── -->
+  <div class="card" id="cfg-assistant-section">
+    <div class="card-header">
+      <h3 style="display:flex;align-items:center;gap:6px">Control Center Assistant Model
+        <button class="help-q" aria-label="Help" onclick="event.stopPropagation();protoHelp(this,'Control Center Assistant Model','<p>Select the model used by the Control Center Assistant for your workspace. The choice is per tenant and only applies to this workspace.</p>')">?</button>
+      </h3>
+      <span class="chip chip-blue">Per workspace</span>
+    </div>
+    <div class="card-body">
+      <div class="sys-no-options" style="display:none">
+        <p class="text-sm text-secondary" style="margin-bottom:8px">No model configurations available in this workspace. Add a model configuration first.</p>
+        <a class="btn btn-secondary btn-sm" href="#view-model-configs">Manage model configurations</a>
+      </div>
+      <div class="sys-has-options">
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <select class="form-control" id="cfg-assistant-model" style="max-width:380px" onchange="asstOnModelChange(this.value)">
             <option value="">Not configured (assistant cannot converse until a model is selected)</option>
             <option value="gpt-4o" selected>gpt-4o (OpenAI Production)</option>
             <option value="deepseek-chat">deepseek-chat (DeepSeek)</option>
@@ -171,178 +241,16 @@
         </div>
         <div class="form-hint" id="cfg-assistant-model-state" style="margin-top:8px;color:#15803D">✓ Configured — the assistant can converse in this workspace.</div>
       </div>
-    </div>
-  </div>
-
-  <div class="alert alert-info" style="margin-bottom:20px">
-    <div>
-      <strong style="display:block;margin-bottom:2px">Assistant tool loading</strong>
-      <p class="text-sm" style="margin:0">The assistant context always loads a small constant set of meta tools — <code>invoke_management_tool</code>, <code>get_management_tool_schema</code>, <code>list_management_tools</code>, <code>search_assistant_knowledge</code>, <code>human_intervene</code> — and discovers management tools on demand, so each turn carries a small token payload.</p>
-    </div>
-  </div>
-
-  <!-- OIDC Setup Instructions -->
-  <div class="alert alert-info">
-    <div>
-      <strong style="display:block;margin-bottom:2px">OIDC Client Setup</strong>
-      <p class="text-sm" style="margin:0"><strong>Root URL:</strong> <code>http://localhost:3000</code> &bull; <strong>Home URL:</strong> <code>http://localhost:3000/dashboard</code> &bull; <strong>Redirect URIs:</strong> <code>http://localhost:3000/callback</code> (PKCE login) and <code>http://localhost:3000/*</code> (dev wildcard). User identity: register a <strong>public</strong> OIDC client for PKCE — no secret needed (UI Client ID). Agent identity: register a single OIDC client for the agent realm.</p>
-    </div>
-  </div>
-
-  <div class="change-banner">
-    <div class="cb-icon">i</div>
-    <div class="cb-body"><h4>Independent Provider Configuration</h4><p>User identity and agent identity can be sourced from <strong>separate, independent</strong> OIDC providers. Configurations are persisted to the database — no YAML editing.</p></div>
-  </div>
-
-  <div class="tabs" id="oidc-config-tabs">
-    <div class="tab active" onclick="oidcSwitchConfigTab(this,'oidc-panel-user')">👤 User Identity Provider</div>
-    <div class="tab" onclick="oidcSwitchConfigTab(this,'oidc-panel-agent')">🤖 Agent Identity Provider</div>
-    <div class="tab" onclick="oidcSwitchConfigTab(this,'oidc-panel-general')">⚙️ General Settings</div>
-  </div>
-
-  <!-- USER IDENTITY PROVIDER TAB -->
-  <div id="oidc-panel-user" class="tab-panel active">
-    <div class="card">
-      <div class="card-body">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
-          <div style="display:flex;align-items:center;gap:8px">
-            <span style="font-size:18px">👤</span><span style="font-weight:600;font-size:15px">User Identity Provider</span>
-            <span class="config-badge not-configured" id="oidc-user-badge">Not Configured</span>
-          </div>
-          <label class="toggle" style="font-size:12px"><span>Enabled</span><input type="checkbox" id="oidc-user-enabled" checked><span class="toggle-slider"></span></label>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>Provider Type</label>
-            <select class="form-control" id="oidc-user-type" onchange="oidcUpdateBadges()">
-              <option value="">-- Select --</option><option value="oidc_generic">Generic OIDC</option><option value="keycloak">Keycloak</option><option value="azure_entraid">Azure EntraID</option>
-            </select>
-          </div>
-          <div class="form-group"><label>Display Name</label><input class="form-control" id="oidc-user-name" placeholder="User Provider"></div>
-        </div>
-        <div class="form-group"><label>Issuer URL <span style="color:var(--error)">*</span></label><input type="url" class="form-control" id="oidc-user-issuer" placeholder="https://auth.example.com/realms/my-realm"></div>
-        <div class="form-group"><label>UI Client ID (Public) <span style="color:var(--error)">*</span></label><input class="form-control" id="oidc-user-ui-client" placeholder="parthenon-api-ui"><div class="form-hint">Public client ID for browser PKCE login. No client secret needed.</div></div>
-        <div class="form-group"><label>Scopes</label><input class="form-control" id="oidc-user-scopes" value="openid profile email" disabled><div class="form-hint">Scopes are fixed to ensure correct OIDC claims.</div></div>
-
-        <button class="advanced-toggle" onclick="oidcToggleAdvanced('oidc-user-advanced')" id="oidc-user-advanced-toggle">▼ Advanced Options</button>
-        <div class="advanced-panel open" id="oidc-user-advanced">
-          <div style="font-weight:600;font-size:13px;margin-bottom:12px">Confidential Client (Backend)</div>
-          <div class="form-group"><label>Client ID (Confidential)</label><input class="form-control" id="oidc-user-client-id" placeholder="parthenon-user-client"></div>
-          <div class="form-group"><label style="display:flex;align-items:center;gap:8px">Client Secret <span class="config-badge not-configured" id="oidc-user-secret-chip">Not configured</span></label><div style="display:flex;gap:6px"><input type="password" class="form-control" id="oidc-user-secret" placeholder="•••••••• (unchanged if left empty)" style="flex:1"><button class="btn btn-secondary btn-sm" onclick="oidcTogglePw('oidc-user-secret',this)">👁️</button></div><div class="form-hint">Write-only: stored encrypted, never displayed or returned. Leave blank to keep the saved secret.</div></div>
-          <div class="form-group"><label>Claims Mapping</label><textarea class="form-control" id="oidc-user-claims" rows="3" placeholder="email:email&#10;name:display_name&#10;groups:roles" style="font-family:monospace;font-size:12px"></textarea><div class="form-hint">Key:value pairs, one per line. Maps OIDC claims to Parthenon attributes.</div></div>
-        </div>
-      </div>
-      <div class="card-footer" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-primary btn-sm" onclick="oidcSaveProvider('user')">💾 Save Provider</button>
-        <button class="btn btn-secondary btn-sm" onclick="oidcTestConfig('user')">🔍 Test Configuration</button>
-        <button class="btn btn-secondary btn-sm" onclick="oidcTestLogin('user')">🔑 Test Login</button>
+      <div class="alert alert-info" style="margin-top:14px;margin-bottom:0">
+        <div><strong style="display:block;margin-bottom:2px">The launcher follows this setting</strong>
+        With no assistant model configured, the Control Center Assistant launcher sends you here and closes any open chat. A running conversation can still be opened for history, where the in-chat guidance offers <em>Configure model</em> and closes the chat before navigating.</div>
       </div>
     </div>
   </div>
 
-  <!-- AGENT IDENTITY PROVIDER TAB -->
-  <div id="oidc-panel-agent" class="tab-panel">
-    <div class="card">
-      <div class="card-body">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
-          <div style="display:flex;align-items:center;gap:8px">
-            <span style="font-size:18px">🤖</span><span style="font-weight:600;font-size:15px">Agent Identity Provider</span>
-            <span class="config-badge not-configured" id="oidc-agent-badge">Not Configured</span>
-          </div>
-          <label class="toggle" style="font-size:12px"><span>Enabled</span><input type="checkbox" id="oidc-agent-enabled" checked><span class="toggle-slider"></span></label>
-        </div>
-        <div class="form-group">
-          <label class="toggle"><input type="checkbox" id="oidc-agent-same" onchange="oidcSyncAgent()"><span class="toggle-slider"></span><span style="font-size:13px;font-weight:500">Same as User Provider</span></label>
-          <div class="form-hint">When enabled, uses the same configuration as the User Identity Provider.</div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>Provider Type</label>
-            <select class="form-control" id="oidc-agent-type" onchange="oidcUpdateAgentBadge()">
-              <option value="">-- Select --</option><option value="oidc_generic">Generic OIDC</option><option value="keycloak">Keycloak</option><option value="azure_entraid">Azure EntraID</option>
-            </select>
-          </div>
-          <div class="form-group"><label>Display Name</label><input class="form-control" id="oidc-agent-name" placeholder="Agent Provider"></div>
-        </div>
-        <div class="form-group"><label>Issuer URL <span style="color:var(--error)">*</span></label><input type="url" class="form-control" id="oidc-agent-issuer" placeholder="https://auth.example.com/realms/agent-realm"></div>
-        <div class="form-group"><label>UI Client ID</label><input class="form-control" id="oidc-agent-ui-client" placeholder="parthenon-agent-ui"><div class="form-hint">Client ID for agent realm OAuth flows.</div></div>
-        <div class="form-group"><label>Scopes</label><input class="form-control" id="oidc-agent-scopes" value="openid profile email offline_access" disabled></div>
-
-        <button class="advanced-toggle" onclick="oidcToggleAdvanced('oidc-agent-advanced')" id="oidc-agent-advanced-toggle">▶ Advanced Options</button>
-        <div class="advanced-panel" id="oidc-agent-advanced">
-          <div style="font-weight:600;font-size:13px;margin-bottom:12px">Confidential Client</div>
-          <div class="form-group"><label>Client ID (Confidential)</label><input class="form-control" id="oidc-agent-client-id" placeholder="parthenon-agent-client"></div>
-          <div class="form-group"><label style="display:flex;align-items:center;gap:8px">Client Secret <span class="config-badge not-configured" id="oidc-agent-secret-chip">Not configured</span></label><div style="display:flex;gap:6px"><input type="password" class="form-control" id="oidc-agent-secret" placeholder="•••••••• (unchanged if left empty)" style="flex:1"><button class="btn btn-secondary btn-sm" onclick="oidcTogglePw('oidc-agent-secret',this)">👁️</button></div><div class="form-hint">Write-only: stored encrypted, never displayed or returned. Leave blank to keep the saved secret.</div></div>
-          <div class="form-group"><label>Claims Mapping</label><textarea class="form-control" id="oidc-agent-claims" rows="3" placeholder="agent_name:client_name&#10;agent_type:agent_type&#10;permissions:roles" style="font-family:monospace;font-size:12px"></textarea></div>
-        </div>
-      </div>
-      <div class="card-footer" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-primary btn-sm" onclick="oidcSaveProvider('agent')">💾 Save Provider</button>
-        <button class="btn btn-secondary btn-sm" onclick="oidcTestConfig('agent')">🔍 Test Configuration</button>
-        <button class="btn btn-secondary btn-sm" onclick="oidcTestLogin('agent')">🔑 Test Login</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- GENERAL SETTINGS TAB -->
-  <div id="oidc-panel-general" class="tab-panel">
-    <!-- Super Admin -->
-    <div class="card">
-      <div class="card-header"><h3>Super Admin Configuration</h3></div>
-      <div class="card-body">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;padding:12px;background:#FAFBFC;border-radius:6px">
-          <span style="font-size:13px;color:var(--text-secondary)">Status:</span>
-          <span class="chip chip-green" id="oidc-sa-chip">Enabled</span>
-          <span style="font-size:13px;color:var(--text-secondary)">&mdash; Username:</span>
-          <strong style="font-size:13px">admin</strong>
-        </div>
-        <div class="form-group">
-          <label class="toggle" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" id="oidc-toggle-sa" checked onchange="oidcToggleSA()"><span class="toggle-slider"></span>
-            <span style="font-size:13px;font-weight:500">Enable Super Admin Login</span>
-          </label>
-          <div class="form-hint" style="margin-left:44px;margin-top:6px">When enabled, the super admin can log in regardless of OIDC status. Disable in production once OIDC is confirmed working.</div>
-        </div>
-        <div id="oidc-sa-warn-disabled" class="alert alert-warning" style="display:none"><div><strong style="display:block;margin-bottom:4px">⚠️ Super Admin Disabled</strong><p class="text-sm">Only OIDC-authenticated users can access the platform. If OIDC becomes unreachable, re-enable via <code>PARTHENON_SUPER_ADMIN_ENABLED=true</code> or DB access.</p></div></div>
-        <div id="oidc-sa-warn-enabled" class="alert alert-info"><div><strong style="display:block;margin-bottom:4px">Super Admin is Enabled</strong><p class="text-sm">Provides disaster recovery fallback. Disable once OIDC auth is confirmed working in production.</p></div></div>
-      </div>
-    </div>
-
-    <!-- Platform Settings (preserved from original) -->
-    <div class="card">
-      <div class="card-header"><h3>Platform Settings</h3></div>
-      <div class="card-body">
-        <div class="form-row">
-          <div class="form-group"><label>Platform Name</label><input class="form-control" value="Parthenon"></div>
-          <div class="form-group"><label>Default Agent Timeout (seconds)</label><input class="form-control" type="number" value="300"></div>
-          <div class="form-group"><label>Max Concurrent Executions</label><input class="form-control" type="number" value="50"></div>
-          <div class="form-group"><label>Log Retention (days)</label><input class="form-control" type="number" value="90"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Feature Flags -->
-    <div class="card">
-      <div class="card-header"><h3>Feature Flags</h3></div>
-      <div class="card-body">
-        <div class="form-group"><label class="toggle"><input type="checkbox" checked><span class="toggle-slider"></span> Enable Agent Delegation</label></div>
-        <div class="form-group"><label class="toggle"><input type="checkbox" checked><span class="toggle-slider"></span> Enable MCP Passthrough Auth</label></div>
-        <div class="form-group"><label class="toggle"><input type="checkbox"><span class="toggle-slider"></span> Enable Audit Trail</label></div>
-        <div class="form-group" style="margin-bottom:0"><label class="toggle"><input type="checkbox"><span class="toggle-slider"></span> Enable Experimental Providers</label></div>
-      </div>
-    </div>
-
-    <!-- Dev/Demo Setup Wizard -->
-    <div class="card">
-      <div class="card-header"><h3>💻 Dev/Demo Setup Wizard</h3></div>
-      <div class="card-body">
-        <div class="alert alert-info" style="margin-bottom:0">
-          <div><strong style="display:block;margin-bottom:4px">Setup Wizard Preserved</strong>
-            <p class="text-sm">The first-run setup wizard is preserved for dev/demo environments. On fresh deployments with no OIDC configured and no super admin enabled, the guided wizard appears automatically. Supports bundled Keycloak and external OIDC (Keycloak, Azure EntraID). Wizard output is now saved to the <strong>database system config</strong> instead of <code>config/identity.yaml</code>.</p>
-          </div>
-        </div>
-      </div>
-    </div>
+  <div class="alert alert-info" style="margin-top:16px">
+    <div><strong style="display:block;margin-bottom:2px">Looking for identity providers?</strong>
+    Sign-in and agent identity providers are configured under <a href="tenancy.html#view-tenant-identity-providers" style="color:var(--primary);font-weight:600">Tenant Admin → Sign-In Providers</a>. This page holds only the model selection for the current workspace.</div>
   </div>
 </div>
 
@@ -431,21 +339,10 @@
     </div>
 
     <div class="card">
-      <div class="card-header"><h3>System Configuration</h3></div>
+      <div class="card-header"><h3>Plan &amp; Workflow Authoring Model</h3></div>
       <div class="card-body">
-        <div class="form-group" style="margin-bottom:10px">
-          <label>Workflow Generation</label>
-          <div class="form-hint" style="margin-top:0">Select the AI model used for Skill and SOP workflow generation and preview.</div>
-        </div>
-        <div class="form-group">
-          <label>Generation Model</label>
-          <select id="wf-system-model" class="form-control" onchange="wfSetModelFromSelect(this.value)"></select>
-          <div class="form-hint">Options are loaded from configured model providers.</div>
-        </div>
-        <div style="display:flex;gap:8px">
-          <button class="btn btn-primary" onclick="wfSaveSystemModel()">Save</button>
-          <button class="btn btn-secondary" onclick="wfSyncPreviewHeader()">Refresh Preview Header</button>
-        </div>
+        <p class="text-sm text-secondary" style="margin-bottom:12px">One model per workspace authors plans, skills and SOP workflows. It is selected on System Config, next to the optimizer and assistant models.</p>
+        <button class="btn btn-secondary btn-sm" onclick="showView('system-config')">Open System Config →</button>
       </div>
     </div>
   </div>
@@ -1652,45 +1549,71 @@ mcRenderCascade('mcCascadeTree');
 mcRenderCascade('mcCascadeModalTree');
 </script>
 
-<!-- ═══ authoring / optimizer model configuration (separate-optimization-from-execution, optimizer-conversational-agent) ═══ -->
+<!-- ═══ System Config — model selection (concise + `?` detail) ═══ -->
 <script>
-function amChange() { document.getElementById('am-save').disabled = !document.getElementById('am-select').value; }
-function amSave() {
-  var v = document.getElementById('am-select').value;
-  if (!v) { mcpToast('Select an enabled model first.', 'error'); return; }
-  document.getElementById('am-reminder').style.display = 'none';
-  var st = document.getElementById('am-state');
-  st.textContent = 'Configured'; st.className = 'chip chip-green';
-  var saved = document.getElementById('am-saved');
-  saved.style.display = 'flex';
-  document.getElementById('am-saved-body').textContent = '“' + v + '” now authors plans in this workspace. The reminder is cleared and plan generation / Optimize are unblocked.';
-  mcpToast('Authoring model saved — reminder cleared.', 'success');
+/* Each section keeps status, selector and action inline. The long explanation
+   lives in the shared `?` popover (protoHelp). "No model configurations" is a
+   real shipped state: the selector is replaced by the reason plus a
+   Manage model configurations action. */
+function sysSectionParts(){
+  return {
+    has: document.querySelectorAll('#view-system-config .sys-has-options'),
+    none: document.querySelectorAll('#view-system-config .sys-no-options'),
+    remind: document.querySelectorAll('#view-system-config .sys-reminder')
+  };
 }
+window.sysSetModelMode = function(mode){
+  var p = sysSectionParts();
+  var available = mode === 'available';
+  p.has.forEach(function(el){ el.style.display = available ? '' : 'none'; });
+  p.none.forEach(function(el){ el.style.display = available ? 'none' : ''; });
+  p.remind.forEach(function(el){ el.style.display = available ? 'none' : 'flex'; });
+  document.getElementById('sys-mode-available').classList.toggle('on', available);
+  document.getElementById('sys-mode-none').classList.toggle('on', !available);
+  /* Assistant launcher state follows the catalogue. */
+  document.body.setAttribute('data-assistant-model', available ? 'yes' : 'none');
+  if (typeof asstSyncModelHint === 'function') asstSyncModelHint();
+  var st = document.getElementById('cfg-authoring-state');
+  if (st) { st.textContent = available ? 'Configured' : 'No model available'; st.className = 'chip ' + (available ? 'chip-green' : 'chip-yellow'); }
+  mcpToast(available ? 'Workspace catalogue restored — selectors and actions are back.' : 'No model configurations in this workspace — each section points at Manage model configurations.', 'info');
+};
+
+window.sysSaveAuthoring = function(){
+  var v = document.getElementById('wf-system-model').value;
+  if (!v) { mcpToast('Select an enabled model first.', 'error'); return; }
+  wfSetModelFromSelect(v);
+  wfSyncPreviewHeader();
+  document.getElementById('cfg-authoring-state').textContent = 'Configured';
+  document.getElementById('cfg-authoring-state').className = 'chip chip-green';
+  mcFlashToast('Settings saved successfully');
+};
+
+window.sysSaveOptimizer = function(){
+  var v = document.getElementById('om-select').value;
+  var note = document.getElementById('om-state-note');
+  if (v === 'stale') { mcpToast('Choose an enabled model first — the stale value cannot be saved.', 'error'); return; }
+  if (v === 'inherit') note.textContent = 'Inheriting “gpt-4.1” from the plan authoring model.';
+  else note.textContent = 'Optimization runs on “' + v + '”.';
+  mcFlashToast('Settings saved successfully');
+};
+
 function omChange() {
   var v = document.getElementById('om-select').value;
-  var st = document.getElementById('om-state');
-  var rem = document.getElementById('om-reminder');
-  rem.style.display = 'none';
-  if (v === 'inherit') { st.textContent = 'Inheriting the plan authoring model'; st.className = 'chip chip-gray'; }
-  else if (v === 'stale') {
-    st.textContent = 'Blocked — stale value'; st.className = 'chip chip-red';
-    rem.style.display = 'flex';
-    document.getElementById('om-reminder-title').textContent = 'The saved optimizer model “gpt-4o-mini” is no longer available in this workspace.';
-    document.getElementById('om-reminder-body').textContent = ' Re-select an enabled model to save. The stale value stays visible — it is never auto-cleared or silently substituted.';
+  var note = document.getElementById('om-state-note');
+  if (v === 'stale') {
+    note.textContent = 'The saved optimizer model “gpt-4o-mini” is no longer available in this workspace. Re-select an enabled model to save — Save stays blocked.';
+    note.style.color = '#B91C1C';
+    return;
   }
-  else { st.textContent = 'Selected'; st.className = 'chip chip-green'; }
+  note.style.color = '';
+  if (v === 'inherit') note.textContent = 'Will inherit the plan authoring model when you save.';
+  else note.textContent = 'Optimization runs on “' + v + '”.';
 }
 function omStaleDemo() {
   document.getElementById('om-stale').style.display = 'block';
   document.getElementById('om-select').value = 'stale';
   omChange();
   mcpToast('Saved model is no longer enabled — Save is blocked until you re-select.', 'info');
-}
-function omSave() {
-  var v = document.getElementById('om-select').value;
-  if (!v || v === 'stale') { mcpToast('Choose an enabled model first — the stale value cannot be saved.', 'error'); return; }
-  document.getElementById('om-reminder').style.display = 'none';
-  mcpToast('Optimizer model saved (one PUT) — subsequent optimization in this workspace uses ' + (v === 'inherit' ? 'the plan authoring model' : v) + '.', 'success');
 }
 </script>
 <script>

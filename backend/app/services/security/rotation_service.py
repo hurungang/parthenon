@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, null, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.credential_vault import get_vault
@@ -177,12 +177,19 @@ def _envelope_locations() -> list[SecretLocation]:
 
 
 def _tenant_expression(location: SecretLocation):
-    """The tenant-id expression for a location (parent-resolved when needed)."""
+    """The tenant-id expression for a location (parent-resolved when needed).
+
+    Platform-scope locations without a ``tenant_id`` column (platform-only
+    configuration tables) yield SQL ``NULL``: ``NULL IS NULL`` matches on a
+    platform rotation and ``NULL = :tenant_id`` matches nothing, so a
+    tenant-scoped rotation never touches platform-only rows.
+    """
     if location.scope_owner in (
         SecretScopeOwner.tenant,
         SecretScopeOwner.platform,
     ):
-        return _table(location.table).c.get("tenant_id")
+        tenant_col = _table(location.table).c.get("tenant_id")
+        return tenant_col if tenant_col is not None else null()
     if location.table == "mcp_sessions":
         return _table("mcp_servers").c.tenant_id
     if location.table == "channel_properties":

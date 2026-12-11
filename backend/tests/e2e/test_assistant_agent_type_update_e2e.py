@@ -133,7 +133,7 @@ async def test_assistant_agent_type_update_full_flow(cc_client, cc_app, allow_al
         kwargs.pop("cert", None)
         return real_internal_httpx_client(**kwargs)
 
-    async def _fake_user_sub(user_jwt):
+    async def _fake_user_sub(*_args, **_kwargs):
         return "user-1"
 
     monkeypatch.setattr(tool_routing, "internal_httpx_client", _asgi_internal_client)

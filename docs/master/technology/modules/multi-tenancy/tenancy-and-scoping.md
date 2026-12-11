@@ -24,7 +24,7 @@ This page covers the tenancy mechanism itself: the platform switch, per-request 
 | Signed propagation | CC signs the `X-Internal-Tenant-*` set on internal clients; AR (`ControlCenterCertificateMiddleware`) and CH (`ControlPlaneMiddleware`) verify but never sign; forwarders re-emit |
 | Row-level scoping | Closure-factory criteria (lambda-SQL cache safe), INSERT stamping, miss auditing, identity-plane exemption |
 | Permission containment | Tenant-scoped role collection/policy lookup; root blanket grant; no-membership gate |
-| Per-tenant OIDC registry | `(tenant, scope)` cache with own → shared → root resolution; validation-time tenant-claim injection; per-tenant scope uniqueness |
+| Per-tenant OIDC registry | `(tenant, scope)` cache with own-slot resolution (root slot when tenancy is off; no shared/root fallback); validation-time tenant-claim injection; per-tenant scope uniqueness |
 | JIT default role | `DefaultTenantRole` presets + admission hook on first OIDC sign-in |
 | Tenant lifecycle services | `TenantService`, `TenantProvisioningService`, `TenantAdoptionService`, `TenantAuditService`, root-tenant helpers |
 
@@ -40,7 +40,7 @@ The root tenant is the platform's own workspace (`root` / `Root`, `is_system_ten
 - **Identity plane exemption is statement-scoped.** `execute_unscoped` executes one statement outside the scope (PlatformUser-by-sub, JIT upserts, operator Identity-by-subject). Caveat: exempt-loaded entities enter the identity map; consume the loaded object rather than re-`get()`ing it.
 - **Internal traffic verifies at the gateway.** `/api/v1/internal/*` requests verify the signed header set before any query runs; `require_internal_tenant_context` fails closed on data-plane routers.
 - **The tenant claim is never taken from a request header.** It is injected at validation time from the resolved login context.
-- **Provider resolution never widens.** Own slot → shared (tenant-less) slot → root slot; none of the three fails closed.
+- **Provider resolution never widens.** Own slot only; the root slot serves tenancy-off deployments. Any unresolved slot fails closed.
 
 ---
 
@@ -112,7 +112,7 @@ The root tenant is the platform's own workspace (`root` / `Root`, `is_system_ten
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `OIDCProviderRegistry` / `.initialize` / `.get_provider` / `._load_root_tenant_id` / `._resolve_cached` | class / methods | Per-tenant cache; own → shared → root resolution across provider/secret/JWKS/discovery | `backend/app/services/oidc_provider_registry.py` |
+| `OIDCProviderRegistry` / `.initialize` / `.get_provider` / `._load_root_tenant_id` / `._resolve_cached` | class / methods | Per-tenant cache; own-slot resolution (root slot when tenancy is off) across provider/secret/JWKS/discovery | `backend/app/services/oidc_provider_registry.py` |
 | `IdentityProviderConfig` / `IdentityProviderConfig.default_tenant_role` | model / column | Per-tenant provider binding and JIT default role | `backend/app/db/models/identity_provider_config.py` |
 | `OIDCConfigService` / `OIDCClient` | classes | Per-tenant provider CRUD (scope uniqueness) and tenant-claim-aware validation | `backend/app/services/oidc_config_service.py`, `backend/app/core/oidc_client.py` |
 | `DefaultTenantRole` / `DefaultTenantRolePreset` / `DEFAULT_TENANT_ROLE_PRESETS` | enum / class / constant | The four seeded preset keys and their permissions | `backend/app/services/tenancy/default_tenant_roles.py` |
@@ -134,7 +134,7 @@ The root tenant is the platform's own workspace (`root` / `Root`, `is_system_ten
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `AuthProvider` | store | Active/available tenant state, tri-state tenancy flag, `refreshProviders` | `frontend/src/stores/AuthContext.tsx` |
-| `LoginPage` | component | Workspace-address finder, `?workspace=` deep link, password card, non-gating OIDC button, root-only super-admin entry | `frontend/src/pages/auth/LoginPage.tsx` |
+| `LoginPage` | component | Workspace-address finder, `?workspace=` deep link and the `/:slug/login` workspace route, password card, non-gating OIDC button, post-credential workspace chooser, root-only super-admin entry | `frontend/src/pages/auth/LoginPage.tsx` |
 | `extractSlugCandidate` / `bindWorkspace` | functions | Slug derivation and single binding choke point | `frontend/src/pages/auth/LoginPage.tsx` |
 | `OidcCallback` | component | Verify-then-bind completion, tenant-resolved exchange | `frontend/src/pages/auth/OidcCallback.tsx` |
 | `tenantAuthApi` | module | Discovery, memberships, login/register, per-tab slug storage, remember hint | `frontend/src/api/tenantAuthApi.ts` |

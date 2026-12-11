@@ -1,7 +1,7 @@
 # Test Plan Summary: Multi-Tenancy (multi-tenant-support)
 
 > Master QA record for the completed change `multi-tenant-support`.
-> Full detailed plan: `docs/changes/multi-tenant-support/test-plan.md` (coverage areas 2.1–2.14, scenarios CS-01..CS-47, edge cases E-01..E-20).
+> Coverage spans the multi-tenancy areas, scenarios CS-01..CS-47 and edge cases E-01..E-20 recorded in this plan.
 
 ## 1. Test Strategy
 
@@ -180,3 +180,63 @@ The protection guarantee is tenant-scoped, so it is a first-class isolation dime
 - `backend/tests/db/test_tenant_secret_encryption_schema.py` — key-table constraints and NULL-tenant platform key.
 - Regression: `backend/tests/integration/test_multitenant_auth_chain.py`,
   `backend/tests/security/test_cross_tenant_isolation.py`, `backend/tests/integration/test_database_isolation.py`.
+
+---
+
+## platform-email-integration & workspace-signin Update (2026-12)
+
+Two changes add tenancy dimensions rather than new tenant modes: platform email is a
+**platform-scoped (tenant-less)** capability, and sign-in became workspace-aware.
+
+**Platform email — platform scope, not a tenant channel**
+
+- The integration and its credential envelope live under the **platform scope** (null tenant id);
+  the delivery record is platform-scoped. No tenant channel, group mapping or notification log row is
+  ever created by a platform send — asserted against real rows.
+- A **tenant administrator or tenant user** is refused on every integration route (read, save,
+  remove, test send, delivery list) with no provider family, sender or key-name detail, and no tenant
+  surface lists platform email among its channels.
+- The integration resolves the root-tenant context for permission evaluation only; the mail path
+  itself reads no tenant setting or credential and succeeds with no workspace context at all.
+- Behaviour is identical with `multi_tenancy_enabled` **on and off**: availability, test send, the
+  registration gate, sign-in admission, registration verification and reset/change carriage —
+  including that a closed gate refuses registration and an unverified account is refused a session in
+  both states.
+- The verification/reset digest locations are hashed (one-way) and are not envelope-encrypted; the
+  only accepted null-tenant key row remains the platform-scope one.
+
+**Workspace sign-in — one session, one tenant**
+
+- Membership resolution is tenant-authoritative: a one-membership account enters directly, a
+  multi-membership account chooses, an explicit workspace must be one the user belongs to, and no
+  active membership yields the existing no-access outcome (never a silent tenant switch).
+- The intermediate selection credential is short-lived and single-purpose and is rejected by every
+  protected API; successful selection binds the session to exactly one tenant claim.
+- The branded `/<workspace>/login` route resolves the workspace by slug (normalised,
+  case-insensitive); unknown or suspended workspaces render a recovery state and platform routes are
+  never reachable from a tenant workspace context.
+- Dashboard session-health is tenant-contained: a workspace with no MCP servers shows zero token-health
+  items even when another workspace has an expired session.
+- Registration verification requests carry the workspace (`email_verification_requests.tenant_id`,
+  nullable for legacy) so the message and landing page name it; a legacy token-only link derives the
+  workspace from the account.
+- With tenancy disabled there is no chooser and root-only behaviour is preserved.
+
+**Test files (verified present)**
+
+- `backend/tests/api/v1/test_platform_email_integration_api.py` — platform-scoped CRUD, route ordering, delivery filters, permission-denial leak sweep
+- `backend/tests/security/test_platform_email_permissions.py` — tenant admin/user denied via the real permission engine; root platform admin allowed; no tenant channel created
+- `backend/tests/api/v1/test_registration_gate.py`, `backend/tests/api/v1/test_signin_admission_gate.py` — gate refusal and admission refusal with no token, tenancy-off parity
+- `backend/tests/test_tenant_registration.py` — token-free registration contract, tenancy-off admission, workspace selection and verification-workspace persistence
+- `backend/tests/services/test_platform_mail_dispatcher.py` — no `NotificationChannel` / `ChannelProperty` / `NotificationLog` row from a platform send; no tenant resolution
+- `backend/tests/services/test_platform_email_availability.py` — scope isolation (null-integration attempts never taint a new integration), resolver agreement
+- `backend/tests/core/test_platform_email_secrets.py`, `backend/tests/core/test_secret_registry.py` — null-tenant platform-scope envelope, AAD record binding, digest not envelope
+- `backend/tests/db/test_platform_email_schema.py` — singleton/constraint/cascade proof, delivery `integration_id` nulling, grandfathering backfill
+- `backend/tests/api/v1/test_workspace_selection_api.py`, `backend/tests/unit/test_platform_account_auth.py` — membership resolution, selection-credential exchange and rejection
+- `backend/tests/security/test_token_health_tenant_scope.py` — dashboard session-health containment
+- `backend/tests/db/test_email_verification_workspace_schema.py` — nullable workspace on the verification request
+- `frontend/src/__tests__/PlatformSettingsPage.test.tsx`, `frontend/src/__tests__/ResourceTypeManifestMirror.test.ts` — platform surface + `tenant::identity_providers` mirror parity
+- `frontend/src/__tests__/LoginPage.workspace.test.tsx`, `frontend/src/__tests__/VerifyEmailPage.workspace.test.tsx`
+- `e2e/tests/platform-email.spec.ts` — tenant-boundary refusal case; `e2e/tests/platform-email.real-backend.spec.ts`
+- `e2e/tests/workspace-signin.spec.ts` — branded login, chooser, unknown-workspace recovery
+- `e2e/tests/multi-tenant-login-flows.spec.ts` — suspended/deleted tenant sign-in and session semantics (unchanged reference)

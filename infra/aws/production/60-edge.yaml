@@ -1,0 +1,280 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Parthenon on AWS - public edge: ACM certificate, ALB, target groups, TLS
+  listener, path routing and the DNS record.
+
+Parameters:
+  Prefix:
+    Type: String
+    Default: parthenon
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnet1:
+    Type: AWS::EC2::Subnet::Id
+  PublicSubnet2:
+    Type: AWS::EC2::Subnet::Id
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  Hostname:
+    Type: String
+    Description: Public hostname, e.g. parthenon.example.com
+  HostedZoneId:
+    Type: String
+    Description: Route 53 hosted zone that owns the hostname
+  CreateCertificate:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Create an ACM certificate and DNS record (requires HostedZoneId)
+  EnableMcpIngress:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Expose /mcp* on Communication Hub (product decision, off by default)
+
+Conditions:
+  CreateCert: !Equals [!Ref CreateCertificate, "true"]
+  EnableMcp: !Equals [!Ref EnableMcpIngress, "true"]
+
+Resources:
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: CreateCert
+    Properties:
+      DomainName: !Ref Hostname
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref Hostname
+          HostedZoneId: !Ref HostedZoneId
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-edge"
+
+  Alb:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub "${Prefix}-alb"
+      Scheme: internet-facing
+      Type: application
+      IpAddressType: ipv4
+      Subnets:
+        - !Ref PublicSubnet1
+        - !Ref PublicSubnet2
+      SecurityGroups:
+        - !Ref AlbSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-alb"
+
+  ControlCenterTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub "${Prefix}-cc"
+      Port: 8000
+      Protocol: HTTP
+      TargetType: ip
+      VpcId: !Ref VpcId
+      HealthCheckEnabled: true
+      HealthCheckPath: /health
+      HealthCheckProtocol: HTTP
+      HealthCheckIntervalSeconds: 30
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher:
+        HttpCode: "200"
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: "30"
+        - Key: stickiness.enabled
+          Value: "true"
+        - Key: stickiness.type
+          Value: "lb_cookie"
+        - Key: stickiness.lb_cookie.duration_seconds
+          Value: "3600"
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-cc"
+
+  FrontendTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub "${Prefix}-fe"
+      Port: 80
+      Protocol: HTTP
+      TargetType: ip
+      VpcId: !Ref VpcId
+      HealthCheckEnabled: true
+      HealthCheckPath: /health
+      HealthCheckProtocol: HTTP
+      HealthCheckIntervalSeconds: 30
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher:
+        HttpCode: "200"
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: "30"
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-fe"
+
+  CommunicationHubTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub "${Prefix}-ch"
+      Port: 8002
+      Protocol: HTTP
+      TargetType: ip
+      VpcId: !Ref VpcId
+      HealthCheckEnabled: true
+      HealthCheckPath: /health
+      HealthCheckProtocol: HTTP
+      HealthCheckIntervalSeconds: 30
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher:
+        HttpCode: "200"
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: "30"
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-ch"
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - !If
+          - CreateCert
+          - Type: redirect
+            RedirectConfig:
+              Protocol: HTTPS
+              Port: "443"
+              StatusCode: HTTP_301
+          - Type: forward
+            TargetGroupArn: !Ref FrontendTargetGroup
+
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Condition: CreateCert
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Port: 443
+      Protocol: HTTPS
+      Certificates:
+        - CertificateArn: !Ref Certificate
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontendTargetGroup
+
+  ApiRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !If [CreateCert, !Ref HttpsListener, !Ref HttpListener]
+      Priority: 10
+      Conditions:
+        - Field: path-pattern
+          Values: ["/api/*"]
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref ControlCenterTargetGroup
+
+  GatewayRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !If [CreateCert, !Ref HttpsListener, !Ref HttpListener]
+      Priority: 11
+      Conditions:
+        - Field: path-pattern
+          Values: ["/gateway/*"]
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref ControlCenterTargetGroup
+
+  HealthRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !If [CreateCert, !Ref HttpsListener, !Ref HttpListener]
+      Priority: 12
+      Conditions:
+        - Field: path-pattern
+          Values: ["/health"]
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref ControlCenterTargetGroup
+
+  WebSocketRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !If [CreateCert, !Ref HttpsListener, !Ref HttpListener]
+      Priority: 13
+      Conditions:
+        - Field: path-pattern
+          Values: ["/ws*"]
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref ControlCenterTargetGroup
+
+  McpRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Condition: EnableMcp
+    Properties:
+      ListenerArn: !If [CreateCert, !Ref HttpsListener, !Ref HttpListener]
+      Priority: 14
+      Conditions:
+        - Field: path-pattern
+          Values: ["/mcp*"]
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref CommunicationHubTargetGroup
+
+  DnsRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: CreateCert
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref Hostname
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt Alb.DNSName
+        HostedZoneId: !GetAtt Alb.CanonicalHostedZoneID
+        EvaluateTargetHealth: false
+
+Outputs:
+  AlbDnsName:
+    Value: !GetAtt Alb.DNSName
+    Export:
+      Name: !Sub "${Prefix}-AlbDnsName"
+  AlbCanonicalHostedZoneId:
+    Value: !GetAtt Alb.CanonicalHostedZoneID
+    Export:
+      Name: !Sub "${Prefix}-AlbCanonicalHostedZoneId"
+  AlbArn:
+    Value: !Ref Alb
+    Export:
+      Name: !Sub "${Prefix}-AlbArn"
+  ControlCenterTargetGroupArn:
+    Value: !Ref ControlCenterTargetGroup
+    Export:
+      Name: !Sub "${Prefix}-CcTargetGroupArn"
+  FrontendTargetGroupArn:
+    Value: !Ref FrontendTargetGroup
+    Export:
+      Name: !Sub "${Prefix}-FeTargetGroupArn"
+  CommunicationHubTargetGroupArn:
+    Value: !Ref CommunicationHubTargetGroup
+    Export:
+      Name: !Sub "${Prefix}-ChTargetGroupArn"
+  CertificateArn:
+    Condition: CreateCert
+    Value: !Ref Certificate
+    Export:
+      Name: !Sub "${Prefix}-CertificateArn"

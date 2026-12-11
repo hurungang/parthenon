@@ -1,7 +1,7 @@
 # Agent Data Type Registry
 
 ## Overview
-The Agent Data Type Registry provides a centralized catalogue where platform administrators define reusable, typed schemas — each composed of named fields with declared types (string, number, boolean, date, enum, and multi-line text). A data type is the platform's **single contract unit**: the same registry entry defines an agent's input and/or its output, and the input data type that user-defined [decision tools](decision-tools.md) consume — their authors select existing data types read-only when defining a tool, while a decision tool's returned shape is the answer contract derived from its questions, not a second data type. A structure such as a passenger list — a request with a list of passengers, each with a name, an adult/child/infant type, and a bag count — can be modelled entirely in the registry, with no hand-written schema. Administrators edit one definition through two interchangeable views (a guided field editor and a schema source view), lifetime safeguards protect consumers, and changes propagate everywhere the data type is used.
+The Agent Data Type Registry provides a centralized catalogue where platform administrators define reusable, typed schemas — each composed of named fields with declared types (string, number, boolean, date, datetime, enum, and multi-line text). A data type is the platform's **single contract unit**: the same registry entry defines an agent's input and/or its output, and the input data type that user-defined [decision tools](decision-tools.md) consume — their authors select existing data types read-only when defining a tool, while a decision tool's returned shape is the answer contract derived from its questions, not a second data type. A structure such as a passenger list — a request with a list of passengers, each with a name, an adult/child/infant type, and a bag count — can be modelled entirely in the registry, with no hand-written schema. Administrators edit one definition through two interchangeable views (a guided field editor and a schema source view), lifetime safeguards protect consumers, and changes propagate everywhere the data type is used.
 
 ## Business Goals
 - Eliminate schema duplication by providing one centralized, reusable data type catalogue that all agent types and decision tools reference.
@@ -20,7 +20,7 @@ The Agent Data Type Registry provides a centralized catalogue where platform adm
 ## What It Does
 - Provides a dedicated admin page for viewing, creating, editing, and deleting data types.
 - Each data type has a unique name, an optional description, and a list of typed fields.
-- Each field has a name, a description, and one of six types: string, number, boolean, date, enum, or multi-line text. Enum fields also define a set of allowed values. Field names and descriptions are captured in the definition and shown where the field is edited and entered.
+- Each field has a name, a description, and one of seven types: string, number, boolean, date, datetime, enum, or multi-line text. Enum fields also define a set of allowed values. Field names and descriptions are captured in the definition and shown where the field is edited and entered.
 - Any field — primitive or child reference — can be marked as a list, so repeatable values and repeatable sub-records are modelled directly.
 - A field may reference another registered data type as a **child**, as a single value or as a list of that child type. Child references are **one level only** and may only target a data type in the same tenant; deeper chains and cross-tenant references are rejected with a clear message naming the problem.
 - The editor offers two views over the **same** definition: a guided field editor and a schema source view into which a schema can be pasted and from which it can be copied. Switching views never silently discards content; a definition the guided view cannot fully display is preserved and reported as such, and a definition the product cannot represent is rejected on save with a message pointing at the specific issue.
@@ -47,7 +47,7 @@ The Agent Data Type Registry provides a centralized catalogue where platform adm
 - As an **Agent Designer**, I want to browse the registry to see which data types are available, so that I can choose the right contract when configuring a new agent type.
 
 ## Acceptance Criteria
-- Administrators can create a new data type with a unique name, optional description, and at least one typed field (string, number, boolean, date, enum with allowed values, or multi-line text).
+- Administrators can create a new data type with a unique name, optional description, and at least one typed field (string, number, boolean, date, datetime, enum with allowed values, or multi-line text).
 - Every field carries a name and a description; both are shown in the definition editor, and the description is shown as guidance where the field is entered.
 - Created data types appear immediately in the data types list with all fields correctly displayed.
 - Administrators can open an existing data type for editing; the form pre-populates with current values.

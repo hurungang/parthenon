@@ -25,7 +25,25 @@ vi.mock('../api/platformAdminApi', () => ({
   updatePlatformSetting: vi.fn(),
 }))
 
+vi.mock('../api/platformEmailApi', async () => {
+  const actual = await vi.importActual<typeof import('../api/platformEmailApi')>(
+    '../api/platformEmailApi',
+  )
+  return {
+    ...actual,
+    getPlatformEmailIntegration: vi.fn(),
+    listPlatformEmailDeliveries: vi.fn(),
+    savePlatformEmailIntegration: vi.fn(),
+    removePlatformEmailIntegration: vi.fn(),
+    sendPlatformEmailTest: vi.fn(),
+  }
+})
+
 import { PlatformSettingsPage } from '../pages/platform/PlatformSettingsPage'
+import {
+  getPlatformEmailIntegration,
+  listPlatformEmailDeliveries,
+} from '../api/platformEmailApi'
 
 const mocked = vi.mocked
 
@@ -55,6 +73,28 @@ describe('PlatformSettingsPage', () => {
       items: [],
       multi_tenancy_enabled: false,
     })
+    mocked(getPlatformEmailIntegration).mockResolvedValue({
+      configured: false,
+      enabled: false,
+      provider_family: null,
+      sender_address: null,
+      sender_name: null,
+      settings: {},
+      secret_configured: {},
+      availability: {
+        status: 'not_configured',
+        last_success_at: null,
+        last_failure_at: null,
+        last_failure_reason: null,
+        last_tested_at: null,
+      },
+      last_tested_at: null,
+    })
+    mocked(listPlatformEmailDeliveries).mockResolvedValue({
+      items: [],
+      limit: 25,
+      offset: 0,
+    })
   })
 
   it('renders the switch reflecting server state (off)', async () => {
@@ -65,16 +105,18 @@ describe('PlatformSettingsPage', () => {
     expect(screen.getByText('platform.settings.tenancyOff')).toBeDefined()
   })
 
-  it('shows the tenancy-on note when enabled', async () => {
+  it('shows the tenancy-on note in the help popover when enabled', async () => {
     mocked(getPlatformSettings).mockResolvedValue({
       items: [],
       multi_tenancy_enabled: true,
     })
     renderPage()
     await waitFor(() => {
-      expect(screen.getByText('platform.settings.tenancyOnNote')).toBeDefined()
+      expect(switchInput().checked).toBe(true)
     })
-    expect(switchInput().checked).toBe(true)
+    fireEvent.click(screen.getByTestId('tenancy-help'))
+    const help = await screen.findByTestId('tenancy-help-content')
+    expect(help.textContent).toContain('platform.settings.tenancyOnNote')
   })
 
   it('enabling opens a confirmation dialog before the API call', async () => {

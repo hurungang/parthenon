@@ -98,6 +98,23 @@
 - 500 server errors show the most specific available message rather than only a generic fallback
 - No existing error path regresses to showing a generic string when it previously showed contextual detail
 
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the inventory above.
+
+| WHEN | THEN |
+|---|---|
+| A user signs in through the configured provider with valid credentials | They are admitted with the permissions of their roles and their last-seen time is updated |
+| A returning user's group claim changes | Their group membership follows the claim on the next sign-in, with no manual step |
+| A user requests a resource their policies do not allow | The action is refused with a structured error naming the missing resource type, action and resource |
+| A policy grants a wildcard resource pattern | Only resource identifiers matching that pattern are allowed; unrelated resources stay denied |
+| An admin adds a policy statement to a role | The statement list and the parent role view update without a page reload |
+| An admin clones a role | The clone carries a deep copy of all statements and appears in the list immediately |
+| An admin assigns and then removes a role on a group | The group's role list reflects both changes immediately, and reopening the dialog proves the removal is real |
+| A user with no visible groups submits an access request | One group-less request is recorded; a second pending group-less request is refused as a duplicate |
+| An admin approves a group-less request | A group must be chosen before approval, and the user gains that group's membership |
+| An identity provider is unavailable during login | The login surfaces an actionable error instead of granting access or hanging |
+
 ## Edge Cases
 - Token expiry mid-session
 - Clock skew between client and provider
@@ -212,3 +229,71 @@ Permission-model delta relevant to identity/auth: one new resource type and its 
 - `backend/tests/unit/test_management_tool_permission_parity.py` — parity map equals the REST pairs.
 
 See `control-center-assistant-test-plan.md` for the assistant-wide coverage map.
+
+---
+
+## workspace-signin-and-config-clarity Update (2026-12)
+
+Sign-in became workspace-aware and the configuration screens became scannable. Coverage spans
+membership resolution, the short-lived selection credential, the branded `/<workspace>/login`
+route, the chooser, verification carrying its workspace, dashboard session-health containment,
+and the configuration help affordance.
+
+**Behaviour deltas**
+
+- **Workspace resolution at sign-in**: a one-membership account with email+password enters directly
+  and sees the workspace name; a multi-membership account without an explicit workspace gets the
+  chooser and entering a workspace completes the exchange. Signing in with a workspace the user does
+  not belong to is refused without entering; no active workspace yields the existing no-access
+  outcome. Workspace slug matching stays case-insensitive and normalised like discovery.
+- **Selection credential**: the intermediate credential is short-lived, single-purpose and
+  **rejected by every protected API** — it must never become an API token. Expired/replayed selection
+  credentials return the user to sign-in.
+- **Branded route**: `/<workspace>/login` shows the workspace name prominently in alias style; an
+  unknown or suspended workspace renders a recovery state that offers sign-in elsewhere, and the
+  forgot-workspace path still lets the user sign in without it.
+- **Verification carries the workspace**: the registration verification message and landing page
+  name the workspace and continue to its login; a pre-change token-only link still confirms, with the
+  workspace derived from the account.
+- **Dashboard session-health containment**: a workspace with no MCP servers shows zero token-health
+  items even when another workspace has an expired session; one expired session is visible only to
+  its own workspace.
+- **Configuration clarity**: status, selector and primary action are visible on each configuration
+  screen, blocking warnings stay inline, and the `?` help popover explains the controls (keyboard
+  reachable, long content scrolls, never hidden behind a modal trap).
+
+**Critical scenarios**
+
+- **WHEN** a one-membership user signs in with email+password **THEN** they enter directly and the workspace name is visible.
+- **WHEN** a multi-membership user signs in without a workspace **THEN** the chooser is shown and choosing a workspace enters it.
+- **WHEN** a multi-membership user names a workspace they belong to **THEN** they enter it directly; naming one they do not belong to **THEN** the attempt is refused without entering.
+- **WHEN** a selection credential is expired or replayed against a protected API **THEN** it is rejected and the user returns to sign-in.
+- **WHEN** a workspace's dashboard is opened **THEN** only that workspace's token-health items are counted.
+- **WHEN** a verification link is opened **THEN** the landing page names the workspace and continues to its login; a legacy token-only link still succeeds.
+- **WHEN** any configuration screen opens **THEN** status/selector/action are visible, blocking warnings are inline, and `?` opens the explanation.
+- **WHEN** tenancy is disabled **THEN** no chooser appears and root-only behaviour is preserved.
+
+**Edge cases**
+
+- Workspace removed/suspended between credential check and selection; duplicate/ambiguous
+  case-insensitive slugs; selection-credential replay after membership removal; verification request
+  for a workspace the user no longer belongs to at confirmation time; legacy message without a
+  workspace resent with one; copy-link on a non-default port; help-popover focus and overflow;
+  concurrent logins in two workspaces in one browser (last selection wins, no crossed tokens).
+
+**Test files (verified present)**
+
+- `backend/tests/security/test_token_health_tenant_scope.py` — dashboard session-health tenant containment
+- `backend/tests/unit/test_platform_account_auth.py` — membership resolution and selection-credential signing/expiry/purpose
+- `backend/tests/api/v1/test_workspace_selection_api.py` — login-password branches, select-workspace exchange (authorization + tenant-status re-check), selection credential rejected by protected APIs
+- `backend/tests/test_tenant_registration.py` — login/select and verification-workspace persistence
+- `backend/tests/services/test_email_verification_service.py` — verification request carrying the workspace, legacy link derivation
+- `backend/tests/db/test_email_verification_workspace_schema.py` — nullable `email_verification_requests.tenant_id` on the real chain
+- `frontend/src/__tests__/LoginPage.workspace.test.tsx` — branded route, unknown-workspace recovery, chooser (single/multi/none), forgot-workspace path
+- `frontend/src/__tests__/VerifyEmailPage.workspace.test.tsx` — workspace naming on the landing page and legacy link
+- `frontend/src/__tests__/HelpPopover.test.tsx` — `?` popover content, keyboard/focus, overflow
+- `frontend/src/__tests__/SystemConfigPage.assistant-model.test.tsx`, `SystemConfigPage.authoring-model.test.tsx`, `SystemConfigPage.optimizer-model.test.tsx`, `frontend/src/__tests__/IdentityProvidersConfigPage.test.tsx`, `frontend/src/__tests__/SystemOneProviderConfigPage.test.tsx`, `frontend/src/__tests__/PlatformSettingsPage.test.tsx`, `frontend/src/__tests__/TenantWorkspacePages.test.tsx` — concise status/selector/action layout and inline warnings
+- `e2e/tests/workspace-signin.spec.ts` — branded login, plain-login direct entry + workspace finder, multi-workspace chooser, unknown-workspace recovery
+
+**Gap:** the change test plan listed `e2e/tests/system-config-help.spec.ts` as new, but no such spec
+exists in `e2e/tests/`; the help popover is covered by the Vitest suite only.

@@ -18,7 +18,7 @@ The Communication Hub provides centralized, reliable message routing between the
 - Exposes a full MCP protocol server (initialize / tools/list / tools/call) so external MCP clients can connect over the standard protocol, authenticate with an API key, and invoke permitted tools
 - Authenticates external third-party agents via API keys (Bearer token or query parameter) for MCP protocol access
 - Resolves API key authentication to the bound agent identity, role, and permissions via Control Center's internal API
-- Provides the `load_skills` system tool for agents to discover all accessible skills and SOPs with full tool definitions, input/output schemas, and `updated_at` timestamps
+- Provides the `load_skills` capability for agents to discover all accessible skills and SOPs with full tool definitions, input/output schemas, and last-modified times
 - Retains the existing REST `/mcp/tools/load_skills` skill-discovery endpoint for backward compatibility
 - Relays an intervention response and the follow-on resume to the turn that is waiting for it, including a turn that was paused by a different instance — so approvals are not lost when services restart or traffic moves between instances — without granting the hub or the execution service any new data access
 - Delivers the assistant's persisted activity status to the chat surface whoever is serving the conversation, so a reconnecting user sees the real current state rather than a stale or empty view
@@ -34,7 +34,7 @@ The Communication Hub provides centralized, reliable message routing between the
 - **Agent-to-Agent Routing**: Direct messaging between agents
 - **API Key Authentication**: External agents authenticate to the Communication Hub's MCP endpoint using a Bearer token or query parameter. The Communication Hub validates the key against Control Center's internal API and resolves the bound agent identity role and permissions, then injects the identity token into proxied MCP requests without exposing it to the external agent.
 - **MCP Protocol Server**: The Communication Hub's first-class MCP protocol interface. External MCP clients complete a standard handshake (initialize), list the tools they are permitted to use (tools/list), and invoke them (tools/call). Both system tools (such as `load_skills`) and MCP tools proxied from registered MCP servers are exposed through this single interface, governed by the same role-based permission resolution used for internal agents.
-- **load_skills System Tool**: A built-in tool that returns all skills and SOPs the authenticated agent is permitted to access, with full tool definitions, input/output schemas, and `updated_at` timestamps. Supports an optional `since` parameter for incremental sync — only skills updated after the given timestamp are returned, enabling efficient local caching by external agents.
+- **load_skills Capability**: A built-in capability that returns all skills and SOPs the authenticated agent is permitted to access, with full tool definitions, input/output schemas, and last-modified times. It supports incremental refresh — only skills updated since the previous load are returned, enabling efficient local caching by external agents.
 - **Runtime Map Fixture**: On the Agent Runtime Monitor, the Communication Hub is rendered as a full-height fixture with its MCP servers attached and the tools they expose as chips. Every agent tool call is drawn as a route from the agent, through the hub, to the MCP server that served it, so operators can see at a glance what each agent is currently doing.
 
 
@@ -71,8 +71,8 @@ This design centralizes routing, ensures consistent authorization, and allows ne
 - Invalid or revoked API keys receive a clear authentication error response
 - External agents receive only the skills and tools granted by their bound role, enforced identically to internal agents
 - External agents never receive the underlying identity token — only the Communication Hub holds it for proxying
-- The `load_skills` system tool returns all permitted skills with `updated_at` timestamps
-- The `load_skills` tool supports a `since` parameter for incremental sync of only updated skills
+- The `load_skills` capability returns all permitted skills with their last-modified times
+- Skill discovery supports an incremental refresh that returns only skills updated since the previous load
 - The existing REST `/mcp/tools/load_skills` endpoint continues to work for current consumers
 - On the Agent Runtime Monitor, the Communication Hub is shown as a full-height fixture with its MCP servers and tool chips, and each agent's tool calls are drawn as routes from the agent, through the hub, to the MCP server that served the call, with the most recent call highlighted
 - Internal Agent Runtime mTLS certificate authentication is unchanged

@@ -25,12 +25,12 @@ Agent Management enables organizations to define, configure, and govern AI agent
 - Provides real-time preview of allowed actions for each role
 - Ensures all agent actions, assignments, and executions are logged and auditable
 - Renames "Agent Instances" to "Agent Executions" throughout the platform for clarity
-- Management of every Agents-menu module (roles, identities, agent types, skills, SOPs, model configurations, schedules, data types, and MCP Hub connections) is also available in natural language through the embedded [Control Center Assistant](./control-center-assistant.md), which acts with the signed-in user's permissions and asks for approval of a previewed change before writing; the manual forms and dialogs remain the primary, unchanged path
+- Management of the workspace's administration surfaces — including roles, identities, agent types, skills, SOPs, model configurations, schedules and data types, alongside the Integrations, System and tenant-admin surfaces — is also available in natural language through the embedded [Control Center Assistant](./control-center-assistant.md), which acts with the signed-in user's permissions and asks for approval of a previewed change before writing; the manual forms and dialogs remain the primary, unchanged path
 - Agent Executions view supports filtering by agent type, enabling users to focus on relevant runs
 - Agent Types table includes columns for "Role" and "Identity", displaying the actual role and identity names for each agent type
 - Supports both traditional and passthrough session types for MCP servers; passthrough enables direct agent identity propagation without explicit session selection
 - Provides a distinct guardrail profile view for every Agent Type, including iteration, delegation depth, delegated-step, timeout, and token-budget policies
-- Presents **Max Delegation Depth** as the sole delegation depth limit for every agent type: the value entered is honoured exactly, is never silently reduced by the platform, and accepts any non-negative depth with no platform-imposed maximum
+- Presents **Max Delegation Depth** as each agent type's only delegation depth limit, honoured exactly as configured (see [Delegation Depth and Log Scoping](agent-execution.md#delegation-depth-and-log-scoping))
 - Allows authorized administrators to edit and save each Agent Type guardrail profile from the same governance workspace
 - Presents token-budget values in k-token units with a default presentation value of 1000k for consistency across Agent Types
 - Keeps guardrail editing compact by default so governance updates remain efficient in high-volume administration workflows
@@ -114,7 +114,7 @@ Running an agent and optimizing it are separate acts in the agent surface:
 - **Dialog-Based Details**: Agent type details, plan preview, and execution logs are accessible in a single, tabbed dialog
 - **Column Visibility**: Role and identity columns are visible in the agent types table, with clickable names for direct navigation
 - **Agent Identity as Principal**: Provider-backed agent identities must be supported as first-class OIDC principals, and the MCP Demo App provides a reference implementation of that requirement. Built-in agent identities are internal authorization principals with the same roles and permissions but no external credentials, so they are never propagated to MCP servers or third-party APIs (see [Agent Identity](./agent-identity.md)).
-- **Guardrail Profile**: A per-Agent-Type policy definition for cycle prevention, execution boundaries, delegation boundaries, timeout, and token-budget behavior. Its Max Delegation Depth is the sole delegation depth limit for that agent type
+- **Guardrail Profile**: A per-Agent-Type policy definition for cycle prevention, execution boundaries, delegation boundaries, timeout, and token-budget behavior. Its Max Delegation Depth is that agent type's only delegation depth limit (see [Delegation Depth and Log Scoping](agent-execution.md#delegation-depth-and-log-scoping))
 - **Declared Result Type**: The explicit statement of what an agent returns — typed (validated against an assigned data type) or text — visible wherever a result is shown
 - **Input Contract**: The registry data type assigned to a non-conversational agent type, which makes structured input mandatory and is validated before a run starts
 - **Optimize Action**: A dedicated, preconditioned action separate from Run that authors and verifies an agent's optimized plan; it never runs as part of a normal execution
@@ -123,7 +123,7 @@ Running an agent and optimizing it are separate acts in the agent surface:
 
 
 ## Acceptance Criteria
-- Every Agents-menu management action available in the manual UI is also reachable conversationally through the Control Center Assistant, with identical permission enforcement and no additional capability
+- Every management action available in the manual UI is also reachable conversationally through the Control Center Assistant, with identical permission enforcement and no additional capability
 - The **Agents group** exists in the sidebar with the following modules, in this order:
 	1. Agent Roles
 	2. Agent Identities
@@ -145,24 +145,24 @@ Running an agent and optimizing it are separate acts in the agent surface:
 		- Actions: Resume, End, Archive
 		- "Start New Conversation" entry point
 	- Role and Identity names displayed as clickable links; clicking opens the corresponding view dialog
-- All dialogs (AgentTypeDetailsDialog, role/identity view dialogs) are fully responsive and match the width of PlanPreviewModal, maximizing content area
+- All dialogs (agent type details and role/identity view dialogs) are fully responsive and use the full content width available
 - Role and identity view dialogs include an "Edit" button to enable editing mode
-- "Active instances" feature works: clicking agent type row shows current executions for that type
+- Clicking an agent type row shows the current executions for that type
 - After closing any dialog, parent table refreshes automatically to show updated data
 - Authorized administrators can open, edit, and save a distinct guardrail profile for each Agent Type
-- Each Agent Type's Max Delegation Depth accepts any non-negative value and is honoured exactly as that agent type's only delegation depth limit, with no platform-imposed ceiling and no silent reduction
+- Each Agent Type's Max Delegation Depth is honoured exactly as that agent type's only delegation depth limit (see [Delegation Depth and Log Scoping](agent-execution.md#delegation-depth-and-log-scoping))
 - The selected input and output data type schemas are previewable read-only inside the agent type dialog and the preview follows the current selection
 - For a non-conversational agent with an input contract, launching presents structured entry derived from the data type (nested groups, repeatable rows, allowed-value choices) and invalid input is rejected with field-level messages before the run starts
 - Guardrail token budgets are shown in k-token units with 1000k as the default presentation value
 - Guardrail editing remains compact by default and is easy to scan across large Agent Type portfolios
 - After closing any create/edit/delete or guardrail dialog, parent tables refresh automatically to show updated policy values without manual page reload
 - Conversation agent sessions work correctly:
-	- Sessions tab appears only for agents with input_type = 'conversation'
+	- Sessions tab appears only for conversational agents
 	- Users can start new conversation sessions from the Sessions tab
 	- Session titles are auto-generated from the first user prompt
 	- Users can resume previous sessions with full turn history restored
-	- Users can end sessions (status becomes 'closed', removed from active list)
-	- Users can archive sessions (status becomes 'archived', excluded from default listing)
+	- Users can end sessions (closed, removed from the active list)
+	- Users can archive sessions (archived, excluded from the default listing)
 	- Sessions are user-scoped (users only see their own sessions)
 	- Sessions list updates automatically after create/end/archive operations
 	- Conversation sessions show intervention requests from delegated agents and allow inline response without leaving the conversation view

@@ -122,7 +122,8 @@ test.describe('Telemetry Configuration System', () => {
     })
 
     await page.goto('/')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // App should load successfully
     await expect(page.locator('#root')).toBeAttached()
@@ -161,7 +162,8 @@ test.describe('Telemetry Configuration System', () => {
     })
 
     await page.goto('/')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // App should load successfully
     await expect(page.locator('#root')).toBeAttached()
@@ -209,7 +211,8 @@ test.describe('Telemetry Configuration System', () => {
     })
 
     await page.goto('/')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // App should still load successfully
     await expect(page.locator('#root')).toBeAttached()
@@ -242,7 +245,8 @@ test.describe('Telemetry Configuration System', () => {
     })
 
     await page.goto('/')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // App should still load despite telemetry API failure
     await expect(page.locator('#root')).toBeAttached()

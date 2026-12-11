@@ -36,6 +36,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import { useDialogErrorHandler } from '../../hooks/useDialogErrorHandler'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
+import { HelpPopover } from '../../components/common/HelpPopover'
 import { VendorModelGuardrailPanel } from '../../components/agents/VendorModelGuardrailPanel'
 import {
   listSystemOneProviders,
@@ -453,11 +454,6 @@ export function SystemOneProviderConfigPage() {
         // Vendor type is locked on edit: changing it would invalidate the
         // provider's models and credentials.
         disabled={!!editing}
-        helperText={
-          editing
-            ? t('systemOne.providerTypeLockedHint')
-            : t('systemOne.providerTypeHint')
-        }
       >
         {typeOptions.map((opt) => (
           <option key={opt.value} value={opt.value}>
@@ -481,7 +477,6 @@ export function SystemOneProviderConfigPage() {
         margin="normal"
         required
         placeholder={SYSTEM_ONE_PRESET_BASE_URL}
-        helperText={t('systemOne.baseUrlHint')}
       />
     </>
   )
@@ -514,11 +509,6 @@ export function SystemOneProviderConfigPage() {
             {...params}
             label={t('systemOne.enabledModels')}
             margin="normal"
-            helperText={
-              editing
-                ? t('systemOne.enabledModelsEditHint')
-                : t('systemOne.enabledModelsSelectHint')
-            }
           />
         )}
       />
@@ -539,7 +529,7 @@ export function SystemOneProviderConfigPage() {
         helperText={
           form.enabled_models.length === 0
             ? t('systemOne.defaultModelSyncFirst')
-            : t('systemOne.defaultModelHint')
+            : undefined
         }
       >
         {/* Blank entry so the cleared state is representable when the
@@ -570,11 +560,6 @@ export function SystemOneProviderConfigPage() {
           editing && editing.has_api_key
             ? t('systemOne.apiKeySavedPlaceholder')
             : '••••'
-        }
-        helperText={
-          editing
-            ? t('systemOne.apiKeyUnchangedHint')
-            : t('systemOne.apiKeyWriteOnlyHint')
         }
         autoComplete="new-password"
       />
@@ -669,9 +654,17 @@ export function SystemOneProviderConfigPage() {
           <Typography variant="subtitle1" fontWeight={600}>
             {t('systemOne.guardrailsTitle')}
           </Typography>
-          <Typography variant="caption" color="text.secondary">
-            {t('systemOne.guardrailsSubtitle')}
-          </Typography>
+          <Box onClick={(e) => e.stopPropagation()}>
+            <HelpPopover
+              ariaLabel={t('common.help')}
+              title={t('systemOne.guardrailsTitle')}
+              testId="guardrails-help"
+            >
+              <Typography component="p" variant="body2">
+                {t('systemOne.guardrailsSubtitle')}
+              </Typography>
+            </HelpPopover>
+          </Box>
           <Box flexGrow={1} />
         </Box>
         {guardrailsOpen && (
@@ -808,12 +801,46 @@ export function SystemOneProviderConfigPage() {
         fullWidth
         maxWidth="sm"
       >
-        <DialogTitle>
-          {editing
-            ? t('systemOne.editProvider')
-            : createStep === 0
-              ? t('systemOne.addProvider')
-              : t('systemOne.addProviderModels')}
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <span>
+            {editing
+              ? t('systemOne.editProvider')
+              : createStep === 0
+                ? t('systemOne.addProvider')
+                : t('systemOne.addProviderModels')}
+          </span>
+          <Box flexGrow={1} />
+          <HelpPopover
+            ariaLabel={t('common.help')}
+            title={t('systemOne.providerHelpTitle')}
+            testId="system-one-provider-help"
+          >
+            {editing ? (
+              <Typography component="p" variant="body2">
+                {t('systemOne.providerTypeLockedHint')}
+              </Typography>
+            ) : (
+              <Typography component="p" variant="body2">
+                {t('systemOne.providerTypeHint')}
+              </Typography>
+            )}
+            <Typography component="p" variant="body2">
+              {t('systemOne.baseUrlHint')}
+            </Typography>
+            <Typography component="p" variant="body2">
+              {editing
+                ? t('systemOne.apiKeyUnchangedHint')
+                : t('systemOne.apiKeyWriteOnlyHint')}
+            </Typography>
+            <Typography component="p" variant="body2">
+              {editing
+                ? t('systemOne.enabledModelsEditHint')
+                : t('systemOne.enabledModelsSelectHint')}
+            </Typography>
+            <Typography component="p" variant="body2">
+              {t('systemOne.defaultModelHint')}
+            </Typography>
+          </HelpPopover>
         </DialogTitle>
         <DialogContent>
           {dialogError != null && (

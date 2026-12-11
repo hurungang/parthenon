@@ -1,6 +1,6 @@
 # Architecture Delta: Platform User Password Reset & Change
 
-Adds a credential-recovery and password-change lifecycle for **platform-issued accounts only** (email + password issued by Parthenon for self-serve and trial tenants). Everything lives in Control Center plus the Web UI; the existing, optional, operator-configured email channel is newly used by this flow, with no new dependency class. No new service, no new trust path, and no change for OIDC-federated users.
+Adds a credential-recovery and password-change lifecycle for **platform-issued accounts only** (email + password issued by Parthenon for self-serve and trial tenants). Everything lives in Control Center plus the Web UI; account-lifecycle mail is carried by the singleton, operator-configured **platform email integration** through `PlatformMailDispatcher`, with no new dependency class. No new service, no new trust path, and no change for OIDC-federated users. (The earlier draft assumed a designated root-tenant notification channel; that design is superseded by the platform email integration and is retained here only as history.)
 
 ## 1. Changed Components
 
@@ -20,7 +20,7 @@ flowchart TB
         PL[Password Lifecycle<br/>new: reset · change]
         TK[Platform Session Token Issuer<br/>short-lived JWT · tenant claim]
         VAL[Token Validity Check<br/>on every validation]
-        CFG[Email Delivery Config<br/>operator-owned · optional]
+        CFG[Email Delivery Config<br/>platform email integration · operator-owned]
     end
     UI[Web UI<br/>sign-in · password surfaces]
     AR[Agent Runtime<br/>unchanged]
@@ -50,10 +50,10 @@ flowchart TB
         RI[Reset Token Service<br/>hashed at rest · single use · short TTL]
         PW[Password Update Service<br/>existing password rules]
         CP[Change Notification Composer]
-        MAIL[Account-Lifecycle Mail Path<br/>on existing email dispatch<br/>optional · fails honestly]
+        MAIL[Platform Mail Dispatch<br/>PlatformMailDispatcher · no tenant channel<br/>honest outcomes]
     end
     OP[Platform Operator]
-    CFG[(Platform Account-Mail Config<br/>root-tenant · not tenant-scoped)]
+    CFG[(Platform Email Integration<br/>singleton · platform-scoped)]
     EP[Email Provider<br/>SMTP or API-based]
 
     RQ --> TH
@@ -61,7 +61,7 @@ flowchart TB
     RI --> MAIL
     PW --> CP
     CP --> MAIL
-    OP -->|configures| CFG
+    OP -->|configures + tests| CFG
     CFG --> MAIL
     MAIL -->|outbound only| EP
 ```
@@ -73,11 +73,11 @@ flowchart TB
 | **Reset Token Service** | Issues, stores and consumes reset tokens: hashed at rest, single use, short-lived, superseded by a newer request. |
 | **Password Update Service** | Applies the existing password rules unchanged and replaces the stored credential. |
 | **Change Notification Composer** | Sends the "your password changed" email after a successful reset or change. |
-| **Account-Lifecycle Mail Path** | An extension of the existing notification / email subsystem, not a new email capability. The new work is (a) a password-lifecycle mail path built on the existing dispatch, and (b) a visible operator health/config fact when no email channel is available. Operator-configured, optional, outbound only, and honest when unavailable. |
+| **Account-Lifecycle Mail Path** | A platform mail path (`PlatformMailDispatcher`) over the existing SMTP/SendGrid/Resend provider implementations, not a new email capability. The new work is (a) a password-lifecycle mail path built on the platform email integration, and (b) a visible operator health/config fact when the integration is not configured or failing. Operator-configured, outbound only, and honest when unavailable. |
 
 **Security boundary properties (binding, not optional):** reset tokens hashed at rest and single use within a short TTL; rate limiting per account and per source; identical response wording, timing and next step for unknown addresses; no credential material, token material or reset links in logs or traces; a failed or unconfigured email send surfaces as a visible failure plus the documented administrator fallback, never as success.
 
-**Platform-level sending, never tenant-scoped (binding):** password reset requests arrive **before** any authentication, and a platform account is tenant-independent — one account can belong to several workspaces. Account-lifecycle mail must therefore travel through a **platform-level (root-tenant) email channel designated for account-lifecycle mail**, never a tenant-scoped channel, and the send decision must never depend on a resolved tenant.
+**Platform-level sending, never tenant-scoped (binding):** password reset requests arrive **before** any authentication, and a platform account is tenant-independent — one account can belong to several workspaces. Account-lifecycle mail must therefore travel through the **singleton platform email integration** via `PlatformMailDispatcher`, recorded as a platform-scoped `PlatformEmailDelivery`, never a tenant-scoped channel or group, and the send decision must never depend on a resolved tenant. (This supersedes the earlier "designated root-tenant notification channel" design.)
 
 ## 3. Integration Points
 
@@ -85,7 +85,7 @@ flowchart TB
 |---|---|---|
 | Web UI → Control Center (public reset surfaces) | New | Unauthenticated request and redemption, throttled, non-enumerable response. |
 | Web UI → Control Center (change password) | New | Authenticated, requires the current password, platform accounts only. |
-| Control Center → Email Provider | Existing mechanism, newly used by this flow | The existing notification dispatch already sends outbound mail; password-lifecycle mail now travels over it, through the platform-level (root-tenant) account-lifecycle channel. Outbound only, optional, operator-configured; unavailable email degrades only the email-dependent steps, visibly. |
+| Control Center → Email Provider | Existing provider implementations, platform mail carriage | The platform email integration configures the sender; `PlatformMailDispatcher` sends password-lifecycle mail through the existing SMTP/SendGrid/Resend providers. Outbound only, operator-configured; unavailable email degrades only the email-dependent steps, visibly. |
 | Control Center → Database | Unchanged mechanism | Still the only database gateway; reset tokens and account state live here. |
 | AR / CH → Control Center (token validation) | Changed semantics | Same call path, but validity now reflects invalidation on the next validation. Any cached token validity must be reconciled with that. |
 | OIDC providers | Unchanged / excluded | Federated users are told their credentials belong to their provider. |
@@ -96,7 +96,7 @@ flowchart LR
     CC[Control Center]
     DB[(Database<br/>CC-only)]
     OIDC[Per-Tenant OIDC Providers]
-    MAIL[Email Provider<br/>existing channel · optional · outbound]
+    MAIL[Email Provider<br/>platform email integration · outbound]
     AR[Agent Runtime]
     CH[Communication Hub]
 
@@ -108,7 +108,7 @@ flowchart LR
     CH -->|token validation| CC
 ```
 
-The Control Center → Email Provider hop reuses the existing dispatch. Because resets arrive pre-authentication and accounts are tenant-independent, that hop resolves a **platform-level (root-tenant) account-lifecycle channel** and never a tenant-scoped one.
+The Control Center → Email Provider hop reuses the existing provider implementations. Because resets arrive pre-authentication and accounts are tenant-independent, the mail is sent by `PlatformMailDispatcher` against the singleton platform email integration and never a tenant-scoped channel.
 
 ## 4. Data Flow Changes
 
@@ -167,10 +167,10 @@ sequenceDiagram
 
 ## 5. Master Architecture Update Instructions
 
-- **`docs/master/architecture/modules/identity.md`** — add a fourth authentication concern, **platform-account lifecycle** (reset, change, email dependency, session invalidation), alongside super admin, OIDC JWT and public fallback. State that it sits outside the per-tenant OIDC provider registry by design; extend the component and pipeline diagrams with the lifecycle components and email dispatch as an optional outbound dependency; extend the component-responsibility table.
+- **`docs/master/architecture/modules/identity.md`** — add a fourth authentication concern, **platform-account lifecycle** (reset, change, email dependency, session invalidation), alongside super admin, OIDC JWT and public fallback. State that it sits outside the per-tenant OIDC provider registry by design; extend the component and pipeline diagrams with the lifecycle components and the platform email integration as the outbound dependency (required for reset delivery and self-serve onboarding, not for deployment or federated sign-in); extend the component-responsibility table.
 - **`docs/master/architecture/modules/multi-tenancy.md`** — record that a platform-account credential change is account-wide while the UX carries workspace context: accounts are tenant-independent with memberships, the change introduces no tenant resolution change, no new propagation path, and no cross-tenant data exposure.
-- **`docs/master/deployment/services.md`** — note in the Control Center role text that the **existing notification dispatch is now on the password-lifecycle path**; add no new service row and no new dependency class, and keep the "three segregated services / CC-only database" rules unchanged.
-- **`docs/master/deployment/environment-variables.md`** — document which existing notification email configuration these flows depend on, plus the visible degradation and administrator fallback when none is configured.
+- **`docs/master/deployment/services.md`** — note in the Control Center role text that the **platform email integration and its dispatcher are now on the password-lifecycle path**; add no new service row and no new dependency class, and keep the "three segregated services / CC-only database" rules unchanged.
+- **`docs/master/deployment/environment-variables.md`** — document `FRONTEND_BASE_URL` (browser-facing origin for reset and verification links; default `http://localhost:5173`), the dependence on the platform email integration's configuration, and the visible degradation and administrator fallback when email is unavailable or failing. Do not describe tenant notification-channel configuration as the way this mail is sent.
 - **`docs/master/deployment/operational-runbooks.md`** — add the documented administrator fallback for a locked-out user when email is unavailable.
-- **`docs/master/architecture/system-overview.md`** — touch only the startup-validation / external-dependency note if the optional email provider belongs there; service segregation invariants and the "agents never receive sensitive data" property do not change.
+- **`docs/master/architecture/system-overview.md`** — touch only the startup-validation / external-dependency note to place the platform email integration as an outbound dependency required for self-serve onboarding and reset mail; service segregation invariants and the "agents never receive sensitive data" property do not change.
 - **Do not** modify the Agent Runtime or Communication Hub module pages: no new trust path, endpoint or credential surface is added there.

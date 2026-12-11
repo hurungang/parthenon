@@ -13,6 +13,7 @@ vi.mock('@mui/icons-material', () => ({
   VisibilityOff: () => React.createElement('span', { 'data-testid': 'visibility-off-icon' }),
   ExpandMore: () => React.createElement('span', { 'data-testid': 'expand-more-icon' }),
   ExpandLess: () => React.createElement('span', { 'data-testid': 'expand-less-icon' }),
+  HelpOutline: () => React.createElement('span', { 'data-testid': 'help-outline-icon' }),
 }))
 
 // Mock useDialogErrorHandler
@@ -80,20 +81,27 @@ describe('IdentityProviderConfigForm', () => {
 
   // USER scope: two visually distinct client sections
 
-  it('renders the public client section with required UI Client ID for user scope', () => {
+  it('renders the public client section with required UI Client ID for user scope', async () => {
     render(React.createElement(IdentityProviderConfigForm, { scope: 'user', onSave: mockOnSave }))
     expect(screen.getByText('systemConfig.identityProviders.publicClientSection')).toBeDefined()
     const uiField = screen.getByLabelText('systemConfig.identityProviders.uiClientId', { exact: false })
     expect(uiField).toHaveProperty('required', true)
-    expect(screen.getByText('systemConfig.identityProviders.uiClientIdHint')).toBeDefined()
+    // The client guidance sits behind the section's `?` help control.
+    fireEvent.click(screen.getByTestId('idp-public-client-help'))
+    const help = await screen.findByTestId('idp-public-client-help-content')
+    expect(help.textContent).toContain('systemConfig.identityProviders.uiClientIdHint')
+    expect(help.textContent).toContain('systemConfig.identityProviders.publicClientHint')
   })
 
-  it('renders the confidential client section for user scope', () => {
+  it('renders the confidential client section for user scope', async () => {
     render(React.createElement(IdentityProviderConfigForm, { scope: 'user', onSave: mockOnSave }))
     expect(screen.getByText('systemConfig.identityProviders.confidentialSection')).toBeDefined()
-    expect(screen.getByText('systemConfig.identityProviders.confidentialClientHint')).toBeDefined()
     expect(screen.getByLabelText('systemConfig.identityProviders.clientId')).toBeDefined()
     expect(screen.getByLabelText('systemConfig.identityProviders.clientSecret')).toBeDefined()
+    fireEvent.click(screen.getByTestId('idp-confidential-client-help'))
+    const help = await screen.findByTestId('idp-confidential-client-help-content')
+    expect(help.textContent).toContain('systemConfig.identityProviders.confidentialClientHint')
+    expect(help.textContent).toContain('systemConfig.identityProviders.clientIdHint')
   })
 
   it('blocks save and shows an error when UI Client ID is empty for user scope', async () => {
@@ -120,12 +128,14 @@ describe('IdentityProviderConfigForm', () => {
 
   // AGENT scope: single client section, ui_client_id hidden
 
-  it('renders a single agent client section for agent scope', () => {
+  it('renders a single agent client section for agent scope', async () => {
     render(React.createElement(IdentityProviderConfigForm, { scope: 'agent', onSave: mockOnSave }))
     expect(screen.getByText('systemConfig.identityProviders.agentClientSection')).toBeDefined()
-    expect(screen.getByText('systemConfig.identityProviders.agentClientHint')).toBeDefined()
     expect(screen.getByLabelText('systemConfig.identityProviders.clientIdAgent')).toBeDefined()
     expect(screen.getByLabelText('systemConfig.identityProviders.clientSecretAgent')).toBeDefined()
+    fireEvent.click(screen.getByTestId('idp-agent-client-help'))
+    const help = await screen.findByTestId('idp-agent-client-help-content')
+    expect(help.textContent).toContain('systemConfig.identityProviders.agentClientHint')
   })
 
   it('hides the UI Client ID field entirely for agent scope', () => {

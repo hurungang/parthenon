@@ -228,8 +228,8 @@ Agent Runtime is a virtual tenant: it resolves the calling tenant once from the 
 | `AgentRuntimeExecutor._handle_conversational_pause` | method | Flushes the checkpoint, registers the resume index and reports waiting; a refused flush becomes `persistence_failed`, never `waiting_for_human` | `backend/app/services/agents/runtime_executor.py` |
 | Activity transition emission | behaviour | `using_tool` / `delegating` / `waiting` / `waiting_for_human` transitions emitted on the NDJSON stream only | `backend/app/services/agents/runtime_executor.py`, `backend/app/services/agents/langchain_tool_wrapper.py` |
 | `POST /internal/live-test/run` | endpoint | One approved-script sandbox run under the subject's identity/grants; grant pre-check; per-call ledger recording; hard wall clock | `backend/app/agent_runtime/api/live_test.py` |
-| `JSON+ checkpoint serializer` | external dependency | LangGraph payload encoding used by the saver | `langgraph.checkpoint.serde.jsonplus` |
-| `Command` | external dependency | LangGraph resume command carrying the operator response | `langgraph.types` |
+| `JSON+ checkpoint serializer` | external dependency | LangGraph payload encoding used by the saver (external package `langgraph.checkpoint.serde.jsonplus`) | external (LangGraph) |
+| `Command` | external dependency | LangGraph resume command carrying the operator response (external package `langgraph.types`) | external (LangGraph) |
 | `test_durable_checkpointer` | test module | Saver round-trip, flush-before-waiting, fail-closed flush on a refused write | `backend/tests/agent_runtime/test_durable_checkpointer.py` |
 | `test_conversational_resume_from_checkpoint` | test module | Resume on a second instance, contention, re-pause | `backend/tests/agent_runtime/test_conversational_resume_from_checkpoint.py` |
 | `test_resume_registry_miss_orphan` | test module | Durable-state semantics replacing the legacy registry-miss orphan test | `backend/tests/agent_runtime/test_resume_registry_miss_orphan.py` |

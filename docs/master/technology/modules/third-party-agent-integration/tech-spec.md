@@ -132,7 +132,7 @@ Server-side state is the resolved client context held by the CH client-auth midd
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `AdminAgentClientRouter` | router | CC client CRUD routes (`/api/v1/clients`) | `backend/app/api/v1/agent_clients.py` |
+| `AdminAgentClientRouter` | router | CC client CRUD routes (`/api/v1/clients`) gated by `agent::clients`: `_PERMISSION` (`read`) on list/get, `_MANAGE_PERMISSION` (`manage`) on create, update, status change and credential rotation (rotation is REST-only, not an assistant tool) | `backend/app/api/v1/agent_clients.py` |
 | `validate_client_internal` | endpoint | Resolve client credential over mTLS; returns the resolved input contract | `backend/app/api/v1/internal/agent_client_validation.py` |
 | `invoke_client_agent` | endpoint | Validate typed input against the input contract before enqueue, then trigger execution | `backend/app/api/v1/internal/agent_client_invoke.py` |
 | `get_client_session` | endpoint | Return envelope-shaped result for polling clients | `backend/app/api/v1/internal/agent_client_invoke.py` |

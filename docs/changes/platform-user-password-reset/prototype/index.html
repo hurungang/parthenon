@@ -271,6 +271,8 @@
   <button class="rail-item" data-screen="reset-link" data-state="valid"><span class="n">4a</span>Valid link</button>
   <button class="rail-item" data-screen="reset-link" data-state="expired"><span class="n">4b</span>Expired link</button>
   <button class="rail-item" data-screen="reset-link" data-state="used"><span class="n">4c</span>Already-used link</button>
+  <button class="rail-item" data-screen="reset-link" data-state="superseded"><span class="n">4d</span>Newer link issued</button>
+  <button class="rail-item" data-screen="reset-link" data-state="invalid"><span class="n">4e</span>Invalid link</button>
   <button class="rail-item" data-screen="reset-success"><span class="n">5</span>Reset success</button>
   <button class="rail-item" data-screen="throttled"><span class="n">6</span>Throttled</button>
 
@@ -485,6 +487,8 @@
             <button type="button" class="on" data-state="valid">Valid</button>
             <button type="button" data-state="expired">Expired</button>
             <button type="button" data-state="used">Already used</button>
+            <button type="button" data-state="superseded">Newer link issued</button>
+            <button type="button" data-state="invalid">Not valid</button>
           </div>
         </div>
 
@@ -550,6 +554,33 @@
           <button class="btn ghost" type="button" onclick="go('signin')">Sign in instead</button>
           <p class="proto-annotation"><b>Why this state exists —</b> a used link is refused explicitly, so a locked-out user is never left guessing whether the change went through.</p>
         </div>
+
+        <!-- 4d · newer link issued -->
+        <div id="rl-superseded" hidden>
+          <div class="alert warn" style="margin-top:6px">
+            <span class="ai" aria-hidden="true">!</span>
+            <div>
+              <b>A newer reset link was issued</b>
+              Only the most recent reset link works. Open the newest email, or request a new link below.
+            </div>
+          </div>
+          <button class="btn primary" style="margin-top:18px" type="button" onclick="go('forgot')">Request a new link</button>
+          <button class="btn ghost" type="button" onclick="go('signin')">Back to sign in</button>
+          <p class="proto-annotation"><b>Why this state exists —</b> asking twice supersedes the older request, so an old email can never set a password after a newer one was issued.</p>
+        </div>
+
+        <!-- 4e · invalid link -->
+        <div id="rl-invalid" hidden>
+          <div class="alert warn" style="margin-top:6px">
+            <span class="ai" aria-hidden="true">!</span>
+            <div>
+              <b>This reset link isn't valid</b>
+              We couldn't match this link to a reset request. Open the link from your email exactly as it was sent, or request a new one. Your current password still works.
+            </div>
+          </div>
+          <button class="btn primary" style="margin-top:18px" type="button" onclick="go('forgot')">Request a new link</button>
+          <button class="btn ghost" type="button" onclick="go('signin')">Sign in instead</button>
+        </div>
       </div>
     </div>
   </section>
@@ -558,6 +589,20 @@
   <section class="screen" id="s-reset-success">
     <div class="auth">
       <div class="card">
+        <div class="proto-control">
+          <div class="pc-label">Prototype control — confirmation email</div>
+          <div class="seg" id="rs-seg">
+            <button type="button" data-d="sent" class="on">Sent</button>
+            <button type="button" data-d="unconfirmed">Not confirmed</button>
+            <button type="button" data-d="unavailable">Unavailable</button>
+          </div>
+          <div class="pc-label" style="margin-top:8px">Prototype control — account address</div>
+          <div class="seg" id="rs-acct-seg">
+            <button type="button" data-v="verified" class="on">Verified</button>
+            <button type="button" data-v="unverified">Not verified</button>
+          </div>
+          <p class="pc-note">The password change is recorded in every case. Reset never verifies an address, so an unverified account stays blocked at sign-in.</p>
+        </div>
         <div class="icon-badge good" style="width:56px;height:56px" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z"/></svg>
         </div>
@@ -571,16 +616,22 @@
           </li>
           <li>
             <span class="tick" aria-hidden="true">✓</span>
-            <div><b>Confirmation email could not be confirmed</b><span class="sub">We attempted to email <span class="mono">maria.chen@acme.example</span> to confirm the password changed. The change is recorded and active; delivery of that confirmation could not be confirmed.</span></div>
+            <div><b id="rs-delivery-title">Confirmation email sent</b><span class="sub" id="rs-delivery-body">We emailed maria.chen@acme.example to confirm the password changed.</span></div>
           </li>
           <li>
             <span class="tick" aria-hidden="true">✓</span>
             <div><b>Applies to every workspace</b><span class="sub">This account belongs to Acme and Globex. The new password works in both — it is one account, not one workspace.</span></div>
           </li>
+          <li id="rs-verify" hidden>
+            <span class="tick" aria-hidden="true" style="background:#FEF3C7;color:#92400E">!</span>
+            <div><b>Verify your email before you can sign in</b><span class="sub">Resetting a password never verifies an address. This address is still unverified, so sign-in stays blocked until you complete email verification. Request a new verification email below.</span></div>
+          </li>
         </ul>
 
         <button class="btn primary" type="button" onclick="go('signin')">Continue to sign in</button>
         <div class="row-links">
+          <button class="link" type="button" id="rs-verify-link" hidden onclick="toast('Prototype only — would request a new verification email.')">Request a verification email</button>
+          <span id="rs-verify-sep" hidden>·</span>
           <button class="link" type="button" onclick="toast('Prototype only — would contact your workspace administrator.')">Didn't make this change? Get help</button>
         </div>
       </div>
@@ -923,6 +974,8 @@
     qs('#rl-valid').hidden = state !== 'valid';
     qs('#rl-expired').hidden = state !== 'expired';
     qs('#rl-used').hidden = state !== 'used';
+    qs('#rl-superseded').hidden = state !== 'superseded';
+    qs('#rl-invalid').hidden = state !== 'invalid';
     current.state = state;
   }
   qsa('#rl-seg button').forEach(function (btn) {
@@ -982,6 +1035,32 @@
       btn.textContent = done ? 'Send reset instructions again' : 'Send again in ' + m + ':' + s;
     }
   }
+
+  /* ── 5 · Reset success — delivery + verification state ─────────────── */
+  var RS_DELIVERY = {
+    sent:        { title: 'Confirmation email sent',            body: 'We emailed maria.chen@acme.example to confirm the password changed.' },
+    unconfirmed: { title: 'Confirmation email not confirmed',   body: 'Platform email is configured but hasn\'t been proven with a test send, so we can\'t confirm the message left Parthenon. Your password change is recorded and active.' },
+    unavailable: { title: 'Confirmation email not available',   body: 'Password email is not available on this deployment, so no confirmation was sent. Your password change is recorded and active — nothing is retried into a false success.' }
+  };
+  function rsSetDelivery(key) {
+    var o = RS_DELIVERY[key] || RS_DELIVERY.sent;
+    qs('#rs-delivery-title').textContent = o.title;
+    qs('#rs-delivery-body').textContent = o.body;
+    qsa('#rs-seg button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-d') === key); });
+  }
+  function rsSetAccount(key) {
+    var unverified = key === 'unverified';
+    qs('#rs-verify').hidden = !unverified;
+    qs('#rs-verify-link').hidden = !unverified;
+    qs('#rs-verify-sep').hidden = !unverified;
+    qsa('#rs-acct-seg button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-v') === key); });
+  }
+  qsa('#rs-seg button').forEach(function (btn) {
+    btn.addEventListener('click', function () { rsSetDelivery(btn.getAttribute('data-d')); });
+  });
+  qsa('#rs-acct-seg button').forEach(function (btn) {
+    btn.addEventListener('click', function () { rsSetAccount(btn.getAttribute('data-v')); });
+  });
 
   /* ── 7 · Change password ───────────────────────────────────────────── */
   var cpMode = 'ok';

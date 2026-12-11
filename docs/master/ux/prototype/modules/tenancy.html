@@ -37,7 +37,7 @@
     </a>
     <div class="nav-children">
       <a class="nav-item sub-item" data-view="agent-roles" data-group="agents" href="agents.html#view-agent-roles"><span class="nav-icon">👤</span>Agent Roles</a>
-      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="agents.html#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
+      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="agent-identities.html#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
       <a class="nav-item sub-item" data-view="agents" data-group="agents" href="agents.html#view-agents"><span class="nav-icon">🤖</span>Agent Types</a>
       <a class="nav-item sub-item" data-view="agent-management-panel" data-group="agents" href="agent-panel.html#view-agent-management-panel"><span class="nav-icon">🎛️</span>Agent Management Panel</a>
       <a class="nav-item sub-item" data-view="agent-executions" data-group="agents" href="executions.html#view-agent-executions"><span class="nav-icon">▶️</span>Agent Executions</a>
@@ -87,8 +87,8 @@
     <div class="nav-children">
       <a class="nav-item sub-item" data-view="observability" data-group="system" href="system.html#view-observability"><span class="nav-icon">📊</span>Observability</a>
       <a class="nav-item sub-item" data-view="permissions" data-group="system" href="system.html#view-permissions"><span class="nav-icon">🔐</span>Permissions</a>
-      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="system.html#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
       <a class="nav-item sub-item" data-view="model-configs" data-group="system" href="system.html#view-model-configs"><span class="nav-icon">🧩</span>Model Configs</a>
+      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="system.html#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
       <a class="nav-item sub-item" data-view="decision-tools" data-group="system" href="decision.html#view-decision-tools"><span class="nav-icon">⚖️</span>Decision Tools</a>
       <a class="nav-item sub-item" data-view="sysone-providers" data-group="system" href="decision.html#view-sysone-providers"><span class="nav-icon">🧠</span>Decision Model Providers</a>
       <a class="nav-item sub-item" data-view="security-audit" data-group="system" href="system.html#view-security-audit"><span class="nav-icon">🛡️</span>Security Audit</a>
@@ -148,7 +148,8 @@
     <div class="card">
       <div class="card-header"><h3>Tenant profile</h3><span class="chip chip-gray">Alias editing</span></div>
       <div class="card-body">
-        <div class="form-group"><label>Tenant alias (display name)</label>
+        <div class="form-group"><label style="display:flex;align-items:center;gap:6px">Tenant alias (display name)
+          <button class="help-q" aria-label="Help" onclick="event.stopPropagation();protoHelp(this,'Tenant alias','<p>The workspace display name (alias) — the address never changes. Only the workspace owner (root) can rename the workspace.</p><p>Members of the workspace see the alias everywhere the workspace is named, including the sign-in screens. The address is what a shared sign-in link uses, so renaming never breaks a shared link.</p>')">?</button></label>
           <div style="display:flex;gap:8px"><input class="form-control" id="mt-alias-input" value="Acme Corp" style="flex:1"><button class="btn btn-primary btn-sm" onclick="mtSaveAlias()">Save alias</button></div>
           <div class="text-secondary" style="font-size:11px;margin-top:4px">Only the <strong>tenant root</strong> can rename the workspace. The address never changes.</div>
         </div>
@@ -237,6 +238,25 @@
       <div class="alert alert-info" style="margin-bottom:0"><div><strong style="display:block;margin-bottom:2px">Adoption</strong>"Parthenon Demo Org" was adopted as a customer tenant — its configuration and data remain intact, with no reconfiguration of its identity provider.</div></div>
     </div>
   </div>
+
+  <!-- Platform email — a separate, deployment-level sender -->
+  <div class="card" style="max-width:680px;margin-top:16px">
+    <div class="card-header">
+      <h3 style="display:flex;align-items:center;gap:6px">📧 Email integration
+        <button class="help-q" aria-label="Help" onclick="event.stopPropagation();protoHelp(this,'Platform email','<p>One platform-wide sender for account lifecycle mail — verification, password reset and password-changed notices. Not a tenant notification channel.</p><p>It is independent of the tenancy switch: it works the same whether multi-tenancy is on or off. Availability is derived from real send attempts — “configured” never renders as “working” without a successful send, and a failing or missing integration closes self-serve registration.</p>')">?</button>
+      </h3>
+      <span class="chip chip-yellow">Configured — not yet verified</span>
+    </div>
+    <div class="card-body">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:12px">
+        <div><div class="state-seg-label" style="margin:0 0 3px">Provider family</div><div>SMTP relay</div></div>
+        <div><div class="state-seg-label" style="margin:0 0 3px">Sender</div><div class="font-mono" style="font-size:12px">Parthenon &lt;no-reply@acme.example&gt;</div></div>
+        <div><div class="state-seg-label" style="margin:0 0 3px">Credential</div><span class="chip chip-blue">Configured</span></div>
+      </div>
+      <p class="text-sm text-secondary" style="margin-bottom:12px">Verification, reset and password-changed mail for <strong>every</strong> workspace. Credential values are never returned to any surface — only “configured”.</p>
+      <button class="btn btn-secondary btn-sm" onclick="showView('platform-email')">Open platform email integration →</button>
+    </div>
+  </div>
 </div>
 
 <!-- VIEW: Platform Tenants (root workspace only) -->
@@ -290,6 +310,74 @@
           </tbody>
         </table>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════ VIEW: WORKSPACE SIGN-IN ═══════════════════════════════ -->
+<div id="view-workspace-signin" class="view">
+  <div class="view-auth">
+    <div class="auth-card wide">
+      <div class="state-seg-label">Prototype control — sign-in surface</div>
+      <div class="state-seg" id="acc-auth-seg">
+        <button data-s="plain" onclick="accSet('plain')">Sign in</button>
+        <button data-s="branded" onclick="accSet('branded')">/acme/login</button>
+        <button data-s="find" onclick="accSet('find')">Find workspace</button>
+        <button data-s="recovery" onclick="accSet('recovery')">Unknown workspace</button>
+        <button data-s="chooser" onclick="accSet('chooser')">Choose workspace</button>
+        <button data-s="blocked" onclick="accSet('blocked')">Email not verified</button>
+      </div>
+      <div id="acc-auth-body"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════ VIEW: CHECK YOUR EMAIL ═══════════════════════════════ -->
+<div id="view-check-email" class="view">
+  <div class="view-auth">
+    <div class="auth-card">
+      <div class="state-seg-label">Prototype control — send outcome</div>
+      <div class="state-seg" id="acc-check-seg">
+        <button data-s="sent" onclick="accSetCheck('sent')">Sent</button>
+        <button data-s="unconfirmed" onclick="accSetCheck('unconfirmed')">Not confirmed</button>
+        <button data-s="unavailable" onclick="accSetCheck('unavailable')">Unavailable</button>
+      </div>
+      <div id="acc-check-body"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════ VIEW: VERIFY EMAIL ═══════════════════════════════ -->
+<div id="view-verify-email" class="view">
+  <div class="view-auth">
+    <div class="auth-card">
+      <div class="state-seg-label">Prototype control — link state</div>
+      <div class="state-seg" id="acc-verify-seg">
+        <button data-s="verified" onclick="accSetVerify('verified')">Verified</button>
+        <button data-s="already_verified" onclick="accSetVerify('already_verified')">Already verified</button>
+        <button data-s="expired" onclick="accSetVerify('expired')">Expired</button>
+        <button data-s="consumed" onclick="accSetVerify('consumed')">Already used</button>
+      </div>
+      <div id="acc-verify-body"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════ VIEW: PASSWORD RESET & CHANGE ═══════════════════════════════ -->
+<div id="view-password-access" class="view">
+  <div class="view-auth">
+    <div class="auth-card">
+      <div class="state-seg-label">Prototype control — reset / change state</div>
+      <div class="state-seg" id="acc-pw-seg">
+        <button data-s="forgot" onclick="accSetPw('forgot')">Request reset</button>
+        <button data-s="unavailable" onclick="accSetPw('unavailable')">Email unavailable</button>
+        <button data-s="throttled" onclick="accSetPw('throttled')">Throttled</button>
+        <button data-s="reset" onclick="accSetPw('reset')">Reset link</button>
+        <button data-s="expired" onclick="accSetPw('expired')">Link expired</button>
+        <button data-s="changed" onclick="accSetPw('changed')">Password changed</button>
+        <button data-s="federated" onclick="accSetPw('federated')">Federated</button>
+      </div>
+      <div id="acc-pw-body"></div>
     </div>
   </div>
 </div>
@@ -668,6 +756,244 @@ function mtInvite(){
 
 licRenderTierCards();
 mtRenderTenants();
+</script>
+<script>
+/* ═══ Account access: workspace sign-in, check-email, verification, reset ═══
+   One card per surface, states switched in place — the shipped pages render all
+   of these states from a single route. */
+(function(){
+  'use strict';
+  function $id(id){ return document.getElementById(id); }
+  var EMAIL = 'priya.raman@northwind.example';
+
+  function seg(host, active){
+    document.querySelectorAll('#' + host + ' button').forEach(function(b){
+      b.classList.toggle('on', b.getAttribute('data-s') === active);
+    });
+  }
+
+  function field(id, label, type, value, hint){
+    return '<div class="form-group"><label>' + label + '</label><input class="form-control" id="' + id + '" type="' + (type||'text') + '" value="' + (value||'') + '">'
+      + (hint ? '<div class="form-hint">' + hint + '</div>' : '') + '</div>';
+  }
+  function btn(label, onclick, cls){
+    return '<button class="btn ' + (cls||'btn-primary') + ' btn-block" style="width:100%;margin-top:10px" onclick="' + onclick + '">' + label + '</button>';
+  }
+
+  var AUTH = {
+    plain: function(){
+      return '<h2>Parthenon</h2><p class="auth-sub">Sign in with your workspace account</p>'
+        + '<div style="margin-top:16px">' + field('acc-plain-email','Email','email',EMAIL) + field('acc-plain-pass','Password','password','password123') + '</div>'
+        + btn('Sign in', "accSet('branded')")
+        + '<div class="auth-alt"><strong>Remembered workspace: Acme Corp</strong> — shown like an account alias. Signing in without a workspace address still reaches it; an account that belongs to several chooses one after the password.</div>'
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:14px">'
+        + '<button class="btn btn-sm btn-secondary" onclick="accSet(\'find\')">Sign in to a specific workspace</button>'
+        + '<button class="btn btn-sm btn-secondary" onclick="accSet(\'chooser\')">Multi-workspace account →</button>'
+        + '<button class="btn btn-sm btn-secondary" onclick="accSet(\'blocked\')">Unverified account →</button>'
+        + '</div>'
+        + '<div class="form-hint" style="margin-top:14px;line-height:1.8">Forgot the workspace? You will sign in without a workspace address: one workspace opens directly, several are offered after the credentials.<br>New to Parthenon? <a href="#view-workspace-signin" onclick="accSet(\'find\');return false" style="color:var(--primary)">Create your workspace</a></div>';
+    },
+    branded: function(){
+      return '<div class="auth-ws"><span class="dot"></span>Acme Corp<span class="addr">/acme/login</span></div>'
+        + '<h2>Sign in to Acme Corp</h2><p class="auth-sub">Parthenon · Enterprise AI Harness Platform</p>'
+        + '<div style="margin-top:14px">' + field('acc-ws-email','Email','email',EMAIL) + field('acc-ws-pass','Password','password','password123') + '</div>'
+        + btn('Sign in to Acme Corp', "mcFlashToast('Signed in to Acme Corp — one session is bound to this workspace.')")
+        + '<div class="form-hint" style="margin-top:12px">The workspace <strong>name</strong> is shown here, not only the address — /acme/login signs a member straight into Acme Corp.</div>'
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:14px">'
+        + '<button class="btn btn-sm btn-secondary" onclick="accSet(\'find\')">Not your workspace? Use a different workspace</button>'
+        + '<button class="btn btn-sm btn-secondary" onclick="accSet(\'blocked\')">Unverified account →</button>'
+        + '</div>';
+    },
+    find: function(){
+      return '<h2>Find your workspace</h2><p class="auth-sub">Enter your workspace address to sign in.</p>'
+        + '<div class="form-group" style="margin-top:14px"><label>Workspace address</label>'
+        + '<div style="display:flex;align-items:stretch">'
+        + '<span style="padding:8px 10px;background:#F1F5F9;border:1px solid var(--border);border-right:none;border-radius:4px 0 0 4px;font-family:monospace;font-size:13px;color:var(--text-secondary)">https://</span>'
+        + '<input class="form-control" id="acc-find-addr" value="ghost" style="border-radius:0;font-family:monospace">'
+        + '<span style="padding:8px 10px;background:#F1F5F9;border:1px solid var(--border);border-left:none;border-radius:0 4px 4px 0;font-family:monospace;font-size:13px;color:var(--text-secondary)">.parthenon.app</span>'
+        + '</div><div class="form-hint">Looking up workspace “ghost” from this address</div></div>'
+        + '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin:4px 0 10px"><input type="checkbox" checked style="accent-color:var(--primary)"> Remember this workspace</label>'
+        + btn('Continue', "accSet('recovery')")
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">'
+        + '<button class="btn btn-sm btn-secondary" onclick="accSet(\'branded\')">acme (exists) →</button>'
+        + '<button class="btn btn-sm btn-secondary" onclick="accSet(\'plain\')">Back to sign in</button>'
+        + '</div>';
+    },
+    recovery: function(){
+      return '<h2>Workspace not found</h2>'
+        + '<div class="alert alert-danger" style="margin-top:12px"><div><strong style="display:block;margin-bottom:2px">We couldn\'t find a workspace at “/ghost”</strong>Check the address, or sign in to your account and choose a workspace.</div></div>'
+        + '<div class="alert alert-warning"><div><strong style="display:block;margin-bottom:2px">If the workspace is suspended</strong>“/globex” can\'t be signed in to right now (suspended). Contact your workspace administrator, or sign in elsewhere. No password form is ever offered for a workspace that cannot be entered.</div></div>'
+        + btn('Sign in elsewhere', "accSet('plain')", 'btn-secondary')
+        + '<div class="form-hint" style="margin-top:10px">An unknown address reveals nothing beyond the public workspace discovery surface.</div>';
+    },
+    chooser: function(){
+      var rows = [
+        { name:'Acme Corp', def:true, role:'Workspace admin', slug:'acme' },
+        { name:'Globex Industries', def:false, role:'Member', slug:'globex' }
+      ];
+      return '<h2>Choose a workspace</h2>'
+        + '<p class="auth-sub">Your account belongs to more than one workspace. Choose the one you want to enter — one session is bound to one workspace.</p>'
+        + '<div style="margin-top:14px;border:1px solid var(--border);border-radius:8px;overflow:hidden">'
+        + rows.map(function(r){
+            return '<button type="button" onclick="mcFlashToast(\'Signed in to ' + r.name + '\')" style="display:block;width:100%;text-align:left;background:#fff;border:0;border-bottom:1px solid var(--border);padding:12px 14px;cursor:pointer">'
+              + '<strong style="font-size:13.5px">' + r.name + (r.def ? ' <span class="chip chip-blue" style="margin-left:6px">Default</span>' : '') + '</strong>'
+              + '<div class="text-sm text-secondary">' + r.role + ' · /' + r.slug + '</div></button>';
+          }).join('')
+        + '</div>'
+        + btn('Back to sign in', "accSet('plain')", 'btn-secondary')
+        + '<div class="form-hint" style="margin-top:12px">The chooser holds a short-lived, single-purpose selection credential — never a password and never a bearer token for product APIs. If it expires, sign in again.</div>';
+    },
+    blocked: function(){
+      return '<div class="alert alert-warning" style="margin-top:2px"><div><strong style="display:block;margin-bottom:2px">Email not verified — sign-in is locked</strong>Your password is correct, but this account can\'t sign in until ' + EMAIL + ' is verified.</div></div>'
+        + '<div class="alert alert-info"><div><strong style="display:block;margin-bottom:2px">This isn\'t a wrong password</strong>The password was accepted. Only the address confirmation is missing — no session and no workspace access is granted until it is completed.</div></div>'
+        + '<h3 style="font-size:13.5px;font-weight:600;margin:14px 0 6px">What to do</h3>'
+        + '<ol class="text-sm" style="margin:0 0 14px 18px;line-height:1.8;color:var(--text-secondary)">'
+        + '<li>Open the verification email sent to ' + EMAIL + ' and follow the link.</li>'
+        + '<li>If it never arrived, check spam and request a new one.</li>'
+        + '<li>The link works once and expires in 24 hours; signing in again is refused until the address is confirmed.</li>'
+        + '</ol>'
+        + '<button class="btn btn-primary btn-block" style="width:100%" onclick="mcFlashToast(\'Verification requested. Check your inbox — the link works once.\')">Resend verification email</button>'
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">'
+        + '<button class="btn btn-sm btn-secondary" onclick="showView(\'check-email\')">Open the check-email screen →</button>'
+        + '<button class="btn btn-sm btn-secondary" onclick="accSet(\'plain\')">Back to sign in</button>'
+        + '</div>';
+    }
+  };
+  window.accSet = function(state){
+    document.querySelectorAll('#view-workspace-signin .view').forEach(function(){});
+    $id('acc-auth-body').innerHTML = (AUTH[state] || AUTH.plain)();
+    seg('acc-auth-seg', state);
+  };
+
+  var CHECK = {
+    sent: { cls:'alert-success', title:'Verification email sent', body:'Sent to ' + EMAIL + ' just now. It works once and expires in 24 hours.' },
+    unconfirmed: { cls:'alert-warning', title:'Verification email not confirmed', body:'Platform email is configured but hasn\'t been proven with a test send, so we can\'t confirm the message left Parthenon. Your account stays unverified until you open the link.' },
+    unavailable: { cls:'alert-danger', title:'We couldn\'t send the verification email', body:'No verification message was sent. Your account stays unverified and sign-in stays locked until a platform operator restores email delivery.' }
+  };
+  window.accSetCheck = function(state){
+    var o = CHECK[state] || CHECK.sent;
+    $id('acc-check-body').innerHTML =
+      '<h2>Check your email</h2>'
+      + '<p class="auth-sub">Your workspace was created, but you\'re not signed in. Sign-in is locked until ' + EMAIL + ' is verified.</p>'
+      + '<div class="alert ' + o.cls + '" style="margin-top:14px"><div><strong style="display:block;margin-bottom:2px">' + o.title + '</strong>' + o.body + '</div></div>'
+      + '<ul class="text-sm" style="list-style:none;margin:14px 0 0;padding:0;line-height:1.6">'
+      + '<li style="padding:7px 0;border-top:1px solid var(--border)"><strong>Account created — unverified</strong><div class="text-secondary">No authenticated session was issued at registration.</div></li>'
+      + '<li style="padding:7px 0;border-top:1px solid var(--border)"><strong>Workspace created</strong><div class="text-secondary">Acme Corp is reserved for you but cannot be used until verification.</div></li>'
+      + '<li style="padding:7px 0;border-top:1px solid var(--border)"><strong>Sign-in locked</strong><div class="text-secondary">Signing in with the correct password is refused with an “email not verified” message until this link is opened.</div></li>'
+      + '</ul>'
+      + '<button class="btn btn-primary btn-block" style="width:100%;margin-top:14px" onclick="mcFlashToast(\'' + (state === 'unavailable' ? 'No new email could be sent — email delivery is unavailable.' : 'New verification email requested. Check your inbox.') + '\')">Resend verification email</button>'
+      + '<div class="form-hint" style="margin-top:8px">Check your spam folder before resending — the link works once and expires in 24 hours. Resends are throttled: you can ask again in 60s.</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">'
+      + '<button class="btn btn-sm btn-secondary" onclick="showView(\'verify-email\')">Open the verification link →</button>'
+      + '<button class="btn btn-sm btn-secondary" onclick="showView(\'workspace-signin\')">Back to sign in</button>'
+      + '</div>';
+    seg('acc-check-seg', state);
+  };
+
+  var VERIFY = {
+    verified: { cls:'alert-success', title:'Your email address is verified', body:'Your address is confirmed. You can now sign in and use your workspace.', action:true },
+    already_verified: { cls:'alert-info', title:'Your email address is already verified', body:'This address was confirmed earlier. Sign in to continue — opening the link again changed nothing.', action:true },
+    expired: { cls:'alert-warning', title:'This verification link has expired', body:'Verification links expire 24 hours after they are sent. This one is past that window, so it can\'t confirm your address. Your account stays unverified until a new link is opened.' },
+    consumed: { cls:'alert-warning', title:'This verification link has already been used', body:'Each link works once. This one has already been opened, so it can\'t be used again.' }
+  };
+  window.accSetVerify = function(state){
+    var o = VERIFY[state] || VERIFY.verified;
+    $id('acc-verify-body').innerHTML =
+      '<h2>Verify email</h2>'
+      + '<p class="auth-sub">Workspace: <strong>Acme Corp</strong> · ' + EMAIL + '</p>'
+      + '<div class="alert ' + o.cls + '" style="margin-top:14px"><div><strong style="display:block;margin-bottom:2px">' + o.title + '</strong>' + o.body + '</div></div>'
+      + (o.action
+          ? '<button class="btn btn-primary btn-block" style="width:100%;margin-top:6px" onclick="showView(\'workspace-signin\');accSet(\'branded\')">Continue to workspace sign-in</button>'
+          : '<button class="btn btn-primary btn-block" style="width:100%;margin-top:6px" onclick="showView(\'check-email\')">Request a new verification email</button>')
+      + '<div class="form-hint" style="margin-top:10px">Verification issues no session: the result page only tells you that you can sign in.</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">'
+      + '<button class="btn btn-sm btn-secondary" onclick="showView(\'workspace-signin\')">Back to sign in</button>'
+      + (o.action ? '<button class="btn btn-sm btn-secondary" onclick="mcFlashToast(\'Re-opening a spent link reports “already verified” with no further effect.\')">Re-open this link</button>' : '')
+      + '</div>';
+    seg('acc-verify-seg', state);
+  };
+
+  var PW = {
+    forgot: function(){
+      return '<button class="back" onclick="showView(\'workspace-signin\')">← Back to sign in</button>'
+        + '<h2>Reset your password</h2>'
+        + '<p class="auth-sub">Enter the email address for your platform account and we\'ll send a link to choose a new password.</p>'
+        + '<div style="margin-top:14px">' + field('acc-forgot-email','Email address','email',EMAIL,'') + '</div>'
+        + '<button class="btn btn-primary btn-block" style="width:100%" onclick="mcFlashToast(\'If an account exists for that address, reset instructions were sent.\')">Send reset instructions</button>'
+        + '<div class="form-hint" style="margin-top:10px">This form is for Parthenon platform accounts. If your organisation manages your sign-in, use your identity provider.</div>';
+    },
+    unavailable: function(){
+      return '<button class="back" onclick="accSetPw(\'forgot\')">← Back</button>'
+        + '<h2>We couldn\'t send the reset email</h2><p class="auth-sub">Nothing on your account has changed.</p>'
+        + '<div class="alert alert-danger" style="margin-top:12px"><div><strong style="display:block;margin-bottom:2px">Email delivery isn\'t configured on this deployment</strong>This affects everyone — it is not specific to your address.</div></div>'
+        + '<h3 style="font-size:13.5px;font-weight:600;margin:14px 0 6px">What to do</h3>'
+        + '<ol class="text-sm" style="margin:0 0 14px 18px;line-height:1.8;color:var(--text-secondary)">'
+        + '<li>Contact your workspace administrator and tell them you\'re locked out and which address is on your account.</li>'
+        + '<li>Ask them to restore email delivery — only the platform operator can configure outbound email for this deployment.</li>'
+        + '<li>Return here and request the reset again once email works. Until then, don\'t wait on a link.</li>'
+        + '</ol>'
+        + '<button class="btn btn-secondary btn-block" style="width:100%" onclick="accSetPw(\'forgot\')">Try the request again</button>';
+    },
+    throttled: function(){
+      return '<h2>Too many reset requests</h2>'
+        + '<p class="auth-sub">We limit how often reset instructions can be sent. Try again in 10:00 seconds.</p>'
+        + '<div class="alert alert-info" style="margin-top:12px"><div>No new email was sent. The last link we emailed is still valid until it expires.</div></div>'
+        + '<button class="btn btn-primary btn-block" style="width:100%;opacity:.6;cursor:not-allowed" onclick="return false">Send again in 10:00s</button>'
+        + '<div class="form-hint" style="margin-top:10px">This limit applies whether or not an account exists for the address.</div>'
+        + '<button class="btn btn-sm btn-secondary" style="margin-top:12px" onclick="showView(\'workspace-signin\')">Back to sign in</button>';
+    },
+    reset: function(){
+      return '<h2>Choose a new password</h2><p class="auth-sub">Set a new password for ' + EMAIL + '.</p>'
+        + '<div style="margin-top:14px">' + field('acc-reset-new','New password','password','') + field('acc-reset-confirm','Confirm new password','password','') + '</div>'
+        + '<div class="form-hint">Existing password requirements apply. This link works once and expires after 30 minutes.</div>'
+        + '<button class="btn btn-primary btn-block" style="width:100%;margin-top:12px" onclick="accSetPw(\'changed\')">Set new password</button>'
+        + '<button class="btn btn-secondary btn-block" style="width:100%;margin-top:8px" onclick="showView(\'workspace-signin\')">Cancel and return to sign in</button>'
+        + '<div class="form-hint" style="margin-top:10px">Re-opening a used or superseded link fails with a reason and a route forward — never a silent error page.</div>';
+    },
+    expired: function(){
+      return '<h2>This reset link has expired</h2>'
+        + '<div class="alert alert-warning" style="margin-top:12px"><div>Reset links are valid for 30 minutes. This one is past that window, so it can\'t be used to set a new password. Your current password still works and nothing has changed.</div></div>'
+        + '<button class="btn btn-primary btn-block" style="width:100%" onclick="accSetPw(\'forgot\')">Request a new link</button>'
+        + '<button class="btn btn-secondary btn-block" style="width:100%;margin-top:8px" onclick="showView(\'workspace-signin\')">Sign in instead</button>'
+        + '<div class="form-hint" style="margin-top:10px">A used link and a newer link each get their own message — only the most recent reset link works.</div>';
+    },
+    changed: function(){
+      return '<h2>Your password has been changed</h2>'
+        + '<p class="auth-sub">All sessions were signed out, including this one. Sign in again with your new password.</p>'
+        + '<ul class="text-sm" style="list-style:none;margin:14px 0 0;padding:0;line-height:1.6">'
+        + '<li style="padding:7px 0;border-top:1px solid var(--border)"><strong>Signed out everywhere</strong><div class="text-secondary">Every signed-in session for this account has ended — including the browser you reset from.</div></li>'
+        + '<li style="padding:7px 0;border-top:1px solid var(--border)"><strong>Confirmation email could not be confirmed</strong><div class="text-secondary">Platform email is configured but hasn\'t been proven with a test send, so we can\'t confirm the message left Parthenon. Your password change is recorded and active.</div></li>'
+        + '<li style="padding:7px 0;border-top:1px solid var(--border)"><strong>Verify your email before you can sign in</strong><div class="text-secondary">Resetting a password never verifies an address. If the address is still unverified, sign-in stays blocked until verification is completed — request a new verification email.</div></li>'
+        + '</ul>'
+        + '<button class="btn btn-primary btn-block" style="width:100%;margin-top:14px" onclick="showView(\'workspace-signin\')">Continue to sign in</button>'
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">'
+        + '<button class="btn btn-sm btn-secondary" onclick="showView(\'check-email\')">Resend verification email →</button>'
+        + '<button class="btn btn-sm btn-secondary" onclick="showView(\'workspace-signin\')">Sign in</button></div>';
+    },
+    federated: function(){
+      return '<h2>Your password is managed by your identity provider</h2>'
+        + '<div class="alert alert-info" style="margin-top:12px"><div>This account signs in through <strong>Acme Okta SSO</strong>. Parthenon never holds a password for it, so there is nothing to reset here.</div></div>'
+        + '<div class="alert alert-warning"><div><strong style="display:block;margin-bottom:2px">Nothing to change here</strong>Resetting or changing a password in Parthenon would have no effect on how you sign in — your credentials live with Acme Okta SSO.</div></div>'
+        + '<h3 style="font-size:13.5px;font-weight:600;margin:14px 0 6px">How to change it</h3>'
+        + '<ol class="text-sm" style="margin:0 0 14px 18px;line-height:1.8;color:var(--text-secondary)">'
+        + '<li>Open your identity provider (Acme Okta SSO) and sign in.</li>'
+        + '<li>Use its password recovery, or update the credential from your profile there.</li>'
+        + '<li>Return here and sign in with your provider as usual.</li>'
+        + '</ol>'
+        + '<button class="btn btn-secondary btn-block" style="width:100%" onclick="showView(\'workspace-signin\')">Back to sign in</button>';
+    }
+  };
+  window.accSetPw = function(state){
+    $id('acc-pw-body').innerHTML = (PW[state] || PW.forgot)();
+    seg('acc-pw-seg', state);
+  };
+
+  function bootAuth(){
+    accSet('plain'); accSetCheck('sent'); accSetVerify('verified'); accSetPw('forgot');
+  }
+  window.accBoot = bootAuth;
+  bootAuth();
+})();
 </script>
 <script src="../shared/page-init.js"></script>
 </body>

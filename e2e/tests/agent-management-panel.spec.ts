@@ -407,7 +407,8 @@ test.describe('Real Backend Integration — agent management panel', () => {
     // on the dev server (the one origin that proxies to the real backend).
     try {
       await page.goto('http://localhost:5173/')
-      await page.waitForLoadState('networkidle')
+      await page.waitForLoadState('load')
+      await expect(page.locator('body')).toBeVisible()
       if (page.url().includes('/login')) {
         await page.click('button:has-text("Sign In")')
         await page.waitForURL('**/realms/**/protocol/openid-connect/**', { timeout: 15000 })

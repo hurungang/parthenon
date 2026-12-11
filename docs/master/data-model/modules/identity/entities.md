@@ -101,6 +101,8 @@ erDiagram
 
 > **Tenant scoping:** `Identity`, `Role`, `IdentityProviderConfig`, and `IdentityProviderConfigAudit` carry a direct tenant reference. **Per-tenant OIDC, strict containment**: each (tenant, scope) slot holds at most one identity provider (`UNIQUE (tenant_id, provider_scope)`); the legacy shared NULL-tenant slot is retired — existing NULL-tenant rows are adopted into the root tenant, and a credential issued by tenant A's provider is rejected outside tenant A (only exact tenant matching remains). `Permission` remains a **global catalogue** (not tenant-scoped) — grants are tenant-local via roles. `IdentityProviderSetupState` remains platform-level. **Legacy global roles are migrated to the root tenant** (workspace `root`, `is_root_tenant = true`), so every business role is tenant-owned and the **permission containment invariant** holds: grants never cross tenant boundaries; `platform::` grants exist only in the root tenant's role space. Super admin credentials are **environment-variable based** (no entity/table in the current model).
 
+> **Account email verification (cross-reference):** `EmailVerificationRequest` (`backend/app/db/models/email_verification_request.py`) is an account-scoped, tenant-agnostic platform entity documented in the [Tenancy module](../tenancy/entities.md). It is not an identity-provider record and is bound to no IdP configuration; its optional workspace reference is issue context only — never proof, never a query filter.
+
 **Sources**: `backend/app/db/models/identity.py`, `backend/app/db/models/identity_provider_config.py`, `backend/app/db/models/identity_provider_config_audit.py`, `backend/app/db/models/identity_provider_setup_state.py`
 
 | Entity | Description |

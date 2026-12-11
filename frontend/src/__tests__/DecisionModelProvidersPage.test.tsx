@@ -431,15 +431,16 @@ describe('DecisionModelProvidersPage (settings page)', () => {
     })
   })
 
-  it('locks the vendor type on edit with the locked helper text', async () => {
+  it('locks the vendor type on edit with the locked help text', async () => {
     await renderPage()
     await screen.findByText('Primary Vendor')
     fireEvent.click(screen.getAllByRole('button', { name: 'app.edit' })[0])
     const typeField = screen.getByLabelText(/systemOne\.vendorType/)
     expect(typeField).toBeDisabled()
-    expect(
-      screen.getByText('systemOne.providerTypeLockedHint'),
-    ).toBeInTheDocument()
+    // The locked explanation lives in the dialog's `?` help control.
+    fireEvent.click(screen.getByTestId('system-one-provider-help'))
+    const help = await screen.findByTestId('system-one-provider-help-content')
+    expect(help.textContent).toContain('systemOne.providerTypeLockedHint')
   })
 
   // ── Vendor model sync (Issue 2) + default-model select (Issue 3) ───────

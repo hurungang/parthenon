@@ -65,7 +65,8 @@ test.describe('Recipient Group Management', () => {
     )
 
     await page.goto('/admin/notifications/groups')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     const jsErrors = errors.filter((e) => !e.includes('ResizeObserver'))
     expect(jsErrors).toHaveLength(0)
@@ -80,7 +81,7 @@ test.describe('Recipient Group Management', () => {
     )
 
     await page.goto('/admin/notifications/groups')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByRole('cell', { name: 'Operations', exact: true })).toBeVisible()
     await expect(page.getByRole('cell', { name: 'Dev Team', exact: true })).toBeVisible()
@@ -98,7 +99,7 @@ test.describe('Recipient Group Management', () => {
     )
 
     await page.goto('/admin/notifications/groups')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // GROUP_OPS has 1 channel, GROUP_EMPTY has 0 — the 3rd cell is the count
     const opsRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Operations', exact: true }) })
@@ -116,7 +117,7 @@ test.describe('Recipient Group Management', () => {
     )
 
     await page.goto('/admin/notifications/groups')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const addBtn = page.getByRole('button').filter({ hasText: /add|create|new/i }).first()
     await expect(addBtn).toBeVisible()
@@ -139,9 +140,10 @@ test.describe('Recipient Group Management', () => {
     )
 
     await page.goto('/admin/notifications/groups')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const addBtn = page.getByRole('button').filter({ hasText: /add|create|new/i }).first()
+    await expect(addBtn).toBeVisible()
     await addBtn.click()
     await expect(dialog(page)).toBeVisible({ timeout: 5000 })
 
@@ -174,7 +176,7 @@ test.describe('Recipient Group Management', () => {
     )
 
     await page.goto('/admin/notifications/groups')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await expect(page.getByText('Dev Team')).toBeVisible()
 
     // Accept the native confirm() dialog that handleDelete triggers

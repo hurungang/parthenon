@@ -1,6 +1,12 @@
 """System Config API — identity provider and super admin management.
 
-All endpoints require super admin or admin authentication.
+Identity-provider CONFIGURATION routes are guarded by
+``tenant::identity_providers`` (``read`` for the authenticated get-by-scope,
+``manage`` for create/update/toggle/delete) and authenticate the caller first.
+The public ``GET /system/identity-providers`` discovery probe stays
+unauthenticated (login-page bootstrap).  Root-tenant providers are managed on
+the platform surface (``/platform/identity-providers``), which keeps its own
+platform-administration gate.
 """
 
 import logging
@@ -10,6 +16,8 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import require_permission
+from app.core.resource_types import RT_TENANT_IDENTITY_PROVIDERS
 from app.db.session import DbSession
 from app.schemas.system_config import (
     IdentityProviderConfigCreate,
@@ -30,6 +38,26 @@ logger = logging.getLogger(__name__)
 
 SystemConfigRouter = APIRouter(prefix="/system", tags=["System Config"])
 AuthRouter = APIRouter(prefix="/auth", tags=["Auth"])
+
+#: Identity-provider CONFIGURATION parity: the authenticated get-by-scope route
+#: requires ``tenant::identity_providers`` ``read``; create/update/toggle/delete
+#: require ``manage``.  The tenant's own ``(tenant_id, provider_scope)`` slot is
+#: the only addressable one (root-tenant providers live on the platform route).
+#: NOTE: the PUBLIC ``GET /system/identity-providers`` discovery probe is
+#: deliberately NOT gated — the login page calls it before any authentication
+#: exists (method-aware middleware bypass).  Never add a dependency there.
+_IDP_READ = require_permission(RT_TENANT_IDENTITY_PROVIDERS, "read")
+_IDP_MANAGE = require_permission(RT_TENANT_IDENTITY_PROVIDERS, "manage")
+
+
+def _require_authenticated(request: Request) -> None:
+    """Dependency form of :func:`_require_auth`.
+
+    Runs FIRST (declared before the permission dependency) so an
+    unauthenticated request is a clean 401 instead of falling into a
+    DB-backed authorization check.
+    """
+    _require_auth(request)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -153,7 +181,9 @@ async def list_identity_providers(
 
 
 @SystemConfigRouter.get(
-    "/identity-providers/{scope}", response_model=IdentityProviderConfigResponse
+    "/identity-providers/{scope}",
+    response_model=IdentityProviderConfigResponse,
+    dependencies=[Depends(_require_authenticated), Depends(_IDP_READ)],
 )
 async def get_identity_provider(
     scope: str,
@@ -180,7 +210,10 @@ async def get_identity_provider(
 
 
 @SystemConfigRouter.post(
-    "/identity-providers", response_model=IdentityProviderConfigResponse, status_code=201
+    "/identity-providers",
+    response_model=IdentityProviderConfigResponse,
+    status_code=201,
+    dependencies=[Depends(_require_authenticated), Depends(_IDP_MANAGE)],
 )
 async def create_identity_provider(
     body: IdentityProviderConfigCreate,
@@ -222,7 +255,9 @@ async def create_identity_provider(
 
 
 @SystemConfigRouter.put(
-    "/identity-providers/{scope}", response_model=IdentityProviderConfigResponse
+    "/identity-providers/{scope}",
+    response_model=IdentityProviderConfigResponse,
+    dependencies=[Depends(_require_authenticated), Depends(_IDP_MANAGE)],
 )
 async def update_identity_provider(
     scope: str,
@@ -263,7 +298,11 @@ async def update_identity_provider(
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-@SystemConfigRouter.delete("/identity-providers/{scope}", status_code=204)
+@SystemConfigRouter.delete(
+    "/identity-providers/{scope}",
+    status_code=204,
+    dependencies=[Depends(_require_authenticated), Depends(_IDP_MANAGE)],
+)
 async def delete_identity_provider(
     scope: str,
     request: Request,
@@ -289,7 +328,9 @@ async def delete_identity_provider(
 
 
 @SystemConfigRouter.patch(
-    "/identity-providers/{scope}/toggle", response_model=IdentityProviderConfigResponse
+    "/identity-providers/{scope}/toggle",
+    response_model=IdentityProviderConfigResponse,
+    dependencies=[Depends(_require_authenticated), Depends(_IDP_MANAGE)],
 )
 async def toggle_identity_provider(
     scope: str,
@@ -325,7 +366,9 @@ async def toggle_identity_provider(
 
 
 @SystemConfigRouter.post(
-    "/identity-providers/test", response_model=OIDCTestResponse
+    "/identity-providers/test",
+    response_model=OIDCTestResponse,
+    dependencies=[Depends(_require_authenticated), Depends(_IDP_MANAGE)],
 )
 async def test_oidc_connection(
     body: OIDCTestRequest,
@@ -349,7 +392,10 @@ async def test_oidc_connection(
     return OIDCTestResponse(**result)
 
 
-@SystemConfigRouter.post("/identity-providers/test-login")
+@SystemConfigRouter.post(
+    "/identity-providers/test-login",
+    dependencies=[Depends(_require_authenticated), Depends(_IDP_MANAGE)],
+)
 async def initiate_test_login(
     body: OIDCTestRequest,
     request: Request,

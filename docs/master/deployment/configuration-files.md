@@ -8,6 +8,8 @@ Parthenon supports file-based configuration as an alternative (or complement) to
 
 **`mcp-demo-app`** — The MCP Demo App reads all configuration from environment variables. A template file at `mcp-demo-app/.env.example` documents all supported variables with defaults and commentary. The `.env.example` file includes the optional `KEYCLOAK_USER_REALM` and `KEYCLOAK_USER_CLIENT_ID` variables for dual-realm mode. See [environment-variables.md](environment-variables.md) for the full variable reference.
 
+**Platform email integration** — The platform-scoped account-lifecycle sender has **no** configuration file, environment block, bind-mount or ConfigMap. It is configured once in Platform Settings and stored encrypted in the database; the only deployment-side setting is `FRONTEND_BASE_URL` on Control Center (see [environment-variables.md](environment-variables.md) §Platform Email Integration).
+
 ---
 
 ## Resolution Order
@@ -20,7 +22,7 @@ For all settings that support both environment variables and a configuration fil
 
 This follows the [12-factor app](https://12factor.net/) principle: environment variables are the authoritative override mechanism.
 
-> **Scope:** This env-var-first resolution order now applies to **all** infrastructure connections — PostgreSQL (`POSTGRES_*` / `DATABASE_URL`), Redis (`REDIS_*` / `REDIS_URL`), OIDC identity provider (`OIDC_*`), and telemetry (`TELEMETRY_*`). Previously this was limited to telemetry configuration only. The `SERVICE_BOOTSTRAP_SOURCE_LOG` variable (always enabled at INFO level) logs the resolved configuration source for every infrastructure connection on startup.
+> **Scope:** This env-var-first resolution order applies to **runtime infrastructure connections** — PostgreSQL (`POSTGRES_*` / `DATABASE_URL`), Redis (`REDIS_*` / `REDIS_URL`), and telemetry (`TELEMETRY_*`). It does not describe identity-provider configuration: runtime OIDC settings come from the database, while the deprecated `OIDC_*` variables and `config/identity.yaml` are consumed only by the one-time migration. The `SERVICE_BOOTSTRAP_SOURCE_LOG` variable (always enabled at INFO level) logs the resolved configuration source for every runtime infrastructure connection on startup.
 
 ---
 
@@ -81,33 +83,29 @@ In Kubernetes, create a ConfigMap from `config/telemetry.yaml` and mount it into
 
 ## `config/identity.yaml`
 
-**Purpose**: File-based identity provider configuration for deployments that use the bundled Keycloak provider. Written automatically by the consolidated setup tool (`setup identity`) — operators should NOT hand-edit this file.
+**Purpose**: Legacy identity-provider configuration file. It is the input to the one-time migration that moves connection-level OIDC settings into the database, and it is **not** a runtime configuration source.
 
-**Status**: Relevant for bundled Keycloak deployments (`IDENTITY_PROVIDER_TYPE=keycloak_bundled`). For greenfield deployments using external OIDC providers (non-bundled Keycloak), `config/identity.yaml` is not needed — all identity provider configuration is managed through the System Config UI and stored in the database. For existing deployments that previously used this file, migration to database-backed config is available.
+**Status**: Migration-only. No runtime service reads this file. After the one-time migration completes, identity-provider configuration is database-backed and managed through the System Config UI. New deployments do not need the file at all.
 
-**Source file**: `config/identity.yaml` (generated at deploy time by the setup tool — not committed to the repository)
+**Source file**: `config/identity.yaml` (generated at deploy time for bundled Keycloak deployments; excluded from source control — never commit it)
 
-**Loaded by**: `backend/app/core/config.py` (OIDC settings resolution). Environment variables always take precedence over file values.
+**Used by**: the one-time startup migration that converts connection-level values into `IdentityProviderConfig` rows. There is no runtime settings loader for this file.
 
-### When it is written
+### When it is used
 
-The consolidated setup tool writes `config/identity.yaml` when running `setup identity` for bundled Keycloak deployments. The file contains:
+- **Upgrading from a release that used the file** — place it where Control Center can read it and set the deprecated `OIDC_*` variables for the migration window only. The migration is idempotent and runs before providers are resolved. Once the database holds the provider configuration, the file and the `OIDC_*` variables can be removed.
+- **New deployments** — omit the file. For bundled Keycloak, register the resulting provider through the System Config UI or the setup flow; for external OIDC, register the provider in the System Config UI.
 
-- `OIDC_CLIENT_ID` — the OAuth2 client ID provisioned in the Keycloak realm
-- `OIDC_CLIENT_SECRET` — stored encrypted in the database; the YAML file records the client ID for reference
-- `OIDC_REALM` — the Keycloak realm name (defaults to `parthenon`)
-- `OIDC_PROVIDER_URL` — the Keycloak realm base URL
-- `OIDC_AUDIENCE` — the token audience value
+The file contains connection-level values only: client ID, realm, provider URL, and audience. Client secrets are never written to it — they are stored encrypted in the database.
 
-### Resolution order (OIDC settings)
+### Runtime resolution order (OIDC settings)
 
-1. **Environment variable** (`OIDC_*`) — highest precedence; always overrides file values
-2. **Value in `config/identity.yaml`** — applied when the corresponding env var is not set
-3. **Built-in default** — applied when neither source is present (e.g., Keycloak URL defaults to `http://keycloak:8080/realms/parthenon`)
+1. **Database provider configuration** — the runtime source of truth, managed through the System Config UI.
+2. **Legacy file and `OIDC_*` values** — migration input only; never read after the migration completes.
 
-A missing `config/identity.yaml` is treated as an empty configuration and does not cause an error. Teams that manage all OIDC configuration through environment variables (typical for external providers) can omit the file entirely.
+A missing `config/identity.yaml` after the migration has run is expected and does not cause an error.
 
-> **Note on identity provider registration:** The `config/identity.yaml` file covers connection-level settings. Identity provider registration and discovery (OIDC Provider Registry) is managed in the database via the `IdentityProviderConfig` table and the System Config UI. The `config/identity.yaml` file is a separate concern — it provides the initial connection configuration that the Control Center uses during startup validation.
+> **Note on identity provider registration:** provider registration and discovery (the OIDC Provider Registry) is database-backed. The legacy file is a separate, one-time concern; it never participates in startup validation of a migrated deployment.
 
 ---
 

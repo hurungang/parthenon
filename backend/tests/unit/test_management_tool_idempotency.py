@@ -285,3 +285,138 @@ class TestRowLockSerialisation:
         )
         assert "with_for_update" in source
         assert "sqlite" in source
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — revoke + new-family exactly-once
+# ═══════════════════════════════════════════════════════════════════════════
+
+REVOKE_URL = "/api/v1/internal/management-tools/revoke_agent_client"
+CHANNEL_URL = "/api/v1/internal/management-tools/create_notification_channel"
+
+
+async def _make_agent_client(db: AsyncSession, name: str):
+    from app.db.models.agent_client import (
+        AgentClient,
+        AgentClientKeyType,
+        AgentClientStatus,
+    )
+
+    client = AgentClient(
+        tenant_id=TENANT_ID,
+        name=name,
+        slug=name,
+        agent_type_id=uuid.uuid4(),
+        key_type=AgentClientKeyType.secret,
+        key_hash="hash-" + name,
+        key_prefix="phn_cl_sk_zz",
+        status=AgentClientStatus.active,
+    )
+    db.add(client)
+    await db.flush()
+    await db.commit()
+    return client
+
+
+def _revoke_payload(client_id: uuid.UUID) -> dict:
+    return {
+        "session_id": "assistant-session",
+        "user_sub": "idem-user",
+        "tool_args": {"id": str(client_id), "reason": "cleanup"},
+    }
+
+
+class TestRevokeExactlyOnce:
+    @pytest.mark.asyncio
+    async def test_replay_of_a_confirmed_revoke_is_deduped_and_keeps_the_row(
+        self, app: FastAPI, db_session: AsyncSession
+    ):
+        """A replayed revoke approval transitions state ONCE and never deletes."""
+        from app.db.models.agent_client import AgentClient, AgentClientStatus
+
+        _conv, record = await _make_paused_turn(db_session)
+        client = await _make_agent_client(db_session, f"idem-client-{uuid.uuid4().hex[:8]}")
+        headers = {"X-Turn-Idempotency-Key": record.idempotency_key}
+
+        async with _client(app) as http:
+            first = await http.post(
+                REVOKE_URL, json=_revoke_payload(client.id), headers=headers
+            )
+            second = await http.post(
+                REVOKE_URL, json=_revoke_payload(client.id), headers=headers
+            )
+
+        assert first.status_code == 200, first.text
+        assert second.status_code == 200, second.text
+        first_result = first.json()["result"]
+        assert first_result["status"] == "revoked"
+        assert first_result["already_applied"] is False
+        assert second.json()["result"]["duplicate_dispatch"] is True
+
+        # The row is KEPT (revoke is a state change, never a delete).
+        row = (
+            await db_session.execute(
+                select(AgentClient).where(AgentClient.id == client.id)
+            )
+        ).scalar_one_or_none()
+        assert row is not None
+        assert row.status == AgentClientStatus.revoked
+
+    @pytest.mark.asyncio
+    async def test_second_revoke_without_a_paused_turn_is_a_noop_success(
+        self, app: FastAPI, db_session: AsyncSession
+    ):
+        from app.db.models.agent_client import AgentClient, AgentClientStatus
+
+        client = await _make_agent_client(db_session, f"idem-client-{uuid.uuid4().hex[:8]}")
+        async with _client(app) as http:
+            first = await http.post(REVOKE_URL, json=_revoke_payload(client.id))
+            second = await http.post(REVOKE_URL, json=_revoke_payload(client.id))
+
+        assert first.status_code == 200, first.text
+        assert first.json()["result"]["already_applied"] is False
+        assert second.status_code == 200, second.text
+        assert second.json()["result"]["already_applied"] is True
+        row = await db_session.get(AgentClient, client.id)
+        assert row is not None and row.status == AgentClientStatus.revoked
+
+
+class TestNewFamilyCreateExactlyOnce:
+    @pytest.mark.asyncio
+    async def test_replayed_new_family_create_writes_one_row(
+        self, app: FastAPI, db_session: AsyncSession
+    ):
+        from sqlalchemy import func
+
+        from app.db.models.notifications import NotificationChannel
+
+        _conv, record = await _make_paused_turn(db_session)
+        name = f"idem-channel-{uuid.uuid4().hex[:8]}"
+        payload = {
+            "session_id": "assistant-session",
+            "user_sub": "idem-user",
+            "tool_args": {
+                "name": name,
+                "data": {"channel_type": "SMTP", "description": "idem"},
+            },
+        }
+        headers = {"X-Turn-Idempotency-Key": record.idempotency_key}
+
+        async with _client(app) as http:
+            first = await http.post(CHANNEL_URL, json=payload, headers=headers)
+            second = await http.post(CHANNEL_URL, json=payload, headers=headers)
+
+        assert first.status_code == 200, first.text
+        assert second.status_code == 200, second.text
+        assert second.json()["result"]["duplicate_dispatch"] is True
+        count = (
+            await db_session.execute(
+                select(func.count())
+                .select_from(NotificationChannel)
+                .where(
+                    NotificationChannel.tenant_id == TENANT_ID,
+                    NotificationChannel.name == name,
+                )
+            )
+        ).scalar_one()
+        assert count == 1

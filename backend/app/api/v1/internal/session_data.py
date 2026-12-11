@@ -690,12 +690,32 @@ async def get_session(
     session_id: uuid.UUID,
     db: DbSession,
 ) -> SessionResponse:
-    """Return AgentJob metadata for a session."""
-    from app.db.models.agents import AgentJob
+    """Return AgentJob metadata for a session.
+
+    ``result_type`` is the product-vocabulary declared result type: the
+    recorded envelope fact, normalised through the single read adapter for
+    legacy rows (``auto`` / ``markdown`` / ``json`` read as ``text``). Every
+    read surface therefore reports the same type; nothing is written back.
+    """
+    from app.db.models.agents import AgentJob, AgentType
+    from app.services.agents.io_contract import resolve_stored_result_type
 
     job = await db.get(AgentJob, session_id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    agent_type = await db.get(AgentType, job.agent_type_id)
+    declared_result_type = resolve_stored_result_type(
+        recorded=getattr(job, "result_type", None),
+        payload=getattr(job, "output_data", None),
+        stored_result_type=getattr(agent_type, "output_type", None),
+        input_type=getattr(agent_type, "input_type", None),
+        has_output_data_type=(
+            bool(getattr(agent_type, "output_data_type_id", None))
+            if agent_type is not None
+            else None
+        ),
+    )
 
     return SessionResponse(
         id=job.id,
@@ -714,7 +734,7 @@ async def get_session(
         created_at=job.created_at,
         delegation_depth=job.delegation_depth or 0,
         result_type=(
-            job.result_type.value if getattr(job, "result_type", None) else None
+            declared_result_type.value if declared_result_type is not None else None
         ),
         result_validation_status=(
             job.result_validation_status.value

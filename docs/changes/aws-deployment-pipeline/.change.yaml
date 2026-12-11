@@ -1,0 +1,16 @@
+name: aws-deployment-pipeline
+created_at: 2026-12-09
+status: in-progress
+scope:
+  has_ui_changes: false
+  has_architecture_changes: true
+  has_db_changes: false
+  has_deployment_changes: true
+  has_operations_changes: true
+agents_complete:
+  es-product-owner: true
+  es-ux-specialist: skipped
+  es-architect: true
+  es-database-designer: skipped
+  es-developer: true
+  es-tester: true

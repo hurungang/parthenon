@@ -203,12 +203,18 @@ async def _summarize_identities(db: AsyncSession, targets, now: datetime) -> Tok
 
 async def _summarize_sessions(db: AsyncSession, now: datetime) -> TokenHealthCategorySummary:
     """Build the MCP session category summary (active OAuth2 sessions only)."""
-    from app.db.models.mcp_hub import McpSession, McpSessionAuthType
+    from app.db.models.mcp_hub import McpServer, McpSession, McpSessionAuthType
     from app.services.token_health import compute_session_state
 
     summary = TokenHealthCategorySummary()
+    # Join the tenant-scoped parent server: ``McpSession`` has no tenant
+    # column of its own, so the tenant choke point can only constrain this
+    # query through the ``McpServer`` join. Without it, every tenant would
+    # see every other tenant's sessions (and their token health).
     result = await db.execute(
-        select(McpSession).where(
+        select(McpSession)
+        .join(McpServer, McpServer.id == McpSession.server_id)
+        .where(
             McpSession.is_active == True,  # noqa: E712
             McpSession.auth_type == McpSessionAuthType.oauth2,
         )

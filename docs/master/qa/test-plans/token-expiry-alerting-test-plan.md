@@ -97,6 +97,23 @@ Covers token expiry alerting across Control Center, Communication Hub (gateway p
 - [backend/tests/api/v1/test_token_health_api.py](../../../../backend/tests/api/v1/test_token_health_api.py)
 - [backend/tests/services/test_token_health_service.py](../../../../backend/tests/services/test_token_health_service.py)
 
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the coverage areas above.
+
+| WHEN | THEN |
+|---|---|
+| An agent identity's refresh token is within the warning window | It is classified as expiring and appears in the dashboard's expiring indicator, not as expired |
+| An agent identity's refresh token is past expiry or its refresh failed unrecoverably | It is classified as expired and execution is blocked with a message naming that identity |
+| An identity's access token has expired but its refresh token is still valid | It is NOT reported as expired and execution proceeds |
+| An MCP session's OAuth refresh is no longer possible | The session is flagged as needing re-authentication and is counted as expired for that session only |
+| A run's target chain includes an expired token on a subagent | Execution is blocked and the message names the affected subagent |
+| A run has only a warning-level token | Execution proceeds with the warning surfaced to the operator |
+| The operator completes refresh or re-auth from the dashboard alert | The warning clears on the next read and the dashboard counts drop |
+| A user without permission opens the dashboard | The token-health cards show a permission-denied placeholder rather than an error |
+| A built-in (token-free) agent identity exists | It produces no state, count, badge or preflight target and never appears as expired |
+| The internal preflight endpoint is called without signed tenant headers | It fails closed rather than answering |
+
 ## Acceptance Criteria
 - Dashboard shows separate expired/expiring **refresh-token** indicators for agent identities and MCP sessions with click-through remediation; identity and session lists label the refresh-token status
 - Expired refresh tokens (or unrecoverable refresh failures) block execution with named identity/session; expiring refresh tokens warn but proceed; refreshable expired access tokens do not block

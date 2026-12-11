@@ -51,7 +51,7 @@ EXPIRED_TOKEN = _jwt({"sub": "user-1", "exp": 1})
 def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     from app.communication_hub.middleware import oauth_bearer_auth as mod
 
-    async def _fake_validate(token: str) -> dict[str, Any] | None:
+    async def _fake_validate(request: Any, token: str) -> dict[str, Any] | None:
         if token == VALID_TOKEN:
             return dict(_USER_CLAIMS)
         return None

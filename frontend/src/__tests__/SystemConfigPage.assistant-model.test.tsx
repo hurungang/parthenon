@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
@@ -107,5 +107,43 @@ describe('SystemConfigPage assistant model config', () => {
         { model_id: 'claude-3-5-sonnet' },
       )
     })
+  })
+
+  it('keeps the assistant explanation behind the section help control', async () => {
+    render(<SystemConfigPage />, { wrapper })
+
+    const section = await screen.findByTestId('assistant-model-section')
+    expect(section.textContent).toContain('systemConfig.assistantSection')
+    // The explanation is not inline: it lives behind the section's `?`.
+    expect(section.textContent).not.toContain('systemConfig.assistantHint')
+
+    fireEvent.click(within(section).getByTestId('assistant-model-help'))
+    const help = await screen.findByTestId('assistant-model-help-content')
+    expect(help.textContent).toContain('systemConfig.assistantHint')
+  })
+
+  it('links to the model configuration module when no model is available', async () => {
+    vi.mocked(apiClient.get).mockImplementation((url: string) => {
+      if (
+        url === '/agents/model-configs/workflow-generation' ||
+        url === '/agents/model-configs/assistant-model'
+      ) {
+        return Promise.resolve({ data: { selected_model_id: null, options: [] } })
+      }
+      return Promise.resolve({ data: { selected_model_id: null, options: [] } })
+    })
+
+    render(<SystemConfigPage />, { wrapper })
+
+    for (const testId of [
+      'optimizer-manage-model-configs',
+      'authoring-manage-model-configs',
+      'assistant-manage-model-configs',
+    ]) {
+      const link = await screen.findByTestId(testId)
+      expect(link.textContent).toBe('systemConfig.manageModelConfigs')
+      // MUI Button rendered as a router link to the Model Configs module.
+      expect(link.getAttribute('href')).toBe('/agents/model-configs')
+    }
   })
 })

@@ -139,6 +139,23 @@ Covers the migration from flat resource type identifiers to namespaced `module::
 
 ---
 
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the coverage areas above.
+
+| WHEN | THEN |
+|---|---|
+| An admin adds a policy using a namespaced resource type and action | The policy is saved and displayed with its namespaced identifier |
+| A policy is submitted with a legacy flat identifier | The save is refused with a validation error naming the offending value |
+| A policy is submitted with an unknown or malformed identifier | The save is refused and no partial policy is written |
+| A role holds a wildcard module grant | Only resources inside that module are allowed; other modules stay denied |
+| A role holds the global wildcard | Every registered resource type is reachable, matching the former super-admin scope |
+| An admin edits policies in the form view and switches to the JSON view | Every add, edit and delete is preserved in both directions |
+| An admin saves a batch with one invalid policy | The whole batch is refused and the previously stored policies are unchanged |
+| An admin cancels a dialog with unsaved changes | A confirmation guard appears instead of silently discarding the edits |
+| A batch save succeeds | The dialog closes and the parent role table refreshes without a page reload |
+| The migration runs over existing data | Legacy identifiers are mapped, consolidation loses no rows, and downgrade restores the legacy values |
+
 ## E2E Test Coverage
 
 | Test File | Coverage |

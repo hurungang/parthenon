@@ -68,7 +68,7 @@ async def _create_data_type(db, tenant_id, name: str, field_names: list[str]):
         tenant_id=tenant_id,
         name=name,
         slug=f"{name}-{uuid.uuid4().hex[:6]}",
-        fields=[{"name": f, "type": "string"} for f in field_names],
+        fields=[{"name": f, "type": "string", "required": True} for f in field_names],
     )
     db.add(data_type)
     await db.commit()

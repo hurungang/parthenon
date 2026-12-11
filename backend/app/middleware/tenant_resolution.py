@@ -55,6 +55,19 @@ BYPASS_PATHS: frozenset[str] = frozenset(
         "/api/v1/auth/super-admin/refresh",
         "/api/v1/auth/register",  # self-serve account-first registration (Phase 10)
         "/api/v1/auth/login-password",  # platform-password sign-in (Phase 10)
+        # Multi-workspace password sign-in: the chooser exchanges its
+        # short-lived selection credential BEFORE any session/tenant exists.
+        "/api/v1/auth/select-workspace",
+        # Self-service password recovery — pre-auth, account-scoped: these run
+        # BEFORE a tenant-bound session exists and must never require a tenant.
+        "/api/v1/auth/password-reset/capability",
+        "/api/v1/auth/password-reset/request",
+        "/api/v1/auth/password-reset/redeem",
+        # Registration readiness probe + public verification resend/confirm:
+        # an unverified user has no session AND no workspace context.
+        "/api/v1/auth/registration/availability",
+        "/api/v1/auth/verification/resend",
+        "/api/v1/auth/verification/confirm",
         "/api/v1/invitations/accept",  # public token-based acceptance
     }
 )

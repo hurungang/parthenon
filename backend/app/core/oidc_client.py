@@ -23,6 +23,32 @@ from app.core.ssl_context import get_ssl_context
 logger = logging.getLogger(__name__)
 
 
+#: JWT algorithms an OIDC provider can sign with.  Anything else (notably
+#: HS256 platform-account / super-admin tokens) can never validate against a
+#: JWKS and must not trigger a JWKS fetch — doing so spammed
+#: ``Unknown key id: default`` on every request that carried a non-OIDC token.
+OIDC_ASYMMETRIC_ALGORITHMS: frozenset[str] = frozenset(
+    {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
+)
+
+
+def is_oidc_candidate(token: str) -> bool:
+    """Cheap, network-free check: can this token possibly be an OIDC JWT?
+
+    OIDC access tokens are asymmetric and carry a ``kid`` so they can be
+    resolved against the provider's JWKS.  Platform-issued account tokens,
+    super-admin tokens and other local HS256 tokens have no ``kid`` and are
+    handled by earlier auth tiers; passing them to the OIDC client only
+    produced ``Unknown key id: default`` noise and needless JWKS refreshes.
+    """
+    try:
+        header = jwt.get_unverified_header(token)
+    except JWTError:
+        return False
+    algorithm = str(header.get("alg") or "")
+    return algorithm in OIDC_ASYMMETRIC_ALGORITHMS and bool(header.get("kid"))
+
+
 class OIDCError(Exception):
     """Raised when OIDC validation fails."""
 
@@ -150,7 +176,16 @@ class OIDCClient:
             logger.error("OIDC: Invalid JWT header: %s", exc)
             raise OIDCError(f"Invalid JWT header: {exc}") from exc
 
-        kid = header.get("kid", "default")
+        algorithm = str(header.get("alg") or "")
+        kid = header.get("kid")
+        if algorithm not in OIDC_ASYMMETRIC_ALGORITHMS or not kid:
+            # Not an OIDC access token (e.g. an HS256 platform-account or
+            # super-admin token handled by an earlier auth tier).  Fail fast
+            # without fetching/refreshing JWKS and without an ERROR line.
+            logger.debug(
+                "OIDC: skipping non-OIDC token (alg=%s, kid=%s)", algorithm, kid
+            )
+            raise OIDCError("Token is not an OIDC JWT")
         logger.debug("OIDC: Looking for key with kid=%s", kid)
         try:
             jwks = await self._get_jwks()

@@ -9,7 +9,7 @@ Delta against the product specification. Records what changes in master product 
 | [Multi-Tenancy — Self-Serve Registration & Tenant Root](../../master/product/features/multi-tenancy.md) | Registration is no longer a one-way door; recovery after a forgotten password is added for platform-issued accounts. |
 | [Multi-Tenancy — Unified Workspace-Address Sign-In](../../master/product/features/multi-tenancy.md) | Sign-in page gains a "forgot password" entry point and a reset flow; the two sign-in methods are now distinguished by what the user can do about a lost credential. |
 | [Multi-Tenancy — Tenant Admin Module](../../master/product/features/multi-tenancy.md) | Tenant administrators gain a documented fallback for a member locked out while email delivery is unavailable. |
-| [Foundation Platform — What It Does / Who Uses It](../../master/product/features/foundation-platform.md) | Adds platform-issued credential lifecycle (reset, change, notification) to the platform's described identity capabilities, and records the operator obligation to designate a platform-level (root-tenant) notification channel for account-lifecycle mail, on the email capability the platform already has. |
+| [Foundation Platform — What It Does / Who Uses It](../../master/product/features/foundation-platform.md) | Adds platform-issued credential lifecycle (reset, change, notification) to the platform's described identity capabilities, and records the operator obligation to configure and test the platform email integration for account-lifecycle mail, on the email capability the platform already has. |
 
 ## New Capabilities
 
@@ -26,7 +26,7 @@ A successful change or reset emails the account holder that the password changed
 A password change is communicated and behaved as an account-wide change spanning every workspace the account belongs to — not a change scoped to the current workspace.
 
 **Honest handling of unavailable email**
-When no channel is designated for account-lifecycle mail or a send fails, the affected steps report that the email could not be sent and what to do next, instead of reporting success or failing silently.
+When the platform email integration is not configured, or a send fails, the affected steps report that the email could not be sent and what to do next, instead of reporting success or failing silently.
 
 **Clear routing for federated users**
 Users who sign in through an external identity provider are told, on attempting either flow, that their credentials are managed by their provider.
@@ -46,8 +46,8 @@ Users who sign in through an external identity provider are told, on attempting 
 - *After*: The same requirements are enforced at reset and at change, with specific feedback when a candidate password is rejected. The rules themselves are unchanged.
 
 **Operator obligation for account-lifecycle mail**
-- *Before*: Email delivery already existed through notification channels (SMTP, SendGrid, Resend) with delivery logging, but no channel was designated for account-lifecycle mail, so reset requests had no route to the user.
-- *After*: The existing email capability is put on the account-recovery path. The new operator obligation is to designate a platform-level (root-tenant) channel for account-lifecycle mail, because reset requests arrive before sign-in and an account may span several workspaces.
+- *Before*: Email delivery already existed through notification channels (SMTP, SendGrid, Resend) with delivery logging, but no platform-level sender existed for account-lifecycle mail, so reset requests had no route to the user.
+- *After*: The platform's email capability is put on the account-recovery path through the singleton platform email integration. The operator obligation is to configure and test that integration (in platform settings), because reset requests arrive before sign-in and an account may span several workspaces; a tenant-scoped channel is never used.
 
 ## Removed Capabilities
 
@@ -66,7 +66,7 @@ None. No existing capability is removed or narrowed. This change is additive to 
 - **`docs/master/product/features/foundation-platform.md`**
   - Add platform-issued credential lifecycle (reset, change, notification, session invalidation) to *What It Does*.
   - Add "users locked out of platform-issued accounts" to *Who Uses It* alongside existing personas.
-  - Record that account-lifecycle mail rides on the platform's existing notification-email capability, and that designating a platform-level (root-tenant) channel for it is an operator obligation, with the honest-degradation expectation.
+  - Record that account-lifecycle mail is carried by the platform email integration, and that configuring and testing it is an operator obligation, with the honest-degradation expectation.
 
 - **Cross-cutting**
   - Keep the two sign-in methods clearly distinguished wherever credentials are described: federated credentials belong to the identity provider; platform-issued credentials belong to Parthenon and are managed under this spec.

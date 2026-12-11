@@ -65,37 +65,44 @@ def get_user_jwt(session_id: str) -> str | None:
     return _user_jwt_by_session.get(session_id)
 
 
-async def _extract_user_sub(user_jwt: str | None) -> str | None:
+async def _extract_user_sub(
+    user_jwt: str | None, request: Request
+) -> str | None:
     """Validate a user JWT and return its ``sub`` claim (or None).
 
     Management tools run on the *user's* identity (the OAuth identity plane),
     so the in-app assistant must forward the authenticated user's ``sub`` to
-    Control Center for per-call authorization.  Tries OIDC first, then the
-    platform-account fallback (mirrors the WebSocket auth path).
+    Control Center for per-call authorization.  OIDC tokens validate locally;
+    platform-issued tokens delegate to Control Center (signature + credential
+    generation) because the hub holds no database access — a CC failure is a
+    rejection, never an acceptance.
     """
     if not user_jwt:
         return None
+    from app.communication_hub.mcp.cc_client import (
+        has_platform_account_marker,
+        validate_platform_token_via_control_center,
+    )
     from app.core.oidc_client import OIDCError, get_oidc_client
 
-    try:
-        claims = await get_oidc_client().validate_token(user_jwt)
+    if not has_platform_account_marker(user_jwt):
+        try:
+            claims = await get_oidc_client().validate_token(user_jwt)
+        except OIDCError:
+            return None
+        except Exception:
+            logger.warning(
+                "Management tool: unexpected OIDC error resolving user sub",
+                exc_info=True,
+            )
+            return None
         sub = claims.get("sub")
-        if sub:
-            return str(sub)
-    except OIDCError:
-        pass
-    except Exception:
-        logger.warning("Management tool: unexpected OIDC error resolving user sub", exc_info=True)
-    try:
-        from app.services.tenancy.platform_account_auth_service import (
-            validate_platform_account_token,
-        )
+        return str(sub) if sub else None
 
-        claims = validate_platform_account_token(user_jwt)
-        if claims:
-            return claims.get("sub")
-    except Exception:
-        logger.warning("Management tool: platform token validation failed", exc_info=True)
+    claims = await validate_platform_token_via_control_center(request, user_jwt)
+    if claims:
+        sub = claims.get("sub")
+        return str(sub) if sub else None
     return None
 
 
@@ -694,7 +701,8 @@ async def _route_to_system_tool(body: ToolCallRequest, request: Request) -> Tool
         bare_name in SystemToolRegistry.get_meta_tool_names()
     ):
         user_sub = await _extract_user_sub(
-            body.user_jwt or get_user_jwt(body.conv_session_id) or get_user_jwt(body.session_id)
+            body.user_jwt or get_user_jwt(body.conv_session_id) or get_user_jwt(body.session_id),
+            request,
         )
         if not user_sub:
             return ToolCallResponse(

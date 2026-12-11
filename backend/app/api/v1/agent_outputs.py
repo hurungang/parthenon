@@ -120,11 +120,12 @@ async def list_auto_agent_outputs(
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: dict = Depends(require_permission(RT_AGENT_OUTPUTS, "read")),
 ) -> AutoOutputListResponse:
-    """List completed auto-type agent jobs that have saved output_data.
+    """List completed text-type agent jobs that have saved output_data.
 
-    Returns jobs where the agent type's output_type is 'auto' or 'markdown'
-    and a result was stored automatically after execution. Each item includes
-    a short text preview of the result.
+    Text results have no typed ``AgentOutput`` record — they are read from the
+    session envelope. Returns jobs whose agent type declares a text surface
+    (``text`` plus the legacy ``auto`` / ``markdown`` values, which read as
+    ``text``). Each item includes a short text preview of the result.
     """
     logger.info(
         "Listing auto agent outputs: agent_type=%s page=%d",

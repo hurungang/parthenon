@@ -22,9 +22,9 @@ Both reference areas are hubs: the hub holds the operator entry content, and eac
 | Page | Covers |
 |------|--------|
 | [logging.md](logging.md) | **Logging hub** — log levels, correlation fields, log locations and rotation, topic index |
-| [logging-platform.md](logging-platform.md) | Per-component event catalog; startup validation; configuration sources; setup tool; telemetry subsystem |
+| [logging-platform.md](logging-platform.md) | Per-component event catalog including platform email; startup validation; configuration sources; setup tool; telemetry subsystem |
 | [logging-agents.md](logging-agents.md) | Agent Runtime session/permission/identity events; guardrail events and taxonomy |
-| [logging-security.md](logging-security.md) | Multi-tenancy events; quota-exhaustion audit event; super admin and OIDC identity; security guardrails; secret protection and key custody; certificate lifecycle; internal API boundary |
+| [logging-security.md](logging-security.md) | Multi-tenancy events; quota-exhaustion audit event; super admin and OIDC identity; platform email and account lifecycle events and redaction; security guardrails; secret protection and key custody; certificate lifecycle; internal API boundary |
 | [logging-integrations.md](logging-integrations.md) | MCP demo app; API keys and their audit table; third-party client integration |
 | [logging-control-center-assistant.md](logging-control-center-assistant.md) | Assistant management tools, MCP OAuth plane, `cc` entity guards, seed, meta-tools, catalog anomalies |
 | [logging-conversation-turns.md](logging-conversation-turns.md) | Conversation turn lifecycle, interventions, activity/resume events, grep hints |
@@ -51,7 +51,7 @@ Both reference areas are hubs: the hub holds the operator entry content, and eac
 | **Agent Runtime** | Session queue depth, session throughput and failure rate, dispatch latency, active runtime sessions, execution duration, LangGraph node transitions, permission cache hit rate, permission denials |
 | **Agent Execution Guardrails** | Guardrail stop trends by reason and agent type, cycle blocks, iteration/timeout/delegation budget pressure, configuration-authoritative delegation-depth stops, conversational token visibility, token fallback activation, terminal stop-category integrity |
 | **OIDC Provider Health** | Per-provider reachability gauges, OIDC Discovery latency p99, JWKS cache hit rate, JWKS fetch failure rate, registry reload event count |
-| **Super Admin & Auth Pipeline** | Auth pipeline tier distribution (super_admin, oidc_user, oidc_agent, public), super admin login success/failure rate, OIDC JWT validation failures by reason, auth pipeline latency per tier |
+| **Super Admin & Auth Pipeline** | Auth pipeline tier distribution (super_admin, oidc_user, oidc_agent, public), super admin login success/failure rate, OIDC JWT validation failures by reason, auth pipeline latency per tier, plus the **Platform Email and Account Lifecycle** panel group (integration state, registration open/closed, delivery outcomes, verification funnel, unverified sign-in refusals, reset/change funnel) |
 | **Service Segregation Boundary Enforcement** | Allowed vs denied internal calls by caller type, top deny reasons, unknown caller and certificate mismatch trends, revocation health, internal auth latency, and system-tools unauthenticated rejects |
 | **Tenancy** | Tenant resolution outcomes and fail-closed rejections, cross-tenant attempt trends by surface, per-tenant OIDC validation failures, tenant lifecycle activity, per-tenant resource usage / noisy-neighbor share (emitted only while `multi_tenancy_enabled` is on) |
 | **Built-in Identities** (panel group on Tenancy) | Per-tenant built-in identity count vs resolved limit (licence or tier default), quota refusals over time, agent types bound to built-ins; token-health panels are captioned "provider-backed identities only" |
@@ -72,6 +72,8 @@ Boundary policy metrics and alerts for internal caller segregation are defined i
 Secret protection metrics, alerts, and the dashboard are defined in [monitoring-metrics.md](monitoring-metrics.md), [monitoring-alerts.md](monitoring-alerts.md) and [monitoring-dashboards.md](monitoring-dashboards.md) under Secret Protection.
 
 Built-in agent identity quota metrics and alerts are defined in [monitoring-tenancy.md](monitoring-tenancy.md); the token-health exclusion note is repeated in [monitoring-dashboards.md](monitoring-dashboards.md) and [monitoring.md](monitoring.md).
+
+Platform email and account-lifecycle metrics, alerts, and the dashboard panel group are defined in [monitoring-metrics.md](monitoring-metrics.md), [monitoring-alerts.md](monitoring-alerts.md) and [monitoring-dashboards.md](monitoring-dashboards.md) under Platform Email / Platform Account Lifecycle. Their admission consequence is the point: when platform email is not working, self-serve registration is closed and unverified users cannot sign in while the rest of the platform still looks healthy.
 
 ---
 
@@ -100,6 +102,10 @@ Secret-protection events — startup key validation, rotation/backfill/adoption 
 
 Built-in agent identity lifecycle lines (`Created built-in AgentIdentity …`, `Retired AgentIdentity …`, `Token refresh refused (kind): …`, `Quota exhausted: …`) and the wording rule for refusals are defined in [logging-agents.md](logging-agents.md) under Agent Identity Lifecycle and Refusal Log Lines.
 
+Platform email events — `platform_email.integration.*`, `platform_email.dispatch.completed`, verification issued/consumed/refused/throttled, registration-availability refusals, unverified sign-in refusals — are Control Center-only and defined in [logging-platform.md](logging-platform.md) under Platform Email Log Events.
+
+Account-lifecycle events — `password.reset.*`, `password.change.*`, the platform-mail dispatch lines consumed by password reset, and the redaction rules for tokens, links, digests and reset-page query strings — are Control Center-only and defined in [logging-security.md](logging-security.md) under Platform Account Lifecycle Log Events.
+
 ---
 
 ## Production Health Check Targets
@@ -117,6 +123,10 @@ The following endpoints must be included in production readiness checklists and 
 | Communication Hub health | `http://<ch-host>:8002/health` | `200 OK` — only after CC and Redis are healthy |
 
 Conversational turn readiness (no dedicated endpoint): after startup, `control-center.log` must show the reaper started (`ConversationActivityReaper started`) with no failing-sweep errors, no stale non-terminal activity accumulating, and no sustained `Activity upsert failed` / `Activity hydration failed` / resume-relay 401 lines in `communication-hub.log`. A pause shown as "waiting for your input" must hold a live resume record; see [runbooks/conversational-turn-recovery.md](runbooks/conversational-turn-recovery.md).
+
+Platform email readiness (no dedicated endpoint): the derived integration state is **working**, the most recent delivery attempt succeeded, and self-serve registration is **open**. A `not_configured`, `configured_unverified` or `failing` state means registration is refused for every visitor and unverified users cannot sign in; see [runbooks/platform-email.md](runbooks/platform-email.md).
+
+Account recovery readiness: the platform email integration state is working, the public password-reset capability probe reports email available with the expected link lifetime, and the most recent `password_reset` delivery attempt succeeded; see [runbooks/account-recovery.md](runbooks/account-recovery.md).
 
 ---
 
@@ -169,5 +179,7 @@ Each operation logs structured events to stdout (see [logging-platform.md](loggi
 | [control-center-assistant.md](runbooks/control-center-assistant.md) | Assistant chat fails with 401/403, permission-denied on actions the UI allows, blank/missing assistant, turns hang or time out, replies not delivered after reconnect, end-session never stops the turn, `cc` entity errors, skill tool-binding failures |
 | [conversational-turn-recovery.md](runbooks/conversational-turn-recovery.md) | A conversational turn was thinking/working/waiting across a restart, crash, or failover; a pending confirmation does nothing when answered; a turn says it is no longer resumable; "pause could not be persisted"; activity shows waiting but the turn is not answerable; checkpoint storage growing |
 | [third-party-agent-integration.md](runbooks/third-party-agent-integration.md) | `/integrate/*` calls return `origin_denied`, `rate_limited`, `invalid_credential`, or `revoked_credential`; chat hangs with `timeout_or_failed`/`guardrail_*`; client cannot reach tools or MCP hub (input-interface-only) |
+| [platform-email.md](runbooks/platform-email.md) | Platform mail not arriving; integration says configured but not working; verification/reset email missing; integration failing; **registration unavailable / says it cannot send**; **existing user locked out after upgrade**; **registered but cannot sign in — email not verified**; route shows not configured after save |
+| [account-recovery.md](runbooks/account-recovery.md) | Cannot recover a password; forgot-password shows unavailable; reset link never arrives or is expired/used; reset done but old sessions still work; a network reports "try again later" en masse |
 
 For boundary incidents that involve certificate class or identity problems, use [service-segregation-boundary-enforcement.md](runbooks/service-segregation-boundary-enforcement.md) for initial triage and [certificate-security.md](runbooks/certificate-security.md) for certificate lifecycle remediation.

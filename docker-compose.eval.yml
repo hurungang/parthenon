@@ -1,0 +1,255 @@
+# Parthenon evaluation stack.
+#
+# One instance runs everything. The three backend services stay in separate
+# containers (the segregation rule is architectural, not a hosting choice) and
+# are split across two Docker networks so Agent Runtime physically cannot
+# resolve the database or cache hostnames.
+
+name: parthenon-eval
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-parthenon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.eval}
+      POSTGRES_DB: ${POSTGRES_DB:-parthenon}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-parthenon} -d ${POSTGRES_DB:-parthenon}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - data
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - data
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0.3
+    restart: unless-stopped
+    # start-dev with a fixed public hostname: the issuer in discovery documents
+    # is the public origin, while backchannel URLs stay internal.
+    command: start-dev --health-enabled=true
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set in .env.eval}
+      KC_HOSTNAME: https://${AUTH_HOSTNAME:?set AUTH_HOSTNAME in .env.eval}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - keycloakdata:/opt/keycloak/data
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/8080 && echo '' >&3"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    networks:
+      - app
+
+  control-center:
+    image: parthenon-backend:eval
+    build:
+      context: ./backend
+      target: prod
+    restart: unless-stopped
+    command: ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*"]
+    environment:
+      ENVIRONMENT: production
+      FRONTEND_BASE_URL: https://${HOSTNAME:?set HOSTNAME in .env.eval}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-parthenon}
+      POSTGRES_USER: ${POSTGRES_USER:-parthenon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env.eval}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      OIDC_PROVIDER_URL: http://keycloak:8080/realms/parthenon
+      SECRET_KEY: ${SECRET_KEY:?set in .env.eval}
+      CREDENTIAL_VAULT_KEY: ${CREDENTIAL_VAULT_KEY:?set in .env.eval}
+      AGENT_RUNTIME_BOOTSTRAP_KEY: ${AGENT_RUNTIME_BOOTSTRAP_KEY:?set in .env.eval}
+      COMM_HUB_BOOTSTRAP_KEY: ${COMM_HUB_BOOTSTRAP_KEY:?set in .env.eval}
+      AGENT_RUNTIME_URL: http://agent-runtime:8001
+      COMMUNICATION_HUB_URL: http://communication-hub:8002
+      OTEL_ENABLED: "false"
+      TELEMETRY__EXPORTERS: '["console"]'
+    volumes:
+      - certs:/app/certs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    networks:
+      - app
+      - data
+
+  agent-runtime:
+    image: parthenon-backend:eval
+    restart: unless-stopped
+    command: ["sh", "-c", "uvicorn app.agent_runtime.main:app --host 0.0.0.0 --port 8001"]
+    environment:
+      ENVIRONMENT: production
+      CONTROL_CENTER_URL: http://control-center:8000
+      OIDC_PROVIDER_URL: http://keycloak:8080/realms/parthenon
+      SECRET_KEY: ${SECRET_KEY:?set in .env.eval}
+      SERVICE_BOOTSTRAP_KEY: ${AGENT_RUNTIME_BOOTSTRAP_KEY:?set in .env.eval}
+      OTEL_ENABLED: "false"
+      TELEMETRY__EXPORTERS: '["console"]'
+    volumes:
+      - certs:/app/certs
+    depends_on:
+      control-center:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8001/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    # Deliberately NOT on the `data` network: no route to postgres or redis.
+    networks:
+      - app
+
+  communication-hub:
+    image: parthenon-backend:eval
+    restart: unless-stopped
+    command: ["sh", "-c", "uvicorn app.communication_hub.main:app --host 0.0.0.0 --port 8002"]
+    environment:
+      ENVIRONMENT: production
+      CONTROL_CENTER_URL: http://control-center:8000
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      OIDC_PROVIDER_URL: http://keycloak:8080/realms/parthenon
+      SECRET_KEY: ${SECRET_KEY:?set in .env.eval}
+      SERVICE_BOOTSTRAP_KEY: ${COMM_HUB_BOOTSTRAP_KEY:?set in .env.eval}
+      AGENT_RUNTIME_URL: http://agent-runtime:8001
+      INTEGRATION_CORS_ORIGINS: https://${HOSTNAME:?set in .env.eval}
+      CH_MCP_PROTOCOL_SERVER_ENABLED: "false"
+      OTEL_ENABLED: "false"
+      TELEMETRY__EXPORTERS: '["console"]'
+    volumes:
+      - certs:/app/certs
+    depends_on:
+      control-center:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8002/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    networks:
+      - app
+      - data
+
+  # One-shot bootstrap: identity -> database seed -> certificates.
+  # Run explicitly before the services start.
+  setup:
+    image: parthenon-backend:eval
+    entrypoint: ["python", "-m", "setup.main"]
+    command: ["dev"]
+    profiles: ["setup"]
+    environment:
+      ENVIRONMENT: production
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-parthenon}
+      POSTGRES_USER: ${POSTGRES_USER:-parthenon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env.eval}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      OIDC_PROVIDER_URL: http://keycloak:8080/realms/parthenon
+      SECRET_KEY: ${SECRET_KEY:?set in .env.eval}
+      CREDENTIAL_VAULT_KEY: ${CREDENTIAL_VAULT_KEY:?set in .env.eval}
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_ADMIN_USER: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set in .env.eval}
+      KEYCLOAK_REALM: parthenon
+      KEYCLOAK_CLIENT_ID: parthenon-api
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?set in .env.eval}
+      PUBLIC_FRONTEND_URL: https://${HOSTNAME:?set in .env.eval}
+    volumes:
+      - certs:/app/certs
+    networks:
+      - app
+      - data
+
+  frontend:
+    image: parthenon-frontend:eval
+    build:
+      context: ./frontend
+      target: prod
+      args:
+        VITE_API_BASE_URL: /api/v1
+        VITE_WS_BASE_URL: /ws
+        VITE_OIDC_AUTHORITY: https://${AUTH_HOSTNAME:?set in .env.eval}/realms/parthenon
+        VITE_OIDC_CLIENT_ID: parthenon-api-ui
+        VITE_OTEL_SERVICE_NAME: parthenon-frontend
+    restart: unless-stopped
+    networks:
+      - app
+
+  nginx:
+    image: nginx:1.25-alpine
+    restart: unless-stopped
+    volumes:
+      - ./infra/nginx/nginx.eval.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - control-center
+      - frontend
+    networks:
+      - app
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      HOSTNAME: ${HOSTNAME:?set in .env.eval}
+      AUTH_HOSTNAME: ${AUTH_HOSTNAME:?set in .env.eval}
+    volumes:
+      - ./infra/aws/eval/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - nginx
+      - keycloak
+    networks:
+      - app
+
+volumes:
+  pgdata:
+  certs:
+  keycloakdata:
+  caddy_data:
+  caddy_config:
+
+networks:
+  app:
+  data:

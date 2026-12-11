@@ -44,6 +44,7 @@ from app.core.resource_types import (
     MODULE_GROUPS,
     ResourceTypeManifest,
     RT_AGENT,
+    RT_AGENT_CLIENTS,
     RT_AGENT_DATA,
     RT_AGENT_DATA_TYPES,
     RT_AGENT_HUMAN_INTERVENTION,
@@ -154,6 +155,9 @@ AGENT_MANAGER_PRESET: Final[DefaultTenantRolePreset] = DefaultTenantRolePreset(
         # agents.py — a manager needs its full action set.
         RT_AGENT: frozenset({"create", "read", "update", "delete", "execute"}),
         RT_API_KEYS: frozenset({"read", "manage"}),
+        # Third-party agent clients are an agent-domain surface a manager
+        # configures (origins, rate limits, activation).
+        RT_AGENT_CLIENTS: frozenset({"read", "manage"}),
         RT_AGENT_ROLES: frozenset({"read", "manage"}),
         RT_AGENT_IDENTITIES: frozenset({"read", "manage"}),
         RT_AGENT_MANAGEMENT: frozenset({"create", "read", "update", "delete", "execute"}),
@@ -208,6 +212,7 @@ AGENT_VIEWER_PRESET: Final[DefaultTenantRolePreset] = DefaultTenantRolePreset(
     permissions={
         RT_AGENT: frozenset({"read"}),
         RT_API_KEYS: frozenset({"read"}),
+        RT_AGENT_CLIENTS: frozenset({"read"}),
         RT_AGENT_ROLES: frozenset({"read"}),
         RT_AGENT_IDENTITIES: frozenset({"read"}),
         RT_AGENT_MANAGEMENT: frozenset({"read"}),
@@ -415,18 +420,21 @@ async def assign_tenant_system_admin_role(
 async def sweep_missing_tenant_default_roles(db: AsyncSession) -> dict[str, int]:
     """Startup sweep: backfill default roles + root assignments platform-wide.
 
-    For every ACTIVE tenant: seed any missing default role, and assign the
-    tenant's system-admin role to every active root (owner) membership
-    holder that lacks it.  Idempotent and cheap — the scan is a constant
-    number of indexed queries; writes happen only for tenants that are
-    actually missing something.  This retro-fixes tenants created before
-    default seeding existed.
+    For every ACTIVE tenant: seed any missing default role, TOP UP the
+    per-resource policy statements of every preset role (existing roles
+    included, so a manifest change reaches already-seeded tenants), and
+    assign the tenant's system-admin role to every active root (owner)
+    membership holder that lacks it.  Idempotent and cheap — the scan is a
+    constant number of indexed queries; the statement top-up skips rows that
+    already exist, so a re-run writes nothing.  This retro-fixes tenants
+    created before default seeding existed.
     """
     validate_presets_against_manifest()
     summary: dict[str, int] = {
         "tenants_scanned": 0,
         "tenants_seeded": 0,
         "roles_created": 0,
+        "statements_topped_up": 0,
         "roots_assigned": 0,
     }
     tenants = (
@@ -476,15 +484,24 @@ async def sweep_missing_tenant_default_roles(db: AsyncSession) -> dict[str, int]
 
     for tenant in tenants:
         by_name = roles_by_tenant.get(tenant.id, {})
-        missing = [
-            preset
-            for preset in DEFAULT_TENANT_ROLE_PRESETS.values()
-            if preset.role_name not in by_name
-        ]
-        for preset in missing:
-            by_name[preset.role_name] = await _ensure_preset_role(db, tenant.id, preset)
-        if missing:
-            summary["roles_created"] += len(missing)
+        # Top up EVERY preset — including roles that already exist.  The
+        # per-resource statement top-up skips statements that are present, so
+        # this adds only what a manifest change introduced (e.g. the two new
+        # submodules) and is safe to run on every startup.  Without this, a
+        # tenant whose preset roles were seeded before a manifest change never
+        # receives the new statements.
+        created_here = 0
+        for preset in DEFAULT_TENANT_ROLE_PRESETS.values():
+            existed = preset.role_name in by_name
+            role, statements_added = await _top_up_preset_role(
+                db, tenant.id, preset
+            )
+            by_name[preset.role_name] = role
+            if not existed:
+                created_here += 1
+            summary["statements_topped_up"] += statements_added
+        if created_here:
+            summary["roles_created"] += created_here
             summary["tenants_seeded"] += 1
 
         admin_role = by_name.get(TENANT_SYSTEM_ADMIN_ROLE_NAME)
@@ -507,7 +524,27 @@ async def _ensure_preset_role(
     tenant_id: uuid.UUID,
     preset: DefaultTenantRolePreset,
 ) -> Role:
-    """Create the preset's role + policy set when missing (idempotent)."""
+    """Create the preset's role + policy set when missing (idempotent).
+
+    Thin wrapper over :func:`_top_up_preset_role` (kept for call sites that
+    only need the role).
+    """
+    role, _statements_added = await _top_up_preset_role(db, tenant_id, preset)
+    return role
+
+
+async def _top_up_preset_role(
+    db: AsyncSession,
+    tenant_id: uuid.UUID,
+    preset: DefaultTenantRolePreset,
+) -> tuple[Role, int]:
+    """Ensure the preset role exists and TOP UP its missing statements.
+
+    Idempotent: an existing role keeps its rows and only statements for
+    resource types it does not have yet are added (each with its action +
+    wildcard-resource rows).  Returns ``(role, statements_added)`` so the
+    startup sweep can report what a re-run actually changed.
+    """
     role = (
         await db.execute(
             select(Role).where(Role.tenant_id == tenant_id, Role.name == preset.role_name)
@@ -532,6 +569,7 @@ async def _ensure_preset_role(
     # resource.  tenant_id is stamped explicitly: seeding may run on an
     # unscoped session, and the scoping choke point filters policy rows
     # by tenant_id inside tenant-bound request sessions.
+    statements_added = 0
     for resource_type, actions in sorted(preset.permissions.items()):
         existing = (
             await db.execute(
@@ -544,6 +582,7 @@ async def _ensure_preset_role(
         ).first()
         if existing is not None:
             continue
+        statements_added += 1
         statement = PolicyStatement(
             tenant_id=tenant_id,
             role_id=role.id,
@@ -569,7 +608,7 @@ async def _ensure_preset_role(
             )
         )
     await db.flush()
-    return role
+    return role, statements_added
 
 
 async def _ensure_user_role(db: AsyncSession, user_id: uuid.UUID, role: Role) -> bool:

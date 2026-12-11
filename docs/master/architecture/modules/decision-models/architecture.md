@@ -41,6 +41,7 @@ flowchart LR
 - **Usage & spend reporting** — decision model usage is metered into the same pipeline as regular LLM usage.
 - **Auditability** — execution responses and logs include provider/model identity.
 - **Segregation respected** — configuration and credential decryption are CC-only; agents receive only structured decision results.
+- **Conversational management at parity** — provider registration, credential replacement (the value never enters the conversation and is entered only in the UI) and per-model enablement are available through the Control Center Assistant under `system::system_one`, with the canonical preview and approval before every write. Model availability is managed as a **parent-scoped child of its provider**, so the provider is resolved inside the tenant before an availability row is written. Deletion is never exposed.
 
 ## Execution Flow
 

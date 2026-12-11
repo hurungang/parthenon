@@ -1,0 +1,183 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Parthenon on AWS - managed state: RDS PostgreSQL 16, ElastiCache Redis and the
+  EFS filesystem that makes the Control Center certificate authority survive a
+  task replacement.
+
+Parameters:
+  Prefix:
+    Type: String
+    Default: parthenon
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet::Id
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet::Id
+  DatabaseSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  CacheSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  EfsSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  DbName:
+    Type: String
+    Default: parthenon
+    AllowedPattern: "^[a-z][a-z0-9_]{1,62}$"
+  DbUser:
+    Type: String
+    Default: parthenon
+    AllowedPattern: "^[a-z][a-z0-9_]{0,62}$"
+  DbInstanceClass:
+    Type: String
+    Default: db.t4g.micro
+  DbAllocatedStorageGb:
+    Type: Number
+    Default: 20
+    MinValue: 20
+    MaxValue: 200
+  CacheNodeType:
+    Type: String
+    Default: cache.t4g.micro
+
+Resources:
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Parthenon private database subnets
+      SubnetIds:
+        - !Ref PrivateSubnet1
+        - !Ref PrivateSubnet2
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-db-subnets"
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Sub "${Prefix}-postgres"
+      Engine: postgres
+      EngineVersion: "16.9"
+      DBInstanceClass: !Ref DbInstanceClass
+      AllocatedStorage: !Ref DbAllocatedStorageGb
+      MaxAllocatedStorage: !Ref DbAllocatedStorageGb
+      StorageType: gp3
+      StorageEncrypted: true
+      DBName: !Ref DbName
+      MasterUsername: !Ref DbUser
+      ManageMasterUserPassword: true
+      MultiAZ: false
+      PubliclyAccessible: false
+      AutoMinorVersionUpgrade: true
+      BackupRetentionPeriod: 1
+      CopyTagsToSnapshot: true
+      DeletionProtection: false
+      VPCSecurityGroups:
+        - !Ref DatabaseSecurityGroup
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      Tags:
+        - Key: Name
+          Value: !Sub "${Prefix}-postgres"
+
+  CacheSubnetGroup:
+    Type: AWS::ElastiCache::SubnetGroup
+    Properties:
+      Description: Parthenon private cache subnets
+      SubnetIds:
+        - !Ref PrivateSubnet1
+        - !Ref PrivateSubnet2
+
+  # Single node. Transit encryption is disabled here because the application
+  # composes plain redis:// URLs; enable it together with rediss:// support.
+  Cache:
+    Type: AWS::ElastiCache::ReplicationGroup
+    Properties:
+      ReplicationGroupDescription: Parthenon cache
+      Engine: redis
+      CacheNodeType: !Ref CacheNodeType
+      NumNodeGroups: 1
+      ReplicasPerNodeGroup: 0
+      AutomaticFailoverEnabled: false
+      MultiAZEnabled: false
+      AtRestEncryptionEnabled: true
+      TransitEncryptionEnabled: false
+      CacheSubnetGroupName: !Ref CacheSubnetGroup
+      SecurityGroupIds:
+        - !Ref CacheSecurityGroup
+
+  EfsFileSystem:
+    Type: AWS::EFS::FileSystem
+    Properties:
+      Encrypted: true
+      FileSystemTags:
+        - Key: Name
+          Value: !Sub "${Prefix}-certs"
+
+  EfsMountTarget1:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref EfsFileSystem
+      SubnetId: !Ref PrivateSubnet1
+      SecurityGroups:
+        - !Ref EfsSecurityGroup
+
+  EfsMountTarget2:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref EfsFileSystem
+      SubnetId: !Ref PrivateSubnet2
+      SecurityGroups:
+        - !Ref EfsSecurityGroup
+
+  EfsAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Properties:
+      FileSystemId: !Ref EfsFileSystem
+      PosixUser:
+        Uid: "1000"
+        Gid: "1000"
+      RootDirectory:
+        Path: /certs
+        CreationInfo:
+          OwnerUid: "1000"
+          OwnerGid: "1000"
+          Permissions: "0755"
+
+Outputs:
+  DbEndpoint:
+    Value: !GetAtt Database.Endpoint.Address
+    Export:
+      Name: !Sub "${Prefix}-DbEndpoint"
+  DbPort:
+    Value: !GetAtt Database.Endpoint.Port
+    Export:
+      Name: !Sub "${Prefix}-DbPort"
+  DbName:
+    Value: !Ref DbName
+    Export:
+      Name: !Sub "${Prefix}-DbName"
+  DbUser:
+    Value: !Ref DbUser
+    Export:
+      Name: !Sub "${Prefix}-DbUser"
+  DbMasterSecretArn:
+    Description: RDS-managed master password secret (JSON with username/password)
+    Value: !GetAtt Database.MasterUserSecret.SecretArn
+    Export:
+      Name: !Sub "${Prefix}-DbMasterSecretArn"
+  RedisEndpoint:
+    Value: !GetAtt Cache.PrimaryEndPoint.Address
+    Export:
+      Name: !Sub "${Prefix}-RedisEndpoint"
+  RedisPort:
+    Value: !GetAtt Cache.PrimaryEndPoint.Port
+    Export:
+      Name: !Sub "${Prefix}-RedisPort"
+  EfsFileSystemId:
+    Value: !Ref EfsFileSystem
+    Export:
+      Name: !Sub "${Prefix}-EfsFileSystemId"
+  EfsAccessPointId:
+    Value: !Ref EfsAccessPoint
+    Export:
+      Name: !Sub "${Prefix}-EfsAccessPointId"

@@ -288,6 +288,19 @@ All variables are optional. Defaults are suitable for development. Production de
 | `NOTIFICATION_RETRY_MAX_ATTEMPTS` | `3` | Maximum delivery attempts per channel before recording a `FAILED` status | |
 | `NOTIFICATION_RETRY_DELAY_SECONDS` | `60` | Wait time in seconds between retry attempts | |
 
+### Platform Email Integration (account-lifecycle mail)
+
+The platform's own sender for registration verification, password reset, password-changed notices and operator test sends is **not** a notification channel and is **not** configured by environment variables. It is one singleton integration in Platform Settings, stored in the database with its credential held as a **platform-scope** encrypted envelope (the same protection class as tenant credentials). The `NOTIFICATION_SMTP_*`, `NOTIFICATION_EMAIL_API_KEY` and `NOTIFY_*` rows above are **not read** by this path and must not be presented as the way to configure it.
+
+| Variable | Service | Default | Description | Secret |
+|----------|---------|---------|-------------|--------|
+| `FRONTEND_BASE_URL` | CC | `http://localhost:5173` | Browser-facing origin used to build absolute links in account email — the verification link (`<FRONTEND_BASE_URL>/verify-email?token=...`) and the password-reset link (`<FRONTEND_BASE_URL>/reset-password?token=...`). Set it to the public HTTPS origin users actually open; no trailing slash required. A wrong value produces links that point at the wrong host — the token is still valid but the user cannot follow it. | |
+
+- `CREDENTIAL_VAULT_KEY` must remain stable and backed up with the database: the platform credential is decrypted with it, so a lost or rotated-without-rewrap key makes every platform send fail until the credential is re-entered in platform settings.
+- **Control Center-only egress:** the chosen provider must be reachable from the Control Center workload — SMTP relay TCP 587 (STARTTLS) or 465 (implicit TLS) plus DNS, or SendGrid/Resend over HTTPS 443. Verify from the deployed pod/container, not a workstation. Agent Runtime and Communication Hub need no egress rule and no configuration.
+- **Gate consequence:** a missing, disabled or failing integration **closes self-serve registration** (refused up front, nothing written) and blocks sign-in for newly registered unverified accounts; existing verified accounts and OIDC-federated sign-in are unaffected. Password reset mail degrades to a visible "email unavailable" outcome rather than a sign-in failure. Platform email is therefore optional for deploying the platform and for OIDC sign-in, but **mandatory for self-serve registration and self-service password reset**.
+- `VITE_API_BASE_URL` and `VITE_OIDC_AUTHORITY` are unchanged; the new screens use the existing API base and auth flow, and no nginx location is added.
+
 ---
 
 ## Service-to-Service Authentication (Control Center / Agent Runtime / Communication Hub)
@@ -423,7 +436,7 @@ Used when constructing the database connection independently of `DATABASE_URL`.
 
 ## Notification Channels
 
-Required only when the corresponding notification channel type is configured.
+Required only when the corresponding notification channel type is configured. Tenant notification channels are unchanged by platform email and remain tenant-owned; account-lifecycle mail is **not** sent through them — see [Platform Email Integration](#platform-email-integration-account-lifecycle-mail) above.
 
 | Variable | Description | Secret |
 |----------|-------------|--------|

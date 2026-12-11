@@ -10,20 +10,21 @@ integration detail; they never repeat the system-level narrative.
 
 | Document | Covers |
 |---|---|
-| [System Overview](system-overview.md) | End-to-end topology, service boundaries, secret protection at rest, startup validation, agent I/O contract and result envelope, agent identity kinds, multi-tenancy and licence tier defaults, authentication paths, permission authorization, conversational turn ownership, decision pathways with contract materialisation and plan expiry, token expiry alerting |
+| [System Overview](system-overview.md) | End-to-end topology, service boundaries, secret protection at rest, startup validation, agent I/O contract and result envelope, agent identity kinds, multi-tenancy and licence tier defaults, authentication paths, platform email integration and its admission gates, permission authorization, conversational turn ownership, decision pathways with contract materialisation and plan expiry, token expiry alerting |
 
 ## Platform Modules
 
 | Document | Covers |
 |---|---|
-| [Multi-Tenancy](modules/multi-tenancy.md) | Tenancy switch, tenant resolution, root-tenant model, isolation invariants, licence tier defaults and quota dimensions |
+| [Multi-Tenancy](modules/multi-tenancy.md) | Tenancy switch, tenant resolution, root-tenant model, isolation invariants, licence tier defaults and quota dimensions, gated self-serve registration, platform-scoped lifecycle mail |
 | [IAM](modules/iam.md) | Roles → policy statements → resource types, wildcard evaluation, permission containment |
-| [Identity](modules/identity.md) | Identity providers, identity kinds (provider-backed / built-in), principals, RBAC entities and bootstrap |
+| [Identity](modules/identity.md) | Identity providers and operator provisioning, identity kinds (provider-backed / built-in), principals, RBAC entities, workspace sign-in and selection, platform-account lifecycle and the email-verification sign-in gate |
+| [Platform Email](modules/platform-email.md) | Platform-scoped sender, protected credential, four-state availability, delivery record, registration and sign-in admission gates |
 | [Control Center](modules/control-center/architecture.md) | Security authority, internal data plane, credential vault and key custody, licensing tier defaults, certificate and permission resolution |
 | [Control Center — Conversations](modules/control-center/conversations.md) | Turn ownership, persisted activity state, durable pause/resume |
 | [Control Center — Optimization & Plans](modules/control-center/optimization-and-plans.md) | Authoring models, plan generation, optimization lifecycle, plan expiry fan-out |
 | [Control Center — Runtime Monitoring](modules/control-center/runtime-monitoring.md) | Topology projection, live stream, polling fallback |
-| [Control Center Assistant](security/control-center-assistant.md) | Assistant management tools, confirm-before-write, preview/approval contract |
+| [Control Center Assistant](security/control-center-assistant.md) | Assistant management tools across the Agents, Integrations, System and Tenant Admin families, read-only observation families, confirm-before-write, preview/approval contract, transcript credential rule |
 | [Agent Runtime](modules/agent-runtime/architecture.md) | Execution-time certificate handling, tenant binding, checkpoint courier, live-test endpoint |
 | [Communication Hub](modules/communication-hub/architecture.md) | Broker, WebSocket surface, tool routing, MCP serving, forward-only tenant relay |
 | [Communication Hub (index)](modules/communication.md) | Short index page for the hub module (points to the authoritative architecture) |

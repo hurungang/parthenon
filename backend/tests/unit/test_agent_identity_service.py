@@ -66,6 +66,32 @@ def _mock_db() -> AsyncMock:
     return db
 
 
+def _scalar_result(value) -> MagicMock:
+    """Result mock for ``db.execute(...).scalar_one_or_none()``."""
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = value
+    return result
+
+
+def _scalars_all_result(values) -> MagicMock:
+    """Result mock for ``db.execute(...).scalars().all()`` (and ``first()``)."""
+    values = list(values)
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = values
+    result.scalars.return_value.first.return_value = values[0] if values else None
+    return result
+
+
+def _wire_get(db: AsyncMock, identity) -> AsyncMock:
+    """Make ``db.execute(...)`` resolve the service's ``get_identity`` fetch.
+
+    ``AgentIdentityService.get_identity`` loads rows through
+    ``db.execute(select(...)).scalar_one_or_none()`` — not ``db.get``.
+    """
+    db.execute = AsyncMock(return_value=_scalar_result(identity))
+    return db
+
+
 def _mock_oauth_config() -> AgentOAuthConfig:
     return AgentOAuthConfig(
         issuer_url="http://localhost:8082/realms/ai_agents",
@@ -175,7 +201,7 @@ async def test_get_identity_returns_when_found():
     identity = _make_identity(identity_id=identity_id)
 
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
+    _wire_get(db, identity)
 
     result = await service.get_identity(identity_id, db)
     assert result.id == identity_id
@@ -187,7 +213,7 @@ async def test_get_identity_raises_not_found():
     service = AgentIdentityService()
 
     db = _mock_db()
-    db.get = AsyncMock(return_value=None)
+    db.execute = AsyncMock(return_value=_scalar_result(None))
 
     with pytest.raises(AgentIdentityNotFoundError):
         await service.get_identity(uuid.uuid4(), db)
@@ -204,7 +230,7 @@ async def test_update_identity_status():
     identity = _make_identity(identity_id=identity_id, status=AgentIdentityStatus.active)
 
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
+    _wire_get(db, identity)
 
     async def refresh_side_effect(obj):
         pass
@@ -231,7 +257,7 @@ async def test_update_identity_preserves_unchanged_fields():
     identity = _make_identity(identity_id=identity_id, name="Original Name")
 
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
+    _wire_get(db, identity)
 
     async def refresh_side_effect(obj):
         pass
@@ -260,12 +286,10 @@ async def test_delete_identity_succeeds_when_not_referenced():
     identity_id = uuid.uuid4()
     identity = _make_identity(identity_id=identity_id)
 
-    ref_result = MagicMock()
-    ref_result.scalar_one_or_none.return_value = None  # no referencing type
-
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
-    db.execute = AsyncMock(return_value=ref_result)
+    db.execute = AsyncMock(
+        side_effect=[_scalar_result(identity), _scalar_result(None)]
+    )
     db.delete = AsyncMock()
 
     await service.delete_identity(identity_id, db)
@@ -287,8 +311,9 @@ async def test_delete_identity_raises_conflict_when_referenced():
     ref_result.scalar_one_or_none.return_value = ref_agent_type  # referencing agent type
 
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
-    db.execute = AsyncMock(return_value=ref_result)
+    db.execute = AsyncMock(
+        side_effect=[_scalar_result(identity), ref_result]
+    )
 
     with pytest.raises(AgentIdentityConflictError):
         await service.delete_identity(identity_id, db)
@@ -383,7 +408,7 @@ async def test_complete_oauth_flow_stores_encrypted_tokens():
     identity.token_expires_at = None
 
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
+    _wire_get(db, identity)
 
     fake_token_response = {
         "access_token": "raw-access-token",
@@ -435,7 +460,7 @@ async def test_complete_oauth_flow_raises_on_token_exchange_failure():
     identity = _make_identity(identity_id=identity_id)
 
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
+    _wire_get(db, identity)
 
     mock_http_response = MagicMock()
     mock_http_response.status_code = 400
@@ -472,7 +497,7 @@ async def test_complete_oauth_flow_raises_not_found_for_missing_identity():
     service = AgentIdentityService()
 
     db = _mock_db()
-    db.get = AsyncMock(return_value=None)
+    db.execute = AsyncMock(return_value=_scalar_result(None))
 
     with pytest.raises(AgentIdentityNotFoundError):
         await service.complete_oauth_flow(
@@ -556,8 +581,9 @@ async def test_update_builtin_allows_name_and_status():
         realm_username=None,
     )
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
-    db.execute = AsyncMock(return_value=_name_available_result())
+    db.execute = AsyncMock(
+        side_effect=[_scalar_result(identity), _name_available_result()]
+    )
 
     result = await service.update_identity(
         identity_id=identity.id,
@@ -582,7 +608,7 @@ async def test_update_builtin_refuses_realm_fields():
         realm_username=None,
     )
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
+    _wire_get(db, identity)
 
     with pytest.raises(AgentIdentityKindError):
         await service.update_identity(
@@ -603,7 +629,7 @@ async def test_update_refuses_identity_kind_change():
     service = AgentIdentityService()
     identity = _make_identity(identity_kind=AgentIdentityKind.built_in)
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
+    _wire_get(db, identity)
 
     with pytest.raises(AgentIdentityKindError):
         await service.update_identity(
@@ -623,7 +649,7 @@ async def test_retire_identity_is_idempotent_and_preserves_row():
     service = AgentIdentityService()
     identity = _make_identity(identity_kind=AgentIdentityKind.built_in)
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
+    _wire_get(db, identity)
 
     first = await service.retire_identity(identity.id, db)
     assert first.status == AgentIdentityStatus.deprovisioned
@@ -647,8 +673,9 @@ async def test_delete_builtin_conflict_names_all_referencing_agent_types():
     ref_result = MagicMock()
     ref_result.scalars.return_value.all.return_value = [type_a, type_b]
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
-    db.execute = AsyncMock(return_value=ref_result)
+    db.execute = AsyncMock(
+        side_effect=[_scalar_result(identity), ref_result]
+    )
 
     with pytest.raises(AgentIdentityConflictError) as exc:
         await service.delete_identity(identity.id, db)
@@ -665,7 +692,7 @@ async def test_refresh_token_refuses_builtin_identity():
     service = AgentIdentityService()
     identity = _make_identity(identity_kind=AgentIdentityKind.built_in)
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
+    _wire_get(db, identity)
 
     with pytest.raises(AgentIdentityKindError):
         await service.refresh_token(identity.id, db)
@@ -677,7 +704,7 @@ async def test_get_reauth_url_refuses_builtin_identity():
     service = AgentIdentityService()
     identity = _make_identity(identity_kind=AgentIdentityKind.built_in)
     db = _mock_db()
-    db.get = AsyncMock(return_value=identity)
+    _wire_get(db, identity)
 
     with pytest.raises(AgentIdentityKindError):
         await service.get_reauth_url(identity.id, MagicMock(), db)

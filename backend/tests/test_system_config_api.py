@@ -30,6 +30,14 @@ def test_app():
     # No auth middleware added — tests mock auth at the handler level
     app.include_router(SystemConfigRouter, prefix="/api/v1")
     app.include_router(AuthRouter, prefix="/api/v1")
+
+    # The IdP configuration/probe routes carry manifest permission
+    # dependencies; this harness has no identity middleware, so stub them
+    # (authentication is mocked per test exactly as before).
+    from app.api.v1 import system_config as _system_config
+
+    app.dependency_overrides[_system_config._IDP_READ] = lambda: None
+    app.dependency_overrides[_system_config._IDP_MANAGE] = lambda: None
     return app
 
 
@@ -180,3 +188,128 @@ class TestOidcTest:
                 data = response.json()
                 assert "success" in data
                 assert "steps" in data
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — tenant::identity_providers route guards
+# (S33)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _route_dependencies(app, path: str, method: str) -> set[int]:
+    """Identity set of the dependency callables on one route."""
+    for route in app.routes:
+        if getattr(route, "path", None) != path:
+            continue
+        if method.upper() not in getattr(route, "methods", set()):
+            continue
+        return {id(dep.call) for dep in route.dependant.dependencies}
+    raise AssertionError(f"route not found: {method} {path}")
+
+
+def test_public_discovery_probe_is_never_gated(test_app):
+    """The login-page provider list stays anonymous and ungated."""
+    from app.api.v1 import system_config as sc
+
+    deps = _route_dependencies(test_app, "/api/v1/system/identity-providers", "GET")
+    for guard in (sc._IDP_READ, sc._IDP_MANAGE, sc._require_authenticated):
+        assert id(guard) not in deps, guard
+
+
+def test_authenticated_routes_carry_the_manifest_guards(test_app):
+    from app.api.v1 import system_config as sc
+
+    expected = {
+        ("/api/v1/system/identity-providers/{scope}", "GET"): sc._IDP_READ,
+        ("/api/v1/system/identity-providers", "POST"): sc._IDP_MANAGE,
+        ("/api/v1/system/identity-providers/{scope}", "PUT"): sc._IDP_MANAGE,
+        ("/api/v1/system/identity-providers/{scope}", "DELETE"): sc._IDP_MANAGE,
+        ("/api/v1/system/identity-providers/{scope}/toggle", "PATCH"): sc._IDP_MANAGE,
+        ("/api/v1/system/identity-providers/test", "POST"): sc._IDP_MANAGE,
+        ("/api/v1/system/identity-providers/test-login", "POST"): sc._IDP_MANAGE,
+    }
+    for (path, method), guard in expected.items():
+        deps = _route_dependencies(test_app, path, method)
+        assert id(guard) in deps, (method, path)
+        assert id(sc._require_authenticated) in deps, (method, path)
+
+
+def test_get_by_scope_without_read_is_403(test_app):
+    from fastapi import HTTPException
+
+    from app.api.v1 import system_config as sc
+
+    def _deny():
+        raise HTTPException(status_code=403, detail="permission denied")
+
+    original_read = test_app.dependency_overrides.get(sc._IDP_READ)
+    original_auth = test_app.dependency_overrides.get(sc._require_authenticated)
+    test_app.dependency_overrides[sc._IDP_READ] = _deny
+    test_app.dependency_overrides[sc._require_authenticated] = lambda: None
+    try:
+        with TestClient(test_app) as client:
+            response = client.get("/api/v1/system/identity-providers/user")
+        assert response.status_code == 403
+    finally:
+        if original_read is None:
+            test_app.dependency_overrides.pop(sc._IDP_READ, None)
+        else:
+            test_app.dependency_overrides[sc._IDP_READ] = original_read
+        if original_auth is None:
+            test_app.dependency_overrides.pop(sc._require_authenticated, None)
+        else:
+            test_app.dependency_overrides[sc._require_authenticated] = original_auth
+
+
+def test_write_without_manage_is_403(test_app):
+    from fastapi import HTTPException
+
+    from app.api.v1 import system_config as sc
+
+    def _deny():
+        raise HTTPException(status_code=403, detail="permission denied")
+
+    original = test_app.dependency_overrides.get(sc._IDP_MANAGE)
+    test_app.dependency_overrides[sc._IDP_MANAGE] = _deny
+    test_app.dependency_overrides[sc._require_authenticated] = lambda: None
+    try:
+        with TestClient(test_app) as client:
+            response = client.post(
+                "/api/v1/system/identity-providers",
+                json={
+                    "provider_scope": "user",
+                    "provider_type": "keycloak",
+                    "display_name": "x",
+                    "issuer_url": "https://auth.example.com",
+                    "client_id": "cid",
+                    "public_client_id": "pub",
+                },
+            )
+        assert response.status_code == 403
+    finally:
+        if original is None:
+            test_app.dependency_overrides.pop(sc._IDP_MANAGE, None)
+        else:
+            test_app.dependency_overrides[sc._IDP_MANAGE] = original
+        test_app.dependency_overrides.pop(sc._require_authenticated, None)
+
+
+def test_unauthenticated_config_read_is_401(test_app):
+    """Authentication runs BEFORE the permission dependency → clean 401."""
+    from fastapi import HTTPException
+
+    from app.api.v1 import system_config as sc
+
+    def _unauthenticated():
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    original_auth = test_app.dependency_overrides.get(sc._require_authenticated)
+    test_app.dependency_overrides[sc._require_authenticated] = _unauthenticated
+    try:
+        with TestClient(test_app) as client:
+            response = client.get("/api/v1/system/identity-providers/user")
+        assert response.status_code == 401
+    finally:
+        test_app.dependency_overrides.pop(sc._require_authenticated, None)
+        if original_auth is not None:
+            test_app.dependency_overrides[sc._require_authenticated] = original_auth

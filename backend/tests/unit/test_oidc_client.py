@@ -10,7 +10,7 @@ os.environ.setdefault("CREDENTIAL_VAULT_KEY", "test-32-byte-key-for-aes-256-enc!
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
 os.environ.setdefault("OIDC_PROVIDER_URL", "http://localhost:8080/realms/parthenon")
 
-from app.core.oidc_client import OIDCClient, OIDCError
+from app.core.oidc_client import OIDCClient, OIDCError, is_oidc_candidate
 
 
 class TestOIDCClient:
@@ -26,6 +26,60 @@ class TestOIDCClient:
         client = self._make_client()
         with pytest.raises(OIDCError, match="Invalid JWT header"):
             await client.validate_token("not.a.valid.jwt")
+
+    def test_is_oidc_candidate_accepts_asymmetric_kid_token(self) -> None:
+        import base64
+        import json
+
+        header = base64.urlsafe_b64encode(
+            json.dumps({"alg": "RS256", "kid": "abc"}).encode()
+        ).rstrip(b"=").decode()
+        payload = base64.urlsafe_b64encode(json.dumps({"sub": "u"}).encode()).rstrip(b"=").decode()
+        assert is_oidc_candidate(f"{header}.{payload}.sig") is True
+
+    @pytest.mark.parametrize(
+        "header",
+        [
+            {"alg": "HS256"},  # platform-account / super-admin / local token
+            {"alg": "HS256", "kid": "default"},
+            {"alg": "RS256"},  # no kid — cannot be resolved from JWKS
+            {"alg": "none", "kid": "abc"},
+        ],
+    )
+    def test_is_oidc_candidate_rejects_non_oidc_tokens(self, header: dict[str, Any]) -> None:
+        import base64
+        import json
+
+        encoded = base64.urlsafe_b64encode(json.dumps(header).encode()).rstrip(b"=").decode()
+        payload = base64.urlsafe_b64encode(json.dumps({"sub": "u"}).encode()).rstrip(b"=").decode()
+        assert is_oidc_candidate(f"{encoded}.{payload}.sig") is False
+
+    def test_is_oidc_candidate_rejects_malformed_token(self) -> None:
+        assert is_oidc_candidate("not-a-jwt") is False
+
+    @pytest.mark.asyncio
+    async def test_validate_token_skips_jwks_for_hs256_token(self) -> None:
+        """A kid-less HS256 token must fail fast without touching the network.
+
+        Regression: every platform-account request previously logged
+        ``Unknown key id: default`` and refreshed JWKS three times because the
+        OIDC tier treated the local token as an OIDC JWT.
+        """
+        client = self._make_client()
+        import base64
+        import json
+
+        header = base64.urlsafe_b64encode(
+            json.dumps({"alg": "HS256", "typ": "JWT"}).encode()
+        ).rstrip(b"=").decode()
+        payload = base64.urlsafe_b64encode(
+            json.dumps({"sub": "platform_account:x", "platform_account": True}).encode()
+        ).rstrip(b"=").decode()
+        token = f"{header}.{payload}.sig"
+
+        with patch("httpx.AsyncClient.get", side_effect=AssertionError("no network")):
+            with pytest.raises(OIDCError, match="not an OIDC JWT"):
+                await client.validate_token(token)
 
     @pytest.mark.asyncio
     async def test_validate_token_raises_when_jwks_fetch_fails(self) -> None:

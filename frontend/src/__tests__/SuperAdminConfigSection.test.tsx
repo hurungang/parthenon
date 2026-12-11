@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SuperAdminConfigSection } from '../components/system/SuperAdminConfigSection'
@@ -71,25 +71,31 @@ describe('SuperAdminConfigSection', () => {
     expect(screen.getByText('app.noData')).toBeDefined()
   })
 
-  it('shows env-controlled alert when env_controlled is true', () => {
+  it('shows env-controlled explanation behind the help popover', async () => {
     render(React.createElement(SuperAdminConfigSection, {
       status: envControlledStatus,
     }), { wrapper: Wrapper })
-    expect(screen.getByText('systemConfig.superAdmin.envControlled')).toBeDefined()
+    fireEvent.click(screen.getByTestId('super-admin-help'))
+    const help = await screen.findByTestId('super-admin-help-content')
+    expect(help.textContent).toContain('systemConfig.superAdmin.envControlled')
   })
 
-  it('shows enable description alert when enabled and not env-controlled', () => {
+  it('shows the enable description behind the help popover when enabled', async () => {
     render(React.createElement(SuperAdminConfigSection, {
       status: enabledStatus,
     }), { wrapper: Wrapper })
-    expect(screen.getByText('systemConfig.superAdmin.enableDescription')).toBeDefined()
+    fireEvent.click(screen.getByTestId('super-admin-help'))
+    const help = await screen.findByTestId('super-admin-help-content')
+    expect(help.textContent).toContain('systemConfig.superAdmin.enableDescription')
   })
 
-  it('shows disabled-by-env alert when disabled', () => {
+  it('shows the disabled-by-env explanation behind the help popover when disabled', async () => {
     render(React.createElement(SuperAdminConfigSection, {
       status: disabledStatus,
     }), { wrapper: Wrapper })
-    expect(screen.getByText('systemConfig.superAdmin.disabledByEnv')).toBeDefined()
+    fireEvent.click(screen.getByTestId('super-admin-help'))
+    const help = await screen.findByTestId('super-admin-help-content')
+    expect(help.textContent).toContain('systemConfig.superAdmin.disabledByEnv')
   })
 
   it('renders without status (null)', () => {

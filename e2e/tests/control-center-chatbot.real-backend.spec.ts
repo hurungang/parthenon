@@ -27,6 +27,20 @@ async function registerTenant(email: string): Promise<string | null> {
     return ((await login.json()) as { access_token: string }).access_token
   }
 
+  // The persistent e2e account may be absent on a fresh database; the
+  // privileged dev account is the stable fallback for asserting the live
+  // catalogue. Self-service registration is a last resort only: it now
+  // requires email verification (no token in the response) and is rate
+  // limited, so it must never hard-fail the run.
+  const devLogin = await fetch(`${API}/auth/login-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'admin@parthenon.local', password: 'admin' }),
+  })
+  if (devLogin.status === 200) {
+    return ((await devLogin.json()) as { access_token: string }).access_token
+  }
+
   const unique = `e2e-cc-assistant-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const register = await fetch(`${API}/auth/register`, {
     method: 'POST',
@@ -38,10 +52,9 @@ async function registerTenant(email: string): Promise<string | null> {
       slug: unique,
     }),
   })
-  if (register.status !== 200) {
-    throw new Error(`registration failed: ${register.status} ${await register.text()}`)
-  }
-  return ((await register.json()) as { access_token: string }).access_token
+  if (register.status !== 200) return null
+  const registered = (await register.json()) as { access_token?: string }
+  return registered.access_token ?? null
 }
 
 test.describe('Real Backend Integration - Control Center Assistant', () => {
@@ -88,6 +101,7 @@ test.describe('Real Backend Integration - Control Center Assistant', () => {
     test.skip(health === 0, 'Live backend not reachable on :8000')
 
     const token = await registerTenant('e2e-cc-assistant-persistent@e2e.test')
+    test.skip(!token, 'No usable login token for the MCP catalogue probe')
     expect(token).toBeTruthy()
 
     const init = await request.post(CH_MCP, {
@@ -96,10 +110,10 @@ test.describe('Real Backend Integration - Control Center Assistant', () => {
     })
 
     // The OAuth middleware validates the token then resolves the user via CC
-    // (`POST /internal/management-tools/resolve`).  With multi-tenancy enabled
-    // that resolve requires signed tenant headers the external client cannot
-    // present, so the resolve currently fails closed (401 "user not
-    // resolvable").  Skip rather than fail in that environment.
+    // (`POST /internal/management-tools/resolve`). Some deployments gate that
+    // resolve on signed tenant headers an external MCP client cannot present,
+    // so it fails closed with 401 "user not resolvable". Skip rather than fail
+    // in that environment.
     if (init.status() === 401 && (await init.text()).includes('user not resolvable')) {
       test.skip(
         true,
@@ -120,9 +134,30 @@ test.describe('Real Backend Integration - Control Center Assistant', () => {
     const listedBody = (await listed.json()) as {
       result: { tools: Array<{ name: string }> }
     }
-    // OAuth catalog = management tools only; every entry is system____-prefixed.
-    for (const tool of listedBody.result.tools) {
-      expect(tool.name.startsWith('system____')).toBe(true)
+    const names = listedBody.result.tools.map((tool) => tool.name)
+
+    // OAuth catalog = management tools only. Management families now live on
+    // the per-tenant `cc` entity (`cc____…`); reserved meta tools keep the
+    // `system____…` prefix.
+    for (const name of names) {
+      expect(
+        name.startsWith('cc____') || name.startsWith('system____'),
+        `unexpected tool namespace: ${name}`,
+      ).toBe(true)
+    }
+
+    // When tools are returned, the wider (post-change) catalogue must include
+    // at least one new-family tool — a stale projection would satisfy the
+    // prefix check above while silently dropping the new families.
+    if (names.length > 0) {
+      expect(
+        names.some(
+          (name) =>
+            name.endsWith('create_notification_channel') ||
+            name.endsWith('list_execution_history'),
+        ),
+        'expected at least one new-family management tool in the catalogue',
+      ).toBe(true)
     }
   })
 })

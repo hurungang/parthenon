@@ -30,7 +30,7 @@
     </a>
     <div class="nav-children">
       <a class="nav-item sub-item" data-view="agent-roles" data-group="agents" href="agents.html#view-agent-roles"><span class="nav-icon">👤</span>Agent Roles</a>
-      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="agents.html#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
+      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="agent-identities.html#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
       <a class="nav-item sub-item" data-view="agents" data-group="agents" href="agents.html#view-agents"><span class="nav-icon">🤖</span>Agent Types</a>
       <a class="nav-item sub-item" data-view="agent-management-panel" data-group="agents" href="agent-panel.html#view-agent-management-panel"><span class="nav-icon">🎛️</span>Agent Management Panel</a>
       <a class="nav-item sub-item" data-view="agent-executions" data-group="agents" href="executions.html#view-agent-executions"><span class="nav-icon">▶️</span>Agent Executions</a>
@@ -80,8 +80,8 @@
     <div class="nav-children">
       <a class="nav-item sub-item" data-view="observability" data-group="system" href="system.html#view-observability"><span class="nav-icon">📊</span>Observability</a>
       <a class="nav-item sub-item" data-view="permissions" data-group="system" href="system.html#view-permissions"><span class="nav-icon">🔐</span>Permissions</a>
-      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="system.html#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
       <a class="nav-item sub-item" data-view="model-configs" data-group="system" href="system.html#view-model-configs"><span class="nav-icon">🧩</span>Model Configs</a>
+      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="system.html#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
       <a class="nav-item sub-item" data-view="decision-tools" data-group="system" href="decision.html#view-decision-tools"><span class="nav-icon">⚖️</span>Decision Tools</a>
       <a class="nav-item sub-item" data-view="sysone-providers" data-group="system" href="decision.html#view-sysone-providers"><span class="nav-icon">🧠</span>Decision Model Providers</a>
       <a class="nav-item sub-item" data-view="security-audit" data-group="system" href="system.html#view-security-audit"><span class="nav-icon">🛡️</span>Security Audit</a>
@@ -572,6 +572,17 @@
 </div>
 
 <!-- ═══ CONTROL CENTER ASSISTANT (global floating launcher) ═══ -->
+<!-- Assistant launch demo: the workspace either has an assistant model or not -->
+<div class="demo-strip" id="asst-demo-strip">
+  <div class="ds-title">Assistant launch — workspace model</div>
+  <div>
+    <button data-asst="yes" class="on" onclick="asstDemoModel(true)">Model configured</button>
+    <button data-asst="none" onclick="asstDemoModel(false)">No assistant model</button>
+    <button data-asst="guidance" onclick="asstDemoGuidance()">In-chat guidance</button>
+  </div>
+  <div class="ds-note">With no assistant model, pressing 🤖 closes any chat and opens System Config. “In-chat guidance” shows the open-chat variant where <em>Configure model</em> closes the chat first.</div>
+</div>
+
 <button class="asst-fab" id="asst-fab" onclick="asstOpen()" title="Control Center Assistant" aria-label="Control Center Assistant">🤖</button>
 <div class="asst-overlay" id="asst-overlay" onclick="if(event.target===this)asstClose()">
   <div class="asst-dialog" id="asst-dialog" role="dialog" aria-label="Control Center Assistant conversation">

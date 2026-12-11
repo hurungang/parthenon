@@ -61,7 +61,7 @@ test('Debug LogViewer render', async ({ page }) => {
   })
 
   await page.goto(`/agents/sessions/${SESSION_ID}`)
-  await page.waitForLoadState('networkidle')
+  await page.waitForLoadState('load')
   await page.waitForTimeout(2000)
 
   // Check if LogViewer rendered

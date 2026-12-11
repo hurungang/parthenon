@@ -36,7 +36,7 @@ This step is only required if Alembic migrations were applied during the failed 
 
 Run `alembic downgrade` to the migration revision that was in place before the deployment began. The target revision identifier should be taken from the pre-deployment `alembic_version` record, which should have been noted before starting the deployment.
 
-> **Keycloak identity bootstrap migrations:** If the `keycloak-identity-bootstrap` change was the deployment being rolled back, `alembic downgrade` will remove the `IdentityProviderConfig` table, the `IdentityProviderSetupState` table, and the `idp_subject` column from the `User` table. Verify that all three schema objects are absent after the downgrade completes.
+> **Identity bootstrap revision (`002_identity_bootstrap_models`):** If this revision is the one being rolled back, `alembic downgrade` removes the `IdentityProviderConfig` table, the `IdentityProviderSetupState` table, and the `idp_subject` column from the `User` table. Verify that all three schema objects are absent after the downgrade completes.
 
 > **Passthrough sessions migration (`5c2910c238a8`):** If this is the deployment being rolled back, note that `alembic downgrade -1` will **not** remove the `passthrough` value from the `mcp_session_auth_type_enum` type — PostgreSQL does not support removing enum values. The enum value will remain in the database, which is harmless: the rolled-back application code will simply not expose or accept `passthrough` as a valid auth type. No additional cleanup is required for this migration.
 
@@ -55,9 +55,9 @@ Review any environment variable or secret changes made during the failed deploym
 - If new OIDC client credentials were created in the identity provider for this deployment, decide whether to retain or delete them based on whether they were partially used
 - Do not leave orphaned OIDC clients in the identity provider — they represent unused credential exposure
 - If the `MCP_HUB_CREDENTIAL_ENCRYPTION_KEY` was changed, restore the previous value — changing the key invalidates all previously encrypted MCP session credentials
-- If the external master key (`CREDENTIAL_VAULT_KEY`) was changed, restore the **previous generation, never an older arbitrary value** — and only while no value has been written as an envelope under the new key. Once envelopes exist, the key that wrote them is the only key that can read them; swapping it back is data loss, not a rollback. See [rollback-change-specific.md](rollback-change-specific.md) Change-Specific Rollback: Tenant Secret Encryption.
+- If the external master key (`CREDENTIAL_VAULT_KEY`) was changed, restore the **previous generation, never an older arbitrary value** — and only while no value has been written as an envelope under the new key. Once envelopes exist, the key that wrote them is the only key that can read them; swapping it back is data loss, not a rollback. See [secret protection](rollback/secret-protection.md).
 - Remove any Keycloak-specific variables added during this deployment: `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`, `IDENTITY_PROVIDER_TYPE`, `OIDC_REALM`. Restore `OIDC_PROVIDER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_AUDIENCE` to their pre-deployment values if they were modified.
-- Delete `config/identity.yaml` if it was written during the failed deployment. Leaving this file in place would cause the previous API version to encounter an unrecognised configuration source on startup.
+- Delete `config/identity.yaml` if it was written during the failed deployment and the one-time migration has already completed. Current builds never read the file at runtime; keep it only while rolling back to a build that still consumes it as a one-time migration input.
 - Remove the `keycloak_data` Docker volume if the Keycloak container was started during this deployment. If no production traffic passed through the bundled Keycloak and no user accounts were created, the volume contains no data worth preserving.
 - Revert all service environment variables and secrets to the values used by the last known-good image tags
 
@@ -118,28 +118,22 @@ No database downgrade is required for stateless MCP servers. No other services a
 
 ---
 
-## Change-Specific Rollbacks
+## Capability Rollbacks
 
-Per-change rollback procedures live in [rollback-change-specific.md](rollback-change-specific.md) (trigger conditions, ordered steps, completion conditions, and guardrails for each change):
+Per-capability rollback procedures live in [rollback-change-specific.md](rollback-change-specific.md), which is the stable entry point and links to one module per capability. Each module states trigger conditions, ordered steps with completion conditions, and guardrails.
 
-| Change | Procedure |
-|--------|-----------|
-| Agent Runtime with Gateway | [Agent Runtime with Gateway](rollback-change-specific.md#change-specific-rollback-agent-runtime-with-gateway) |
-| Service Segregation Security Audit | [Service Segregation Security Audit](rollback-change-specific.md#change-specific-rollback-service-segregation-security-audit) |
-| Agent Execution Guardrails | [Agent Execution Guardrails](rollback-change-specific.md#change-specific-rollback-agent-execution-guardrails) |
-| API Key MCP Hub Access | [API Key MCP Hub Access](rollback-change-specific.md#change-specific-rollback-api-key-mcp-hub-access) |
-| Production-Ready Configuration | [Production-Ready Configuration](rollback-change-specific.md#change-specific-rollback-production-ready-configuration) |
-| Namespaced Resource Types | [Namespaced Resource Types](rollback-change-specific.md#change-specific-rollback-namespaced-resource-types) |
-| Refine OIDC Integration | [Refine OIDC Integration](rollback-change-specific.md#change-specific-rollback-refine-oidc-integration) |
-| Multi-Tenant Support | [Multi-Tenant Support](rollback-change-specific.md#change-specific-rollback-multi-tenant-support) |
-| Strict Tenant Isolation | [Strict Tenant Isolation](rollback-change-specific.md#change-specific-rollback-strict-tenant-isolation) |
-| Tenant Secret Encryption | [Tenant Secret Encryption](rollback-change-specific.md#change-specific-rollback-tenant-secret-encryption) |
-| Built-in Agent Identities | [Built-in Agent Identities](rollback-change-specific.md#change-specific-rollback-built-in-agent-identities) |
-| License Tier Defaults | [License Tier Defaults](rollback-change-specific.md#change-specific-rollback-license-tier-defaults) |
+| Capability | Procedure |
+|------------|-----------|
+| Identity and access | [rollback/identity-and-access.md](rollback/identity-and-access.md) — startup validation, OIDC configuration, resource-type naming, service-to-service access policy |
+| Secret protection | [rollback/secret-protection.md](rollback/secret-protection.md) — master key, wrapped data keys, envelope migration and rotation |
+| Tenancy and licensing | [rollback/tenancy-and-licensing.md](rollback/tenancy-and-licensing.md) — multi-tenancy, strict isolation, built-in identities, licence tier defaults |
+| Agent runtime and execution | [rollback/agent-runtime-and-execution.md](rollback/agent-runtime-and-execution.md) — runtime gateway, execution guardrails, conversational turn durability |
+| MCP and integrations | [rollback/mcp-and-integrations.md](rollback/mcp-and-integrations.md) — API-key MCP hub access |
+| Platform account lifecycle | [rollback/platform-account-lifecycle.md](rollback/platform-account-lifecycle.md) — platform email integration, verification gates, password reset and change |
 
-Conversational activity state and durable paused turns have their own focused file: [rollback-conversational-durability.md](rollback-conversational-durability.md).
+Release names are mapped to these pages in the hub's historical change index. The UI has no standalone rollback page: it rolls back with the backend capability that changed its contract, and never ahead of Control Center.
 
 > **Secret-protection warning:** once any secret has been written or upgraded as a tenant-bound envelope, the previous build cannot read it and there is no plaintext fallback. Loss of the external master key makes every envelope-protected secret **unrecoverable by design** — restore the key from custody first and never substitute a placeholder, attempt brute force, or disable key validation to get running.
 
-Use the general procedure above first (Steps 1–7), then the section for the change being rolled back.
+Use the general procedure above first (Steps 1–7), then the capability page that owns the failing behaviour.
 

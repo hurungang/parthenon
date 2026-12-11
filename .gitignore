@@ -88,3 +88,14 @@ docs/demo.mp4
 
 # Agent workspace scratch/cache (may contain fetched Jira/Confluence data)
 workspace/
+
+# Local AWS deployment parameters and generated state
+infra/aws/params.env
+infra/aws/.state/
+
+# Eval deployment state / generated env
+infra/aws/eval/params.env
+infra/aws/eval/.state/
+infra/aws/production/params.env
+infra/aws/production/.state/
+.env.eval

@@ -4,6 +4,23 @@
 
 Covers the agent system tools for intermediate data persistence (`save_data`), named data retrieval (`get_data`), and output history query (`get_output`), plus the Agent Outputs Query UI page. Also covers tool naming regression (removal of legacy `save_result`) and filter guardrail enforcement.
 
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the coverage areas below.
+
+| WHEN | THEN |
+|---|---|
+| A run's bound tool context is inspected | `save_data`, `get_data` and `get_output` are exposed and the retired `save_result` is absent |
+| An agent saves the same kind of intermediate value twice | Two distinct records exist, each tied to the correct agent type and session |
+| An agent queries saved data with no filter | The request is rejected with a descriptive error and no query runs |
+| An agent queries saved data with one or more filters | Only records satisfying every supplied filter are returned |
+| An agent requests output history inside a date window | Only outputs inside the window are returned, with the queried range echoed |
+| An operator opens the Agent Outputs page | Outputs show their data type, agent type and validation status; filtering and CSV export work |
+| A typed run completes | Exactly one output is produced from the completion envelope and appears on the outputs page |
+| A non-ready optimized plan is present | The plan shows its failure reason and steer prompt, never a promoted script |
+| A plan is marked as needing a fix after a fallback | A distinct alert with recorded feedback appears and re-optimizing refreshes the tab without a reload |
+| Retire is invoked when nothing is active | A "nothing to retire" state shows, the action is disabled and no request is issued |
+
 ---
 
 ## Coverage Areas

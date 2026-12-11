@@ -3,8 +3,9 @@
 Parthenon's entity model is split into domain modules. This page is the **hub**:
 it shows how the domains relate, carries the domain diagrams for the entity
 groups changed most recently (identity kinds, license tier defaults, decision
-contracts, tenant secret protection), and links to each module page, which holds
-that domain's full authoritative entity-relationship diagram and descriptions.
+contracts, tenant secret protection, account lifecycle & platform email), and
+links to each module page, which holds that domain's full authoritative
+entity-relationship diagram and descriptions.
 
 Schema source files live in `backend/app/db/models/` (`source.schema` in
 `easyspec-config.yaml`). **Ownership boundary:** only Control Center connects to
@@ -48,11 +49,12 @@ erDiagram
 
 **Cross-domain invariants** (detail per module):
 
-- **Strict tenant containment:** every business entity belongs to exactly one
-  tenant; grants, name resolution, dispatch, and reads match the exact session
-  tenant only. No NULL-tenant shared slot, no fail-open resolution. When
-  multi-tenancy is disabled everything binds to the **root tenant** (default
-  workspace `root`) — behaviour is identical, never tenant-less.
+- **Strict tenant containment:** every data-plane business entity belongs to
+  exactly one tenant; grants, name resolution, dispatch, and reads match the
+  exact session tenant only. No NULL-tenant shared slot, no fail-open resolution.
+  When multi-tenancy is disabled everything binds to the **root tenant** (default
+  workspace `root`) — behaviour is identical, never tenant-less. Platform-level
+  entities (see below) are the deliberate exception and are never tenant-filtered.
 - **Permission containment:** role/policy grants apply only inside their owning
   tenant; `platform::` grants exist only in the root tenant's role space.
 - **Conversation entities have no own tenant column** — they inherit scope via
@@ -70,6 +72,24 @@ erDiagram
   its tenant's data key (or the platform scope for unassigned legacy rows) and is
   not replayable into another tenant, record or field. The wrapping key lives
   outside the database; destroying a data key is unrecoverable by design.
+- **Platform accounts are tenant-independent principals:** one `PlatformUser`
+  joins any number of workspaces through memberships. Password resets, password
+  changes and the credential generation/invalidation point therefore belong to
+  the **account**: a credential change is account-wide, never workspace-scoped,
+  and completing a reset signs the account out everywhere.
+- **A platform-scoped, tenant-less entity family exists** beside the tenant
+  containment rule: the platform email integration, its protected property
+  values and its delivery records carry **no tenant reference at all** and are
+  never filtered by tenant — lifecycle mail happens before any workspace exists
+  or while an account spans several workspaces. Account email-verification
+  requests are likewise account-scoped: their optional workspace reference is
+  issue context only, never proof and never a filter.
+- **Email status is a sign-in admission gate** for platform-issued accounts:
+  `unverified` blocks sign-in and all workspace access; only a redeemed
+  verification request admits the account (token consumption and admission
+  commit together). Federated accounts are provider-owned and are not gated by
+  the field; accounts existing when the gate shipped are grandfathered
+  `verified`. Password reset never verifies an address.
 
 ---
 
@@ -334,10 +354,12 @@ erDiagram
 
 ### Security — Key Store & Protected Secrets
 
-Two credential classes coexist: **one-way hashed** (passwords, API keys,
-invitation tokens — never reversible) and **reversibly protected** (OAuth, model,
-decision, identity-provider, agent-token and notification credentials — wrapped
-under a tenant data key and returned only as a *configured* indicator).
+Two credential classes coexist: **one-way hashed** (passwords, reset/verification
+token digests, API keys, invitation tokens — never reversible) and **reversibly
+protected** (OAuth, model, decision, identity-provider, agent-token and
+notification credentials — wrapped under a tenant data key; platform email
+integration property values are wrapped under the **platform scope**, no tenant
+and no tenant parent) and returned only as a *configured* indicator.
 
 ```mermaid
 erDiagram
@@ -417,6 +439,20 @@ erDiagram
         string encrypted_value "protected at rest"
         boolean is_secret "disclosure only, not a storage claim"
     }
+    PlatformEmailIntegration {
+        uuid id
+        string singleton_key "fixed sentinel; at most one integration"
+        enum provider_family "smtp | sendgrid | resend"
+        string sender_address
+        boolean enabled
+    }
+    PlatformEmailIntegrationProperty {
+        uuid id
+        uuid integration_id
+        string key "configuration setting name"
+        string encrypted_value "protected under the PLATFORM scope; no tenant parent"
+        boolean is_secret "disclosure only, not a storage claim"
+    }
 
     Tenant ||--o{ TenantDataKey : "owns (platform scope has no tenant)"
     Tenant ||--o{ KeyRotationRun : "requests"
@@ -429,7 +465,113 @@ erDiagram
     Tenant ||--o{ AgentIdentity : "protects tokens for"
     AgentIdentity ||--o{ AgentApiKey : "authenticated by (hashed)"
     Tenant ||--o{ ChannelProperty : "protects values for (via channel)"
+    PlatformEmailIntegration ||--o{ PlatformEmailIntegrationProperty : "protects values for (platform scope, no tenant)"
 ```
+
+### Account Lifecycle & Platform Email (platform scope)
+
+The account, its lifecycle requests and the platform mail sender. `PlatformUser`
+is tenant-independent; verification and reset requests belong to the account,
+and only the verification request carries an **optional** workspace reference
+(issue context, `SET NULL`, never proof). The email integration family carries
+**no tenant reference at all**.
+
+```mermaid
+erDiagram
+    PlatformUser {
+        uuid id
+        string sub "OIDC subject or platform-issued identifier; unique"
+        string email "unique; one account per address"
+        string display_name
+        string password_credential "hashed; absent for federated accounts"
+        enum email_status "unverified | verified — sign-in admission gate"
+        datetime email_verified_at "null while unverified"
+        int credential_version "account-wide session invalidation point"
+        datetime password_changed_at
+        datetime credential_invalidated_at
+        datetime first_seen_at
+        datetime last_seen_at
+    }
+    EmailVerificationRequest {
+        uuid id
+        uuid platform_user_id
+        uuid tenant_id "nullable issue context; SET NULL, never proof"
+        string email "address being verified"
+        string token_digest "one-way digest; unique"
+        enum status "pending | used | expired | superseded | revoked"
+        enum request_source "registration | resend | operator_assisted"
+        datetime expires_at
+        datetime created_at
+        datetime consumed_at
+    }
+    PasswordResetRequest {
+        uuid id
+        uuid platform_user_id
+        string token_reference "keyed digest; never the token"
+        enum status "pending | consumed | expired | revoked"
+        enum request_source "sign_in_self_service | resend_link | operator_assisted"
+        boolean is_superseded
+        datetime expires_at
+        datetime consumed_at
+        datetime revoked_at
+        datetime created_at
+    }
+    Tenant {
+        uuid id
+        string name
+        string slug
+        boolean is_root_tenant
+    }
+    PlatformEmailIntegration {
+        uuid id
+        string singleton_key "fixed sentinel; at most one integration"
+        enum provider_family "smtp | sendgrid | resend"
+        string sender_address
+        string sender_name
+        boolean enabled "operator switch; independent of tenancy"
+        datetime last_tested_at
+        datetime last_success_at
+        datetime last_failure_at
+        string last_failure_reason
+        uuid updated_by_id
+    }
+    PlatformEmailIntegrationProperty {
+        uuid id
+        uuid integration_id
+        string key
+        string encrypted_value "platform scope; never returned"
+        boolean is_secret
+    }
+    PlatformEmailDelivery {
+        uuid id
+        uuid integration_id "historical; null once removed"
+        enum consumer "registration_verification | password_reset | password_changed | test_send"
+        string recipient_address
+        string sender_address
+        enum status "pending | delivered | failed"
+        string error "reason only; never body/link/token/credential"
+        uuid platform_user_id "nullable; address may have no account"
+        uuid correlation_id "loose reference to the request carried"
+        datetime created_at
+        datetime delivered_at
+    }
+
+    PlatformUser ||--o{ EmailVerificationRequest : "requests verification of"
+    PlatformUser ||--o{ PasswordResetRequest : "requests"
+    PlatformUser |o--o{ PlatformEmailDelivery : "is the account mail concerns (nullable)"
+    Tenant |o--o{ EmailVerificationRequest : "is optional issue context for"
+    EmailVerificationRequest |o..o{ PlatformEmailDelivery : "is carried by (loose correlation)"
+    PlatformEmailIntegration ||--o{ PlatformEmailIntegrationProperty : "is configured by"
+    PlatformEmailIntegration |o--o{ PlatformEmailDelivery : "carries sends for (retained after removal)"
+```
+
+**Source**: `backend/app/db/models/platform_user.py`, `backend/app/db/models/email_verification_request.py`, `backend/app/db/models/password_reset_request.py`, `backend/app/db/models/platform_email_integration.py`, `backend/app/db/models/platform_email_delivery.py`
+
+Availability of the platform sender is **derived, never stored** (no status
+field): not configured (no row, or `enabled` false) / configured-not-yet-verified
+/ working / failing — computed from `enabled` plus the recorded outcome of real
+sends. Full rules live in [`modules/tenancy/entities.md`](modules/tenancy/entities.md)
+and [`modules/operations/entities.md`](modules/operations/entities.md).
 
 ---
 
@@ -437,7 +579,7 @@ erDiagram
 
 | Domain | Scope | Module page |
 |---|---|---|
-| Tenancy | Workspaces, memberships, invitations, audit, per-tenant settings, **tenant data keys + rotation runs**, tenant creation seeding a license from its tier | [`modules/tenancy/entities.md`](modules/tenancy/entities.md) |
+| Tenancy | Workspaces, memberships, invitations, audit, per-tenant settings, **tenant data keys + rotation runs**, tenant creation seeding a license from its tier; the **tenant-independent platform account**, its email-verification and password-reset requests, and the **platform email integration** family | [`modules/tenancy/entities.md`](modules/tenancy/entities.md) |
 | Licensing & Quota | **Plan tier default limits**, license tiers, quota counters and their resolution order | [`modules/licensing/entities.md`](modules/licensing/entities.md) |
 | Identity | Identity providers, principals, super admin, brand/role catalogue | [`modules/identity/entities.md`](modules/identity/entities.md) |
 | IAM & Policy | Roles, policy statements, groups, tags, access requests | [`modules/iam/entities.md`](modules/iam/entities.md) |
@@ -446,7 +588,7 @@ erDiagram
 | Agents | Agent types/roles/identities (**provider-backed or built-in**), plans, live tests, clients; registry data types are the single **input + output contract** unit (one-level child references, list fields) — plus [`runtime control & guardrails`](modules/agents/runtime-control.md) and [`Software 3.0 scripting`](modules/agents/scripting.md) | [`modules/agents/entities.md`](modules/agents/entities.md) |
 | Workflow Compilation | Script registry, versions, verification, fallback/repair evidence | [`modules/workflow-compilation/entities.md`](modules/workflow-compilation/entities.md) |
 | Communication | Conversation sessions/turns, activity state, resume records, interventions | [`modules/communication/entities.md`](modules/communication/entities.md) |
-| Operations | Results, decision executions, notification delivery, script execution/mock logs | [`modules/operations/entities.md`](modules/operations/entities.md) |
+| Operations | Results, decision executions, **tenant** notification delivery (channels, groups, delivery log), **platform-scoped account email delivery** (separate record, no tenant), script execution/mock logs | [`modules/operations/entities.md`](modules/operations/entities.md) |
 | Scheduling | Cron schedules and job executions | [`modules/scheduling/entities.md`](modules/scheduling/entities.md) |
 | Security | Instance certificates, revocation, token refresh/health, API keys, and the **tenant key store with key rotation runs** | [`modules/security/entities.md`](modules/security/entities.md) |
 

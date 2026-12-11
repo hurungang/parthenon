@@ -1,5 +1,6 @@
-import { Alert, Box, Chip, Typography } from '@mui/material'
+import { Box, Chip, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
+import { HelpPopover } from '../common/HelpPopover'
 import type { SuperAdminStatusResponse } from '../../api/systemConfigApi'
 
 interface SuperAdminConfigSectionProps {
@@ -16,9 +17,24 @@ export function SuperAdminConfigSection({
 
   return (
     <Box>
-      <Typography variant="h6" mb={2}>
-        {t('systemConfig.superAdmin.title')}
-      </Typography>
+      <Box display="flex" alignItems="center" gap={1} mb={2}>
+        <Typography variant="h6">{t('systemConfig.superAdmin.title')}</Typography>
+        <HelpPopover
+          ariaLabel={t('common.help')}
+          title={t('systemConfig.superAdmin.title')}
+          testId="super-admin-help"
+        >
+          <Typography component="p" variant="body2">
+            {envControlled
+              ? t('systemConfig.superAdmin.envControlled')
+              : isEnabled
+                ? t('systemConfig.superAdmin.enableDescription')
+                : t('systemConfig.superAdmin.disabledByEnv', {
+                    envVar: 'PARTHENON_SUPER_ADMIN_ENABLED',
+                  })}
+          </Typography>
+        </HelpPopover>
+      </Box>
 
       <Box mb={2} p={2} bgcolor="grey.50" borderRadius={1}>
         <Box display="flex" alignItems="center" gap={1} mb={1}>
@@ -39,20 +55,6 @@ export function SuperAdminConfigSection({
           </Typography>
         )}
       </Box>
-
-      {envControlled ? (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          {t('systemConfig.superAdmin.envControlled')}
-        </Alert>
-      ) : isEnabled ? (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          {t('systemConfig.superAdmin.enableDescription')}
-        </Alert>
-      ) : (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          {t('systemConfig.superAdmin.disabledByEnv', { envVar: 'PARTHENON_SUPER_ADMIN_ENABLED' })}
-        </Alert>
-      )}
     </Box>
   )
 }

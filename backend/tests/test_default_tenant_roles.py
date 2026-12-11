@@ -646,3 +646,126 @@ class TestRootBlanketGrant:
     async def test_none_tenant_denied(self, db):
         user = await _mk_user(db, "notenant")
         assert not await _membership_grants(db, user.id, None, "tenant::settings", "read")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — preset top-up on existing rows (S30/S31)
+# ═══════════════════════════════════════════════════════════════════════════
+
+_NEW_STATEMENT_MODULES = ("agent::clients", "tenant::identity_providers")
+
+
+async def _statements_for_role(
+    db: AsyncSession, role_id: uuid.UUID
+) -> dict[str, PolicyStatement]:
+    rows = (
+        await db.execute(
+            select(PolicyStatement).where(PolicyStatement.role_id == role_id)
+        )
+    ).scalars().all()
+    return {row.module: row for row in rows}
+
+
+class TestPresetTopUpOnExistingRoles:
+    async def test_existing_system_admin_role_gains_the_two_new_statements(self, db):
+        """S30 — a role seeded BEFORE this change is topped up on the next sweep."""
+        owner = await _mk_user(db, "topup-owner")
+        tenant = await _mk_tenant(db, f"topup-{uuid.uuid4().hex[:6]}")
+        await _mk_membership(db, tenant, owner, tenant_role="tenant_admin", is_root=True)
+        await seed_default_tenant_roles(db, tenant.id, root_user_id=owner.id)
+        await db.flush()
+
+        admin_role = (
+            await db.execute(
+                select(Role).where(
+                    Role.tenant_id == tenant.id,
+                    Role.name == TENANT_SYSTEM_ADMIN_PRESET.role_name,
+                )
+            )
+        ).scalar_one()
+
+        # Simulate a pre-change role: delete the two statements this change adds.
+        pre = await _statements_for_role(db, admin_role.id)
+        for module in _NEW_STATEMENT_MODULES:
+            assert module in pre
+            await db.delete(pre[module])
+        await db.flush()
+        assert not (
+            set(_NEW_STATEMENT_MODULES) & set(await _statements_for_role(db, admin_role.id))
+        )
+
+        summary = await sweep_missing_tenant_default_roles(db)
+        assert summary["statements_topped_up"] == len(_NEW_STATEMENT_MODULES)
+
+        after = await _statements_for_role(db, admin_role.id)
+        assert set(_NEW_STATEMENT_MODULES) <= set(after)
+        for module in _NEW_STATEMENT_MODULES:
+            actions = (
+                await db.execute(
+                    select(PolicyAction).where(
+                        PolicyAction.policy_statement_id == after[module].id
+                    )
+                )
+            ).scalars().all()
+            assert {a.action for a in actions} == {"read", "manage"}
+            resources = (
+                await db.execute(
+                    select(PolicyResource).where(
+                        PolicyResource.policy_statement_id == after[module].id
+                    )
+                )
+            ).scalars().all()
+            assert {(r.resource_type, r.resource_id) for r in resources} == {
+                (module, "*")
+            }
+
+    async def test_second_sweep_adds_nothing_and_grants_hold(self, db):
+        """S31 — the top-up is idempotent; a wildcard holder is unaffected."""
+        owner = await _mk_user(db, "topup2-owner")
+        tenant = await _mk_tenant(db, f"topup2-{uuid.uuid4().hex[:6]}")
+        await _mk_membership(db, tenant, owner, tenant_role="tenant_admin", is_root=True)
+        # Seed first (creates all four presets + statements).
+        await seed_default_tenant_roles(db, tenant.id, root_user_id=owner.id)
+        await db.flush()
+        admin_role = (
+            await db.execute(
+                select(Role).where(
+                    Role.tenant_id == tenant.id,
+                    Role.name == TENANT_SYSTEM_ADMIN_PRESET.role_name,
+                )
+            )
+        ).scalar_one()
+        pre = await _statements_for_role(db, admin_role.id)
+        for module in _NEW_STATEMENT_MODULES:
+            await db.delete(pre[module])
+        await db.flush()
+
+        first = await sweep_missing_tenant_default_roles(db)
+        assert first["statements_topped_up"] == len(_NEW_STATEMENT_MODULES)
+        second = await sweep_missing_tenant_default_roles(db)
+        assert second["statements_topped_up"] == 0
+        assert second["roles_created"] == 0
+
+        # Assign the admin role and confirm the engine grants the adopted
+        # surfaces (agent clients create, tenant IdP read/manage).  The sweep
+        # already assigned it to the active root membership.
+        assigned = (
+            await db.execute(
+                select(UserRole).where(
+                    UserRole.user_id == owner.id, UserRole.role_id == admin_role.id
+                )
+            )
+        ).scalar_one_or_none()
+        assert assigned is not None
+        await db.flush()
+        engine = PermissionEngine()
+        for module, action in (
+            ("agent::clients", "manage"),
+            ("agent::clients", "read"),
+            ("tenant::identity_providers", "read"),
+            ("tenant::identity_providers", "manage"),
+        ):
+            result = await engine.authorize(
+                db, owner.id, module, action, "*", {}, tenant_id=tenant.id
+            )
+            assert result.allowed, (module, action, result.reason)

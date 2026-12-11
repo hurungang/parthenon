@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
@@ -53,7 +53,7 @@ function mockAssistantModel(selected_model_id: string | null) {
   })
 }
 
-function renderDialog() {
+function renderDialog(onClose: () => void = vi.fn()) {
   return render(
     <ConversationDialog
       open
@@ -62,7 +62,7 @@ function renderDialog() {
       agentTypeName="Assistant"
       testIdPrefix="assistant-conversation"
       assistantModelConfigCheck
-      onClose={vi.fn()}
+      onClose={onClose}
     />,
     { wrapper },
   )
@@ -96,6 +96,17 @@ describe('ConversationDialog assistant model guidance', () => {
     expect((screen.getByText('conversations.sessions.send') as HTMLButtonElement).disabled).toBe(
       true,
     )
+  })
+
+  it('closes the chat window before sending the operator to System Config', async () => {
+    mockAssistantModel(null)
+    const onClose = vi.fn()
+    renderDialog(onClose)
+
+    const cta = await screen.findByTestId('assistant-conversation-configure-assistant-model')
+    fireEvent.click(cta)
+
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('shows no banner and keeps the input enabled when a model is configured', async () => {

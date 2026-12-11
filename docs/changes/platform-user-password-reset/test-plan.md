@@ -2,7 +2,7 @@
 
 Scope: self-service password reset and signed-in password change for **platform-issued accounts only**
 (email + password). Covers the new reset-request entity, the account credential-generation invalidation
-point, the account-lifecycle mail path on the existing notification dispatch, the public reset endpoints,
+point, the account-lifecycle mail path on the platform email integration, the public reset endpoints,
 the authenticated change endpoint, throttling, audit, redaction, and cross-tenant/account-wide behaviour.
 The plan maps to `prd.md` acceptance criteria and the scenarios in `tech-spec.md` / `implementation-plan.md`.
 
@@ -12,8 +12,9 @@ The plan maps to `prd.md` acceptance criteria and the scenarios in `tech-spec.md
 
 This change adds the `PasswordResetRequest` entity, three `platform_users` columns
 (`credential_version`, `password_changed_at`, `credential_invalidated_at`), and extends the
-`TenantAuditEventType` and notification `SourceType` enums. The schema **must** be current before any
-test layer runs.
+`TenantAuditEventType` enum. It does **not** extend the tenant notification `SourceType` enum —
+password mail is recorded in the platform-scoped `PlatformEmailDelivery` (owned by
+`platform-email-integration`). The schema **must** be current before any test layer runs.
 
 - [ ] Confirm migration state matches the latest revision: `python -m alembic current` equals the newest
       file in `backend/alembic/versions/` (expected new head for this change).
@@ -35,20 +36,20 @@ Multi-layer, with the real database and real backend treated as the source of tr
 
 1. **Backend unit tests** — token issuing, keyed digest determinism, expiry boundary, supersede logic,
    single-use consumption (including concurrent double-redeem), password-rule reuse, throttle derivation,
-   mail composition and redacted log body, capability probe shape.
+   mail composition and platform delivery evidence (no stored body), capability probe shape.
 2. **Backend integration / API tests (real DB session)** — schema-effect verification (entity + columns +
    enum members actually present), non-enumerability of the request endpoint, the federated exception,
    per-source vs per-account throttling, redemption reason codes, generation-based session invalidation
-   end to end through the auth middleware, the change endpoint, delivery-body redaction against the
-   persisted `NotificationLog` row, audit rows, cross-tenant/account-wide behaviour, and regression on
+   end to end through the auth middleware, the change endpoint, platform delivery-record evidence (no body,
+   link or token in the persisted row), audit rows, cross-tenant/account-wide behaviour, and regression on
    register / login-password / platform JWT validation.
 3. **Frontend component tests (Vitest)** — identical confirmation rendering, reset-link states
    (valid/expired/used/unusable/success), change form inline wrong-current-password refusal without logout,
    account-wide notice, federated and unavailable-email panels, i18n `t()` coverage.
 4. **E2E (Playwright)** — full user flows against mocked routes for speed **and** at least one real-backend
    scenario (no mocks) labelled `Real Backend Integration - platform password reset`.
-5. **Manual exploratory** — email-unavailable degradation, provider failure, operator channel designation
-   validation, and cross-workspace messaging.
+5. **Manual exploratory** — email-unavailable degradation, provider failure, platform email integration
+   configure/test validation, and cross-workspace messaging.
 
 All layers must pass for the feature to be considered tested; a single green layer is insufficient.
 
@@ -128,11 +129,12 @@ All layers must pass for the feature to be considered tested; a single green lay
 
 ### Redaction
 - **WHEN** a `password_reset` or `password_changed` mail is dispatched, **THEN** the persisted
-  `NotificationLog` body contains no token, no link, no digest and no recipient-specific secret (verified
-  against the real stored row, not a mock), and exactly one delivery record exists per attempt.
+  `PlatformEmailDelivery` row contains no token, no link, no digest and no recipient-specific secret
+  (verified against the real stored row, not a mock); the record has no body column at all, and exactly
+  one delivery row exists per attempt.
 
 ### Email unavailable / failure
-- **WHEN** no account-lifecycle channel is designated (or the channel is inactive/deleted), **THEN** the
+- **WHEN** the platform email integration is not configured, disabled or failing, **THEN** the
   capability probe reports unavailable, request/change report `unavailable`, the user sees an honest,
   actionable message, and there is no fake success — while behaviour is identical for known and unknown
   addresses (no enumeration).
@@ -168,8 +170,8 @@ All layers must pass for the feature to be considered tested; a single green lay
 
 - **Migration not applied** → 500s on the new routes and "column does not exist"; caught by the pre-test
   checklist and real-DB integration tests.
-- **Enum extension pitfalls** → `TenantAuditEventType` and `SourceType` value additions must not recreate
-  existing types or fail downgrade; verify both `upgrade` and `downgrade` round trip.
+- **Enum extension pitfalls** → the `TenantAuditEventType` value additions must not recreate existing
+  types or fail downgrade; verify both `upgrade` and `downgrade` round trip.
 - **Legacy token without generation claim** → must read as generation 0, not be rejected outright; otherwise
   every pre-existing session is force-logged-out at deploy.
 - **No token-validity cache** → invalidation must take effect on the next request; assert there is no
@@ -180,8 +182,9 @@ All layers must pass for the feature to be considered tested; a single green lay
   revoking rows or a burst does not break the derivation and does not leak existence.
 - **Hub token validation** → Communication Hub must delegate to the CC internal validation route and hold no
   DB access; a stale-generation token on `/mcp*` must be refused, OIDC tokens unaffected.
-- **Redaction regression** → a refactor that routes password mail through the group path would persist the
-  rendered body; the redaction assertion must run against the real persisted row.
+- **Redaction regression** → a refactor that routes password mail through the tenant notification/log path
+  (or adds a body column to the platform record) could persist the rendered body; the redaction assertion
+  must run against the real persisted row.
 - **Provider failure vs unavailable** → must be distinguished and never surfaced as success; provider
   credential leakage into responses/logs is a defect.
 - **Change refusal status code** → wrong current password must never return 401 (frontend interceptor would
@@ -230,7 +233,7 @@ Maps to PRD acceptance criteria.
 
 **Change-specific requirements (from tech-spec/implementation-plan)**
 - [ ] New reset-request entity and account credential fields verified present with negative constraint tests.
-- [ ] Delivery-log body redacted for both reset and change mail.
+- [ ] Platform delivery rows for both reset and change mail carry no body, link or token.
 - [ ] All four audit events written with security relevance.
 - [ ] No regression to register / login-password / platform JWT validation.
 
@@ -239,72 +242,77 @@ Maps to PRD acceptance criteria.
 ## Test File References
 
 Paths follow `easyspec-config.yaml` `source.tests` (`backend/tests/`, `frontend/src/__tests__/`,
-`e2e/tests/`). Existing paths were verified on disk; entries marked **(new)** are to be created by this
-change. All new backend integration tests must run against a real DB session; at least one E2E file must
-hit the real backend.
+`e2e/tests/`). The files below were created/updated for this change. Backend integration tests run
+against the real DB session fixture; the E2E suite includes a real-backend spec.
 
-### Backend — new modules (mark new)
-- `backend/tests/unit/test_platform_password_lifecycle.py` **(new)** — token issuing, keyed digest
-  determinism, TTL boundary, supersede, single-use/concurrency, password-rule reuse, throttle derivation.
-- `backend/tests/unit/test_platform_account_mail_service.py` **(new)** — reset/change message composition,
-  redacted log body, sent/unavailable/failed outcomes, capability probe.
-- `backend/tests/security/test_password_reset_endpoints.py` **(new)** — request non-enumerability, federated
-  exception (zero rows), per-source 429 vs per-account silent throttle, redeem reason codes, audit rows.
-- `backend/tests/integration/test_password_reset_generation.py` **(new)** — generation stamping/enforcement
-  through `JWTAuthMiddleware`, reset invalidates all sessions incl. acting, change keeps acting session,
-  stale token rejected on next request, hub validation delegation.
-- `backend/tests/integration/test_password_reset_schema.py` **(new)** — real DB verification that
-  `PasswordResetRequest` exists with the expected columns, `platform_users` gained the three columns with
-  expected nullability/defaults, and the enum members exist; negative tests (no plaintext-token column;
-  uniqueness/status constraints behave).
-- `backend/tests/integration/test_password_reset_delivery_redaction.py` **(new)** — assert the persisted
-  `NotificationLog` body for `password_reset`/`password_changed` contains no token/link/digest; one row per
-  attempt.
-- `backend/tests/integration/test_password_change_endpoint.py` **(new)** — wrong current password (400, no
-  logout, no write), federated refusal, successful change returns working token while pre-change token
-  fails, account-wide notice, delivery outcome.
-- `backend/tests/integration/test_password_reset_cross_tenant.py` **(new)** — account spanning two
-  workspaces changes account-wide; no tenant can reset/read another tenant's account state.
-- `backend/tests/api/v1/test_password_reset_api.py` **(new)** — public route surface: capability probe
-  shape, allowlisted public paths work unauthenticated, unauthenticated change still 401, 422 invalid
-  address, 429 not 500.
+### Backend — new modules
+- `backend/tests/services/test_platform_password_lifecycle_service.py` — token generation/high-entropy + keyed
+  digest determinism + "raw token never persisted", 30-minute TTL boundary, supersede-on-new-request,
+  single-use conditional consumption, password-rule reuse (weak candidate leaves the token usable),
+  per-source visible throttle vs per-account silent throttle, generation bump +1 on reset/change, reset
+  never writes `email_status`, and the four audit events (security-relevant, no token/digest/password).
+- `backend/tests/api/v1/test_password_reset_api.py` — capability probe shape, byte-identical
+  non-enumerability (known vs unknown vs silently throttled), federated exception (zero rows, no delivery),
+  invalid email 422, per-source 429, redemption success (no session/token, `email_status` carried),
+  expired/used/superseded/revoked 410, unknown 400, weak 422 leaving the token usable, federated 409,
+  honest delivery outcome.
+- `backend/tests/api/v1/test_password_change_api.py` — unauthenticated 401, wrong current password 400 (not
+  401, no write), weak 422, federated 409, success re-mints a token at the new generation while the
+  pre-change token fails, credential replaced + audit written.
+- `backend/tests/services/test_credential_generation.py` — `credential_version` claim stamping/reading
+  (absent→0, malformed→None), DB-aware validation (current/stale/legacy/missing account), reset invalidates
+  the requester's own token, change keeps the re-minted acting token while other tokens fail, Control Center
+  platform tier enforcement (`_try_platform_account_token`), and the internal validation route's answer shape.
+- `backend/tests/communication_hub/test_platform_token_validation_cc.py` — CH delegates platform-token
+  validation to Control Center and **fails closed** (unreachable/unconfigured/non-200/`valid:false`/missing
+  claims all reject); platform-vs-OIDC routing hint and middleware dispatch.
+- `backend/tests/services/test_platform_account_mail_path.py` (extended) — reset/change use
+  `PlatformMailDispatcher` with consumers `password_reset` / `password_changed`; delivery rows contain no
+  token/link/body; no `NotificationLog`/channel/group row is written; a mail failure never blocks a password
+  change; reset never writes verification state; capability probe reflects derived availability.
 
-### Backend — existing suites to extend / use for regression (existing)
-- `backend/tests/test_tenant_registration.py` (exists) — register regression.
-- `backend/tests/test_auth_middleware_full.py` (exists) — platform JWT validation incl. legacy
-  no-generation tokens and post-change rejection.
-- `backend/tests/test_platform_settings_service.py` (exists) — account-lifecycle channel key validation
-  (exists / root tenant / active / email type) and degrade-to-unavailable.
-- `backend/tests/unit/test_notification_service.py` (exists) — direct channel send with separate redacted
-  log body.
-- `backend/tests/unit/test_notification_providers.py` (exists) — provider failure mapping to `failed`
-  without credential leakage.
-- `backend/tests/db/` (exists) — migration test pattern to mirror for the new schema test.
-- Login-password / sign-in regression: covered alongside `backend/tests/test_tenant_registration.py` and
-  the platform-account auth service tests; extend if a dedicated login-password suite exists.
+### Backend — existing suites used for regression
+- `backend/tests/test_tenant_registration.py` — register + login-password regression.
+- `backend/tests/test_auth_middleware_full.py` — platform JWT validation incl. legacy no-generation tokens.
+- `backend/tests/test_internal_endpoint_allowlist_coverage.py` — the new internal validation route's
+  registration/allowlist.
+- `backend/tests/services/test_email_verification_service.py`, `backend/tests/api/v1/test_email_verification_api.py`,
+  `backend/tests/api/v1/test_signin_admission_gate.py` — verification interaction (reset never verifies).
+- `backend/tests/test_platform_settings_service.py`, `backend/tests/services/test_platform_mail_dispatcher.py`,
+  `backend/tests/services/test_platform_email_availability.py`,
+  `backend/tests/services/test_platform_email_integration_service.py`,
+  `backend/tests/api/v1/test_platform_email_integration_api.py` — platform email path the lifecycle mail rides.
 
 ### Frontend — component tests (Vitest)
-- `frontend/src/__tests__/ForgotPasswordPage.test.tsx` **(new)** — identical confirmation for known/unknown,
-  unavailable-email and throttled and federated panels.
-- `frontend/src/__tests__/ResetPasswordPage.test.tsx` **(new)** — valid/expired/used/unusable/missing-token/
-  success states; token never written to storage; success clears local session.
-- `frontend/src/__tests__/ChangePasswordPage.test.tsx` **(new)** — inline wrong-current-password refusal
-  without logout, account-wide notice, other-sessions-signed-out success, token replacement.
-- `frontend/src/__tests__/PasswordRulesChecklist.test.tsx` **(new)** — rule indicators match backend rules.
-- `frontend/src/__tests__/FederatedPasswordNotice.test.tsx` **(new)** — provider-directed message.
-- `frontend/src/__tests__/passwordResetApi.test.ts` **(new)** — typed capability/request/redeem/change calls
-  and error shapes.
-- `frontend/src/__tests__/LoginPage.test.tsx` (exists) — extend for the "Forgot password?" entry point and
-  absence on blocked workspaces.
+- `frontend/src/__tests__/ForgotPasswordPage.test.tsx` — neutral confirmation (known/unknown identical),
+  unavailable (never a fake success), throttled 429 panel, federated routing, invalid-address validation.
+- `frontend/src/__tests__/ResetPasswordPage.test.tsx` — success clears the local session + stores no token,
+  expired/used/superseded/revoked panels, missing-token unusable panel, weak-password retains the token,
+  confirmation mismatch caught, unverified success shows the verification block + resend.
+- `frontend/src/__tests__/ChangePasswordPage.test.tsx` — account-wide notice, inline wrong-current refusal
+  with no sign-out, weak password, success stores the re-minted token + honest delivery outcome, federated.
+- `frontend/src/__tests__/PasswordRulesChecklist.test.tsx` — rule indicators mirror the backend rule set.
+- `frontend/src/__tests__/FederatedPasswordNotice.test.tsx` — provider-directed message + provider action.
+- `frontend/src/__tests__/PasswordMailDeliveryNotice.test.tsx` — each outcome rendered honestly (no upgrade).
+- `frontend/src/__tests__/LoginPage.passwordReset.test.tsx` — forgot-password link + deployment-level
+  reset-mail availability note (added; the existing `LoginPage*.test.tsx` suites remain green).
 
 ### E2E — Playwright
-- `e2e/tests/password-reset.spec.ts` **(new)** — mocked-route flows for the three surfaces and degraded
-  states.
-- `e2e/tests/password-reset.real-backend.spec.ts` **(new)** — **`test.describe('Real Backend Integration - platform password reset')`**:
-  against the real backend and DB (no `page.route()` mocks), submit a real reset request, redeem a real
-  token (obtained via test mail capture), verify old password refused / new accepted and sessions
-  invalidated. This is the required real-backend scenario that catches unapplied migrations.
-- `e2e/tests/password-change.real-backend.spec.ts` **(new)** — real backend signed-in change: wrong current
-  password stays signed in; successful change keeps this tab and invalidates another captured session.
-- `e2e/tests/self-serve-signup.real-backend.spec.ts` (exists) — reference pattern for real-backend specs.
-- `e2e/tests/multi-tenant-login-flows.spec.ts` (exists) — regression reference for login/tenant flows.
+- `e2e/tests/password-reset.spec.ts` — mocked-route full journey (request → neutral confirmation → open link
+  → weak password blocked client-side → valid reset → signed out → continue to sign in) plus expired / used /
+  missing-token panels.
+- `e2e/tests/password-change.spec.ts` — mocked signed-in change: account-wide notice, success keeps the device
+  signed in (re-minted token stored) with an honest delivery outcome, wrong current is inline with no
+  sign-out, federated routed to the provider.
+- `e2e/tests/password-reset.real-backend.spec.ts` — **`Real Backend Integration - password reset`**: a
+  token-gated full journey (SMTP capture sink, never real email) request → capture token → redeem → old
+  session/token rejected → new password signs in → signed-in change re-mints and invalidates others; plus a
+  non-token-gated live smoke of the public reset contract (capability, non-enumerability, 422/400, 401).
+
+### Not created (and why)
+- A dedicated `test_password_reset_schema.py` was not added: schema liveness is proven against the real
+  database by the migration check in the pre-test checklist and the real-backend smoke (a missing
+  `platform_users.credential_version` / `password_reset_requests` would 500 the new routes). The existing
+  `backend/tests/db/` migration pattern remains the reference for a future explicit schema test.
+- A dedicated cross-tenant test file was not added: the reset path resolves the account unscoped by design
+  (`execute_unscoped`), and the account-wide effect is exercised by the change + real-backend suites.

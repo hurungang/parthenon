@@ -50,6 +50,16 @@ Identity comes from the authenticated session, not from a delegation anchor pass
 - The user's identity token is held by Communication Hub for the request lifetime and **never handed to the agent**, which sees only tool results.
 - Sensitive material — identity tokens, database credentials, decrypted MCP and provider credentials — never crosses a service boundary and is never echoed into a conversation reply.
 
+## Transcript Confidentiality
+
+A conversation transcript is a durable record, so no secret value may ever enter a prompt or a reply.
+
+- **Configured indicators only** — every credential-bearing family reports `configured` / `not-configured`, never a value, never a ciphertext, never a masked fragment.
+- **Six families mint or hold credentials** — agent API keys, agent clients, notification channels, MCP sessions, decision-model providers and tenant identity providers. None of them exposes a secret field as writable, so the assistant cannot be asked to accept, dictate, echo or rotate one.
+- **State the delivery path before the write** — where a family mints one-time material, the assistant says that the value is revealed by the existing web UI **before** performing the write, so the operator is never left waiting for something the conversation will not produce. Rotation and one-time reveal stay UI-only.
+- **Omission preserves** — a save that omits a credential keeps the stored value, so editing a non-secret property never blanks or forces re-entry of a secret.
+- **Read-only families cannot leak by design** — they register no write verb and no secret-bearing field, so there is no shape in which they could return credential material.
+
 ## Namespace and Entity Separation
 
 - **Reserved namespaces** — `cc` joins `system` and `decision` as reserved MCP server slugs, so no customer-registered server can collide with management tooling.
@@ -69,12 +79,12 @@ Identity comes from the authenticated session, not from a delegation anchor pass
 
 The entity permission governs the **administration** surface (seeing and defining the integration); tool invocation remains governed by grants plus parity. A missing entity permission therefore never becomes a silent invocation bypass.
 
-The full resource-family → permission map is in [Control Center Architecture](../modules/control-center/architecture.md).
+Parity itself spans the whole manifest the assistant mirrors — `integration::*` (MCP hub, notifications), `system::*` (permissions, observability, system configuration, decision providers), `tenant::*` (settings, members) — plus the two submodules adopted so the assistant is never looser than REST: `agent::clients` and `tenant::identity_providers`. The full resource-family → permission map is in [Control Center Architecture](../modules/control-center/architecture.md).
 
 ## No Elevated Path, No Destructive Operations
 
 - There is **no** service-credential route into management operations: every write is executed as the authenticated user, and Control Center re-checks parity before mutation.
-- **Deletion is not registered** as a tool at any layer. Delete-shaped or out-of-scope requests receive a fixed "not supported" result before any write, and the same boundary is stated in the assistant's knowledge and instructions so it is never proposed.
+- **Deletion is not registered** as a tool at any layer. Delete-shaped or out-of-scope requests receive a fixed "not supported" result before any write, and the same boundary is stated in the assistant's knowledge and instructions so it is never proposed. **Read-only observation families register no write verb at all**, so the same guarantee holds for them structurally rather than by policy: dashboards, tool discovery, delivery logs and execution/session history can only be read.
 - **Fail closed** — unknown resource types are denied before evaluation, invalid or expired tokens are rejected, unresolvable tenants are refused, and an unanswered approval resolves as "not executed" rather than as success.
 - **Approval cannot double-execute** — a replayed intervention request is de-duplicated and an already-answered one returns the stored operator response.
 

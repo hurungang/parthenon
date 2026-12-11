@@ -13,27 +13,34 @@ management actions exposed as MCP tools on the Communication Hub `/mcp` protocol
 authenticated with the **user's** OAuth/OIDC Bearer token. The same tool surface and permission
 resolution serve the in-app chatbot and any external MCP client using the user's credentials.
 
-In scope: management MCP toolset (`cc____` namespace) with exact REST permission parity; role,
-agent-type and skill ↔ tool bindings with the zero-binding guard and additive-merge semantics;
-typed per-family parameter schemas and structured self-correctable validation; per-resource-family
-UI field parity; decision-tool authoring (create/update/list/get with `system::decision_tools`
-parity, decision-model discovery, and `decision____<name>` skill bindings); permission-denial parity
-for both transports; the no-delete invariant; the Control Center MCP entity invariants
-(system-managed, sessionless, permission-gated); OAuth bearer authentication on `/mcp`; inherent
-self-context/optimization tool surface; credential-non-echo reads; tenant-scoped id-or-name
-resolution.
+In scope: management MCP toolset (`cc____` namespace) across **28 resource families** with exact
+REST permission parity; role, agent-type and skill ↔ tool bindings with the zero-binding guard and
+additive-merge semantics; typed per-family parameter schemas and structured self-correctable
+validation; per-resource-family UI field parity; decision-tool authoring (create/update/list/get
+with `system::decision_tools` parity, decision-model discovery, and `decision____<name>` skill
+bindings); permission-denial parity for both transports; the no-delete invariant and the three
+`revoke_*` surfaces; read-only observation families; parent-scoped (session → server, availability →
+provider, policy → role, member/invitation → tenant) resolution; the Control Center MCP entity
+invariants (system-managed, sessionless, permission-gated); OAuth bearer authentication on `/mcp`;
+inherent self-context/optimization tool surface; credential-non-echo reads; tenant-scoped
+id-or-name resolution; preset-role top-up and metadata-catalogue filtering.
 
 Out of scope: chat entry, session lifecycle, confirmation-before-write transport, turn supervision
 and knowledge corpus ([hub page](control-center-assistant-test-plan.md)), resource deletion (no
-delete tool is registered), non-`agent::*` / non-`integration::mcp_hub` modules, and manual form
-workflows (unchanged).
+delete tool is registered), platform-console operations (tenant registry/lifecycle, platform
+settings/licence tiers, platform-wide audit — declined in-band), and manual form workflows
+(unchanged).
 
 ---
 
 ## Coverage Areas
 
 ### 1. Management MCP Toolset (`cc____` namespace)
-- Ten resource families × create/update/list/get = 40 management tools with stable reserved ids; every tool declares a stable OpenAI-function schema.
+- **28 resource families** (`agent_type`, `agent_identity`, `agent_role`, `model_config`, `schedule`, `data_type`, `mcp_server`, `skill`, `sop`, `decision_tool`, notification channel/recipient group/log, MCP session/tool, agent client, agent API key, user role/permission policy, system configuration, dashboard metrics, execution history, decision-model provider/availability, tenant setting/member/invitation/identity provider) with **per-family verb subsets** → **101 management tools** + 4 `cc` meta tools = **105 `cc` entity entries** (the general `human_intervene` meta tool stays `system____`). Every tool declares a stable reserved id and a stable OpenAI-function schema; ids continue the sequence and never collide with the reserved meta block.
+- Read-only observation families (`notification_log`, `mcp_tool`, `dashboard_metrics`, `execution_history`) register exactly `list` + `get` — a write-shaped call fails closed with `read_only_resource` before authorization.
+- Exactly three revoke verbs exist (`revoke_agent_api_key`, `revoke_agent_client`, `revoke_tenant_invitation`); no delete verb exists anywhere in the registry, dispatch set or tool inventory. An agent client moves to the permanent `revoked` status (reversible deactivation is `update_agent_client` with `status`), and a repeat revoke is an idempotent no-op.
+- Parent descriptors exist for exactly five families (session → server, availability → provider, policy → role, member → tenant, invitation → tenant); an unknown or foreign-tenant parent returns structured `reference_not_found` with no partial write and no applied marker.
+- The pre-existing ten families keep byte-identical tool names, `mcp_hub_id` values and `(resource_type, action)` pairs (additive change only).
 - Decision tools (`create/update/list/get_decision_tool`, parity `system::decision_tools`) accept the Decision Tools UI field set (purpose, input/output Agent Data Types, state preset, act/confirm thresholds, enabled decision-model selection, optional questions); `list_decision_tools` also returns the tenant's **enabled decision models** (`enabled_models`) as the authoring catalogue; created tools surface canonically as `decision____<name>` and bind to skills by that name or their virtual tool id.
 - Canonical names carry the reserved `cc____` slug (`cc____create_skill`, `cc____invoke_management_tool`, …); general system tools stay in `system____` (`system____save_data`, `system____human_intervene`).
 - No delete verb is registered anywhere in the catalog; delete-shaped calls are declined in-band without writing.
@@ -45,13 +52,17 @@ workflows (unchanged).
 - [backend/tests/unit/test_cc_naming.py](../../../../backend/tests/unit/test_cc_naming.py)
 - [backend/tests/unit/test_cc_seeder_migration.py](../../../../backend/tests/unit/test_cc_seeder_migration.py)
 - [backend/tests/unit/test_cc_tool_registry_bridge.py](../../../../backend/tests/unit/test_cc_tool_registry_bridge.py)
+- [backend/tests/unit/test_management_tool_credential_boundary.py](../../../../backend/tests/unit/test_management_tool_credential_boundary.py)
 - [backend/tests/integration/test_management_toolset_end_to_end.py](../../../../backend/tests/integration/test_management_toolset_end_to_end.py)
+- [backend/tests/integration/test_management_tool_full_field_parity.py](../../../../backend/tests/integration/test_management_tool_full_field_parity.py)
 - [backend/tests/integration/test_decision_tool_management_end_to_end.py](../../../../backend/tests/integration/test_decision_tool_management_end_to_end.py)
+- [e2e/tests/control-center-assistant-tool-coverage.spec.ts](../../../../e2e/tests/control-center-assistant-tool-coverage.spec.ts)
 
 ### 2. Permission Parity & Grants
-- `get_parity_map()` equals the authoritative REST `require_permission` pairs: skills → `agent::skills`, SOPs → `agent::sops`, schedules → `agent::schedules`, data types → `agent::data_types`, MCP Hub → `integration::mcp_hub`, agent types/roles/identities/model configs → bare `agent`; every type/action is declared in the manifest and the map is deny-by-default.
-- `tools/list` is permission-filtered: only tools the authenticated user may invoke are catalogued; no `agent`/`agent::*`/`integration::mcp_hub` grants → management tools absent.
-- `tools/call` authorizes against the exact parity pair before dispatch; permitted calls forward `user_sub` (never the identity token); non-permitted calls are denied in-band (OAuth) or raise (`PermissionError` on the API-key path) with no write.
+- `get_parity_map()` equals the authoritative REST `require_permission` pairs for all 28 families: skills → `agent::skills`, SOPs → `agent::sops`, schedules → `agent::schedules`, data types → `agent::data_types`, MCP Hub/sessions → `integration::mcp_hub`, notifications → `integration::notifications`, agent clients → `agent::clients`, agent API keys → `agent::api_keys` (**reads are `manage` too**), user roles/policies → `system::permissions`, decision providers → `system::system_one`, dashboard → `system::observability`, execution history → `agent::trails`, tenant settings/members/identity providers → `tenant::*`, agent types/roles/identities/model configs → bare `agent`; every type/action is declared in the **31-type** manifest and the map is deny-by-default.
+- `tools/list` is permission-filtered: only tools the authenticated user may invoke are catalogued; a user without the mapped grant does not see the family and a direct `tools/call` is denied.
+- `tools/call` authorizes against the exact parity pair before dispatch; permitted calls forward `user_sub` (never the identity token); non-permitted calls are denied in-band (OAuth) or raise (`PermissionError` on the API-key path) with no write. A permission revoked between the list call and the write approval refuses the write naming the parity pair.
+- Quota-gated families (invitation create, member role change) return the structured tier/limit/usage refusal and write nothing.
 - Role grants: `create_agent_role`/`update_agent_role` write `AgentRoleSkill` / `AgentRoleSOP` rows from ids or tenant-scoped names; update is an additive merge and re-granting is an idempotent no-op; unknown skill returns a structured 404 with `create_skill` guidance and zero partial writes.
 - Agent-type grants: `create_agent_type`/`update_agent_type` write `AgentTypeSkillBinding` / `AgentTypeSopBinding` with the same additive-merge semantics and no partial writes on unknown references.
 - Skill ↔ tool bindings: `create_skill`/`update_skill` bind by tool names or ids; unknown or foreign-tenant tool → 404 with no partial write; `cc____` tools are bindable; `get_mcp_server` returns its tool list.
@@ -60,6 +71,10 @@ workflows (unchanged).
 
 **Test files:**
 - [backend/tests/unit/test_management_tool_permission_parity.py](../../../../backend/tests/unit/test_management_tool_permission_parity.py)
+- [backend/tests/unit/test_resource_type_manifest.py](../../../../backend/tests/unit/test_resource_type_manifest.py)
+- [backend/tests/integration/test_namespace_permission_evaluation.py](../../../../backend/tests/integration/test_namespace_permission_evaluation.py)
+- [backend/tests/integration/test_management_toolset_end_to_end.py](../../../../backend/tests/integration/test_management_toolset_end_to_end.py)
+- [backend/tests/test_default_tenant_roles.py](../../../../backend/tests/test_default_tenant_roles.py)
 - [backend/tests/unit/test_tool_registry_bridge.py](../../../../backend/tests/unit/test_tool_registry_bridge.py)
 - [backend/tests/unit/test_skill_tool_bindings_management.py](../../../../backend/tests/unit/test_skill_tool_bindings_management.py)
 - [backend/tests/integration/test_fix_20261031_131030_role_grants.py](../../../../backend/tests/integration/test_fix_20261031_131030_role_grants.py)
@@ -86,7 +101,7 @@ workflows (unchanged).
 - [e2e/tests/control-center-chatbot-mcp.spec.ts](../../../../e2e/tests/control-center-chatbot-mcp.spec.ts)
 
 ### 4. Control Center MCP Entity Invariants
-- A dedicated per-tenant "Control Center" MCP server row (slug `cc`, deterministic id) holds the management tools and meta tools (45 entries: 40 management + 5 meta) and zero general system tools; `system` and `decision` entities are separate.
+- A dedicated per-tenant "Control Center" MCP server row (slug `cc`, deterministic id) holds the management tools and meta tools (105 entries: 101 management + 4 `cc` meta) and zero general system tools; `system` and `decision` entities are separate.
 - The `cc` entity is **system-managed**: update / delete / sync / OAuth-authorize return a structured 403 (`code=system_managed_integration`) even with `integration::control_center:manage` or wildcard grants; the seeder refreshes drifted fields idempotently without creating rows.
 - The `cc` entity is **sessionless**: session create/update/delete return 403 "not supported"; existing-session listing stays 200; non-`cc` session creation is unaffected.
 - The entity is **permission-gated** by `integration::control_center` (read + manage): list omits `cc` without read and includes it with read; detail returns 404-without-leak; tool grants on `cc` tools require manage; management-tool reads (`list_mcp_servers` / `get_mcp_server`) respect the same trigger-user permission.
@@ -158,6 +173,37 @@ workflows (unchanged).
 - [backend/tests/unit/test_assistant_seeder.py](../../../../backend/tests/unit/test_assistant_seeder.py)
 - [e2e/tests/control-center-chatbot-agent-type-update.spec.ts](../../../../e2e/tests/control-center-chatbot-agent-type-update.spec.ts)
 
+### 9. Expanded Family Coverage — Integrations, System & Tenant Admin (expand-cc-assistant-tool-coverage)
+- Coverage grows from ten to **28 families** (18 new), additively: integrations (notification channel / recipient group / observation log, MCP session + tool observation, agent client, agent API key), system (user role + permission policy, system configuration, dashboard metrics, execution history, decision-model provider + availability) and tenant admin (tenant setting, member, invitation, tenant identity provider).
+- Typed per-family schemas declare every field the corresponding web form edits (enum values and descriptions), with no secret field readable. Notification channel secret properties are described as configured-only with no writable secret; recipient-group channel assignment is additive; MCP session declares no credential field and states the passthrough-vs-stored rule; the API-key schema has no update verb and no key-value field; the conversation-turn TTL child of system configuration is read-only and names the tenant-setting family as its write path.
+- Side effects are re-wired explicitly on the dispatch path (not inherited from REST): identity-provider credential validation + live registry reload without restart, MCP session connection-test result reported informationally (never blocking), decision-model availability enable/disable cascade reasons, tenant role changes applied without restart.
+- Metadata catalogue: `list_management_tools` supports a family keyword filter (28 families is a linear per-turn payload without it); the meta tool count and schema budget stay unchanged.
+- Manifest and preset roles: the backend manifest declares **31 resource types** (adds `agent::clients` and `tenant::identity_providers` under their groups, adds no action to an existing type) and the frontend mirror matches; the startup sweep tops up an existing tenant system-admin preset role with both new statements and adds nothing on a second run.
+- Seeder/knowledge drift: the instruction digest refreshes on existing tenants (naming the wider remit, the read-only families and the credential rule) while the guardrail iteration budget is unchanged; each tenant gains one mirrored `cc` row and one skill binding per management tool, and a re-run adds nothing.
+- In-band refusal vocabulary: destructive requests return `deletion_not_supported`; platform-console requests return `out_of_scope` — both without a write and without a JSON-RPC error.
+
+**Test files:**
+- [backend/tests/unit/test_management_mcp_tools.py](../../../../backend/tests/unit/test_management_mcp_tools.py) — 28-family table, per-family verb subsets, read-only families, revoke verbs, parent declarations, id stability
+- [backend/tests/unit/test_management_tool_permission_parity.py](../../../../backend/tests/unit/test_management_tool_permission_parity.py) — every family/verb mapped to its exact REST pair
+- [backend/tests/unit/test_management_payload_validator.py](../../../../backend/tests/unit/test_management_payload_validator.py) — parent reference detection (id-or-name), per-family allowed-field guards, structured error shape
+- [backend/tests/unit/test_management_tool_idempotency.py](../../../../backend/tests/unit/test_management_tool_idempotency.py)
+- [backend/tests/unit/test_management_tool_applied_marker.py](../../../../backend/tests/unit/test_management_tool_applied_marker.py)
+- [backend/tests/unit/test_management_tool_credential_boundary.py](../../../../backend/tests/unit/test_management_tool_credential_boundary.py) — no secret/hash/ciphertext across the six credential-bearing families
+- [backend/tests/unit/test_resource_type_manifest.py](../../../../backend/tests/unit/test_resource_type_manifest.py) — 31 declared types and the two adopted submodules
+- [backend/tests/unit/test_assistant_seeder.py](../../../../backend/tests/unit/test_assistant_seeder.py) — digest refresh, mirror/binding growth, re-run no-op
+- [backend/tests/unit/test_assistant_knowledge.py](../../../../backend/tests/unit/test_assistant_knowledge.py) — new family-group entries; corpus stays tenant-free
+- [backend/tests/integration/test_management_tool_full_field_parity.py](../../../../backend/tests/integration/test_management_tool_full_field_parity.py) — per-family lifecycle, parent scoping, quota refusal, credential boundary on write results
+- [backend/tests/integration/test_management_toolset_end_to_end.py](../../../../backend/tests/integration/test_management_toolset_end_to_end.py) — fail-closed dispatch (read-only write, unknown verb/resource, permission revoked mid-flight)
+- [backend/tests/integration/test_assistant_meta_tools.py](../../../../backend/tests/integration/test_assistant_meta_tools.py) — `invoke_management_tool` plus the catalogue keyword filter
+- [backend/tests/integration/test_notification_api.py](../../../../backend/tests/integration/test_notification_api.py) — channel/group write path reused by dispatch, secret-property handling
+- [backend/tests/test_default_tenant_roles.py](../../../../backend/tests/test_default_tenant_roles.py) — preset top-up, second sweep no-op, preset-vs-manifest validation
+- [backend/tests/test_agent_client.py](../../../../backend/tests/test_agent_client.py) — `agent::clients` read/manage split on list/create/update/status
+- [backend/tests/api/v1/test_api_keys_api.py](../../../../backend/tests/api/v1/test_api_keys_api.py) — every API-key operation stays `manage`, reads included
+- [backend/tests/test_system_config_api.py](../../../../backend/tests/test_system_config_api.py) — `tenant::identity_providers` guards and the anonymous discovery-probe bypass
+- [frontend/src/__tests__/ResourceTypeManifestMirror.test.ts](../../../../frontend/src/__tests__/ResourceTypeManifestMirror.test.ts)
+- [e2e/tests/control-center-assistant-tool-coverage.spec.ts](../../../../e2e/tests/control-center-assistant-tool-coverage.spec.ts) — mocked preview → approve → visible channel, plus the real-backend MCP suite (inventory breadth with no delete verb, read-only answers, idempotent channel write with no secret, API-key create/revoke boundary, in-band refusals, role-less fail-closed)
+- [e2e/tests/control-center-chatbot.real-backend.spec.ts](../../../../e2e/tests/control-center-chatbot.real-backend.spec.ts) — resolved catalogue includes at least one new-family tool (no stale projection)
+
 ---
 
 ## Critical Scenarios
@@ -185,6 +231,20 @@ workflows (unchanged).
 - WHEN a user lacks `manage` on a family or `integration::control_center` visibility THEN the tool call is denied with a clear structured 403 / the tools are absent at `/resolve`, and nothing is persisted.
 - WHEN the registry, seeder entries and routing map are inspected THEN no delete verb exists for any family.
 
+### Expanded families (integrations / system / tenant admin)
+- WHEN the registry is enumerated THEN exactly 28 families exist, read-only families register only `list`/`get`, and the ten pre-existing families keep byte-identical names, ids and parity pairs.
+- WHEN a revoke is invoked on an active key, client or pending invitation THEN the state transitions and is reported; a repeat call succeeds with no second change and no row is ever deleted.
+- WHEN a child write references an unknown or foreign-tenant parent THEN the structured `reference_not_found` 404 returns with no child row and no applied marker.
+- WHEN a write supplies an undeclared field THEN a structured 400 names the accepted set and nothing is written.
+- WHEN a write-shaped request targets a read-only family THEN it fails closed before authorization and no mutation path is reachable.
+- WHEN a user lacking a dashboard domain permission asks for metrics THEN that card reads "permission denied" instead of failing the answer.
+- WHEN an identity provider write carries an invalid discovery document THEN nothing is committed; a valid write reloads the affected slot without a restart.
+- WHEN a session declares per-identity credentials while set to passthrough THEN the write is refused with the REST wording; a connection-test failure never blocks the write.
+- WHEN an invitation/member write exceeds the users quota THEN the structured tier/limit/usage refusal returns and nothing is written.
+- WHEN any new family's result is inspected THEN no secret, token, hash or ciphertext appears; omission on update leaves the stored credential intact.
+- WHEN a request is delete-shaped or aims at the platform console THEN it is declined in-band (`deletion_not_supported` / `out_of_scope`) with no write.
+- WHEN `list_management_tools` is called with a family keyword THEN only matching tools and their permissions return; without a keyword the full catalogue returns.
+
 Entry, session, approval and liveness scenarios are on the
 [hub page](control-center-assistant-test-plan.md#critical-scenarios).
 
@@ -204,6 +264,11 @@ Entry, session, approval and liveness scenarios are on the
 | Zero-binding skill produced silently by the assistant | Non-fatal warning in the write result + "No tools bound" UI state |
 | Typed schema drift between the tool registry and the REST validators | Frozen parity map + registry schema-size and enum-mirroring assertions |
 | Credential echo through a validation error or read serializer | Credential-non-echo assertions in field-parity and end-to-end management tests |
+| Seeded-tool growth (10 → 28 families, ~110 rows/tenant) with per-tenant mirroring | Family-count assertions derived from the registry + per-tenant mirror/binding growth and double-seed idempotency |
+| Public IdP discovery probe regression after adopting `tenant::identity_providers` | Anonymous login-page probe test (masked list, no permission dependency) alongside the authenticated 403 checks |
+| Quota gate skipped on the dispatch path (invitation/member writes) | Structured quota refusal on the tool path with nothing written |
+| Wildcard coverage gaps for the new submodules (`integration::*`, `system::*`, `tenant::*`, bare `agent`, `*::*`) | Manifest/group-membership tests + preset top-up test proving existing system-admins gain access |
+| Read-only family reachable through a hand-crafted tool name | Fail-closed 404 before authorization, asserted at dispatch |
 
 Conversation-side risks (approval durability, watchdog, topology) are on the
 [hub page](control-center-assistant-test-plan.md#edge-cases--risks).
@@ -218,6 +283,8 @@ Conversation-side risks (approval durability, watchdog, topology) are on the
 - An external MCP client using the user's credentials is bound to the same security layer as the in-app assistant.
 - The Control Center MCP entity is system-managed, sessionless and permission-gated.
 - No sensitive data (identity tokens, DB credentials, decrypted credentials) crosses any boundary or appears in results/logs.
+- Across all 28 families the assistant reaches create/read/update parity with the web UI with nothing silently dropped, and read-only families are never writable; deletion is never exposed (deactivate/revoke is stated as such).
+- Platform-console operations are declined in plain language even for platform-permitted users; every action runs as the signed-in user within that user's tenant.
 
 Conversation-side acceptance criteria are on the
 [hub page](control-center-assistant-test-plan.md#acceptance-criteria).
@@ -232,6 +299,9 @@ Conversation-side acceptance criteria are on the
 | Frontend (Vitest) | skill binding surfaces, MCP Hub `cc` row, resource-type manifest mirror | Full run 1837 passed / 0 failed (1855 collected, 18 skipped) |
 | E2E (Playwright) | `control-center-chatbot-mcp.spec.ts` (1), `control-center-chatbot-agent-type-update.spec.ts` (mocked agent-type-update journey) | Passing; MCP variant skips honestly under the multi-tenancy signed-header gap |
 | Live verification | `scripts/fix-20261101-000319-live.cjs`, `fix-20261101-223511-live.cjs`, `fix-20261102-062047-probe.cjs` | LIVE-VERIFICATION-PASSED / LIVE-PROBE-PASSED |
+| Backend (pytest, expand-cc-assistant-tool-coverage) | `test_management_mcp_tools`, `test_management_tool_permission_parity`, `test_management_payload_validator`, `test_management_tool_idempotency`, `test_management_tool_applied_marker`, `test_management_tool_credential_boundary`, `test_resource_type_manifest`, `test_cc_naming`, `test_assistant_seeder`, `test_assistant_knowledge`, `test_default_tenant_roles`, `test_agent_client`, `test_system_config_api` | Green per change log (28 families / 101 management tools / 105 `cc` entries; 31-type manifest) |
+| Frontend (Vitest, expand-cc-assistant-tool-coverage) | `ResourceTypeManifestMirror.test.ts` | Green |
+| E2E (Playwright, expand-cc-assistant-tool-coverage) | `control-center-assistant-tool-coverage.spec.ts` (mocked journey + real-backend MCP suite), `control-center-chatbot.real-backend.spec.ts` catalogue assertion | Green against the live dev stack (admin dev account) |
 
 Conversation-surface suites are reported on the
 [hub page](control-center-assistant-test-plan.md#execution-results-as-shipped).
@@ -255,3 +325,4 @@ Conversation-surface suites are reported on the
 | control-center-chatbot | OAuth-authenticated management MCP toolset (`cc____`), exact REST permission parity, skill/role/agent-type bindings, `cc` MCP entity invariants (system-managed, sessionless, permission-gated), inherent skills, sensitive-data boundary | 2026-11-02 |
 | cc-assistant-management-tool-coverage | Full UI field parity across all nine management families, typed per-family tool schemas, structured self-correctable validation errors, positive/negative permission parity, additive-merge bindings, no-delete invariant, credential-non-echo read parity, and the mocked assistant agent-type-update journey (`control-center-chatbot-agent-type-update.spec.ts`) | 2026-11 |
 | decision-tool management tools | Tenth management family: `create/update/list/get_decision_tool` with `system::decision_tools` parity, decision-model discovery through `list_decision_tools.enabled_models`, decision-tool knowledge corpus + seeder guidance (when a decision tool is cheaper/typed vs a normal LLM), and `decision____<name>` skill bindings | 2026-12 |
+| expand-cc-assistant-tool-coverage | Coverage 10 → 28 families (101 management tools, 105 `cc` entries): integrations (notifications, MCP sessions/tools, agent clients, API keys), system (user roles/policies, system configuration, dashboard/history observation, decision providers/availability) and tenant admin (settings, members, invitations, tenant identity providers); typed field declarations, parent-scoped resolution, three `revoke_*` surfaces with no delete, credential boundary, quota refusal, IdP reload, side effects re-wired on dispatch, `list_management_tools` keyword filter, 31-type manifest + frontend mirror, preset-role top-up, seeder digest refresh, in-band `deletion_not_supported` / `out_of_scope` refusals | 2026-12 |

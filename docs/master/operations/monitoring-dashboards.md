@@ -153,3 +153,17 @@ Single-pane view of identity provider connectivity. Include: per-provider reacha
 
 ### Super Admin & Auth Pipeline
 Authentication decision overview. Include: auth pipeline tier distribution (stacked bar: super_admin, oidc_user, oidc_agent, public), super admin login success/failure rate as a time series, OIDC JWT validation failure rate by reason, and auth pipeline p99 latency per tier.
+
+**Platform Email and Account Lifecycle** panel group:
+
+- **Integration State** — the derived four-state indicator as a red/green stat, with the last test-send outcome beside it. Never plot a stored status field; the value is derived per read.
+- **Registration Open/Closed** — `platform_email.registration_available` as a status timeline annotated with the transition that closed it; the gate matters more than the send rate.
+- **Attempts by Consumer and Outcome** — `platform_email.attempt_total` split by consumer (`registration_verification`, `password_reset`, `password_changed`, `test_send`) and outcome (`delivered`, `failed`, `unavailable`).
+- **Delivery Failure Ratio and Last-Success Age** — `failed / (delivered + failed)` with the last-success age line; a growing age while enabled and attempts exist is the earliest honest sign of regression.
+- **Verification Funnel** — issued → consumed → refused, with refusal reasons (`expired`, `used`, `superseded`, `unknown`, `already_verified`) and the 24-hour completion rate. Refusal reasons distinguish stale links from scanner prefetch.
+- **Throttle Rate** — resend throttle hits; also a proxy for unverified users retrying to reach the gate.
+- **Unverified Sign-In Refusals** — `sign_in_refused_total{reason="email_not_verified"}`; a spike after rollout or after registration reopens is expected.
+- **Successful Platform Sign-Ins vs Baseline** — platform-issued account sign-ins overlaid on the pre-rollout baseline; a step drop after deploy points at the gate or a missed backfill.
+- **Platform Account Lifecycle** — request → redeem funnel for password reset, outcome split for reset and change, redemption success ratio, throttle rate by scope, and credential-generation rejections overlaid on reset/change volume.
+
+Aggregate only: no per-address, per-account or per-request panel, and no "which addresses failed" view. Drill into the platform delivery record for a named support case. These series are log-derived until counters ship — see [monitoring-metrics.md](monitoring-metrics.md) and [logging-platform.md](logging-platform.md).

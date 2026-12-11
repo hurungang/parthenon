@@ -204,6 +204,25 @@ async def test_aggregate_snapshot_counts_with_data(db_session):
 
 
 @pytest.mark.asyncio
+async def test_mcp_metric_excludes_system_managed_entities(db_session):
+    """Only user-managed MCP servers count — built-ins never inflate the card."""
+    user = await _seed_platform_user(db_session)
+    db_session.add_all([
+        McpServer(name="User MCP", slug="user-mcp", base_url="http://localhost", status=McpServerStatus.active),
+        McpServer(name="Control Center", slug="cc", base_url="http://localhost", status=McpServerStatus.active),
+        McpServer(name="System", slug="system", base_url="http://localhost", status=McpServerStatus.active),
+        McpServer(name="Decision", slug="decision", base_url="http://localhost", status=McpServerStatus.active),
+    ])
+    await db_session.flush()
+
+    async with _grant_all_permissions():
+        service = DashboardMetricsService(db_session, _claims_for_sub(user.sub))
+        summary = await service.aggregate_metrics(TWO_DAYS_AGO, NOW)
+
+    assert summary.snapshot_counts.mcp_servers == 1
+
+
+@pytest.mark.asyncio
 async def test_aggregate_time_sensitive_counts(db_session):
     """Time-filtered queries should filter by date range correctly."""
     user = await _seed_platform_user(db_session)

@@ -80,7 +80,8 @@ test.describe('Permission Error Handling', () => {
     test(`${pageConfig.name} page shows structured permission error`, async ({ page }) => {
       // Navigate to the page
       await page.goto(pageConfig.path)
-      await page.waitForLoadState('networkidle')
+      await page.waitForLoadState('load')
+      await expect(page.locator('#root > *').first()).toBeVisible()
 
       // Check for PermissionDeniedAlert component
       const alert = page.locator('[role="alert"]').first()
@@ -105,11 +106,13 @@ test.describe('Permission Error Handling', () => {
   test.skip('Tags page (in permissions tab) shows structured permission error', async ({ page }) => {
     // TODO: Tags tab doesn't show permission errors consistently - needs frontend investigation
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Click on Tags tab
     await page.click('text=Tags')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Check for permission error
     const alert = page.locator('[role="alert"]').first()
@@ -127,11 +130,13 @@ test.describe('Permission Error Handling', () => {
   test.skip('Roles page (in permissions tab) shows structured permission error', async ({ page }) => {
     // TODO: Roles tab shows wrong resource type (agent instead of role) - needs frontend investigation
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Click on Roles tab
     await page.click('text=Roles')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Check for permission error
     const alert = page.locator('[role="alert"]').first()
@@ -149,11 +154,13 @@ test.describe('Permission Error Handling', () => {
   test.skip('Groups page (in permissions tab) shows structured permission error', async ({ page }) => {
     // TODO: Groups tab doesn't show permission errors consistently - needs frontend investigation
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Click on Groups tab
     await page.click('text=Groups')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Check for permission error
     const alert = page.locator('[role="alert"]').first()
@@ -170,11 +177,13 @@ test.describe('Permission Error Handling', () => {
 
   test('Users page (in permissions tab) shows structured permission error', async ({ page }) => {
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Click on Users tab
     await page.click('text=Users')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Check for permission error
     const alert = page.locator('[role="alert"]').first()
@@ -194,21 +203,24 @@ test.describe('Permission Error Handling', () => {
     // Skipping for now as it requires complex multi-user authentication
     // First, login as admin to access the page
     await page.goto('/login')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
     
     // Logout testuser
     const userMenuButton = page.locator('[aria-label="user menu"]')
     if (await userMenuButton.isVisible()) {
       await userMenuButton.click()
       await page.click('text=Logout')
-      await page.waitForLoadState('networkidle')
+      await page.waitForLoadState('load')
+      await expect(page.locator('#root > *').first()).toBeVisible()
     }
 
     // Login as admin (assuming adminuser has some permissions but not manage agent)
     await loginViaUI(page, 'adminuser', 'adminuser')
     
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Try to create a new agent (assuming user doesn't have manage permission)
     const createButton = page.locator('button:has-text("Create Agent")')
@@ -240,7 +252,8 @@ test.describe('Permission Error Handling', () => {
   test('Access Requests page is accessible without permissions', async ({ page }) => {
     // Access Requests page should be accessible to all users
     await page.goto('/permissions/access-requests')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Should NOT show permission error
     const errorAlert = page.locator('[role="alert"]')
@@ -260,7 +273,8 @@ test.describe('Permission Error Handling', () => {
   test('Request Access link navigation works', async ({ page }) => {
     // Go to any restricted page
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Wait for error alert
     const alert = page.locator('[role="alert"]').first()
@@ -269,7 +283,8 @@ test.describe('Permission Error Handling', () => {
     // Click Request Access button
     const requestAccessBtn = alert.locator('a[href="/permissions/access-requests"]')
     await requestAccessBtn.click()
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Should navigate to access requests page
     expect(page.url()).toContain('/permissions/access-requests')

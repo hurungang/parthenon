@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
@@ -75,12 +75,21 @@ from app.db.models.command_prompt import CommandPrompt  # noqa: E402
 from app.db.models.conversations import ConversationSession  # noqa: E402
 from app.db.models.conversation_turn_resume import ConversationTurnResume  # noqa: E402
 from app.db.models.decision_model_availability import DecisionModelAvailability  # noqa: E402
+from app.db.models.email_verification_request import (  # noqa: E402
+    EmailVerificationRequest,
+    EmailVerificationRequestSource,
+)
 from app.db.models.group import Group  # noqa: E402
 from app.db.models.guardrail_threshold_event import GuardrailThresholdEvent  # noqa: E402
 from app.db.models.identity import Identity, Role  # noqa: E402
 from app.db.models.identity_provider_config import IdentityProviderConfig  # noqa: E402
 from app.db.models.identity_provider_config_audit import IdentityProviderConfigAudit  # noqa: E402
 from app.db.models.intervene import InterveneRequest  # noqa: E402
+from app.db.models.key_rotation_run import (  # noqa: E402
+    KeyRotationRun,
+    KeyRotationScope,
+    KeyRotationStatus,
+)
 from app.db.models.llm_mocking import LLMMockRecording, MockInteractionKind  # noqa: E402
 from app.db.models.mcp_hub import McpServer, McpTool  # noqa: E402
 from app.db.models.model_availability import ModelAvailability  # noqa: E402
@@ -131,6 +140,11 @@ from app.db.models.tenant_audit_event import (  # noqa: E402
     TenantAuditEvent,
     TenantAuditEventType,
 )
+from app.db.models.tenant_data_key import (  # noqa: E402
+    TenantDataKey,
+    TenantDataKeyScope,
+    TenantDataKeyStatus,
+)
 from app.db.models.tenant_invitation import TenantInvitation  # noqa: E402
 from app.db.models.tenant_license import LicenseTier, TenantLicense  # noqa: E402
 from app.db.models.tenant_membership import TenantUserMembership  # noqa: E402
@@ -140,7 +154,11 @@ from app.db.models.termination_request import TerminationRequest  # noqa: E402
 from app.db.models.tool_calls import RuntimeToolCall  # noqa: E402
 from app.db.models.token_health import TokenHealthCheck  # noqa: E402
 from app.db.session import Base  # noqa: E402
-from app.db.tenant_scoping import apply_tenant_scope, register_tenant_scope_listener  # noqa: E402
+from app.db.tenant_scoping import (  # noqa: E402
+    apply_tenant_scope,
+    execute_unscoped,
+    register_tenant_scope_listener,
+)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -189,6 +207,39 @@ TENANT_AGNOSTIC_REGISTRY: dict[str, str] = {
     "command_prompts": (
         "platform-level reference data — seeded command prompt templates "
         "(e.g. the optimize-and-verify mission); not tenant business rows"
+    ),
+    "platform_email_integrations": (
+        "platform-scoped, tenant-less singleton integration (platform-email-"
+        "integration): lifecycle mail happens before a workspace exists or "
+        "while an account spans workspaces; never filtered or adopted by tenant"
+    ),
+    "platform_email_integration_properties": (
+        "join/child table — inherits platform scope via platform_email_"
+        "integrations (integration_id); protected under the platform secret "
+        "scope, never reachable through any tenant-scoped read path"
+    ),
+    "platform_email_deliveries": (
+        "platform-scoped, tenant-less delivery evidence: metadata-only record "
+        "of one platform email attempt, answerable by address across the whole "
+        "deployment; deliberately not the tenant NotificationLog"
+    ),
+    # NOTE: ``email_verification_requests`` is NOT here: it now carries an
+    # OPTIONAL workspace reference (tenant_id) as signage/context and is
+    # registered in PLATFORM_SCOPE_MODELS below.
+    "password_reset_requests": (
+        "platform-ACCOUNT-scoped, tenant-less password reset requests "
+        "(app/db/models/password_reset_request.py): account recovery happens "
+        "before/independently of any workspace context — the request belongs "
+        "to a PlatformUser, carries no tenant reference, and resolves to at "
+        "most one row via its unique keyed token_reference digest. Tenant "
+        "membership is looked up at REDEMPTION time (and re-minted then), so "
+        "no statement over this table is ever scoped or filtered by tenant; "
+        "the platform password-lifecycle service owns every read/write"
+    ),
+    "license_tier_defaults": (
+        "platform-level reference data — editable per-commercial-tier default "
+        "quotas (free/team/enterprise) shared by every tenant; a tenant's "
+        "explicit TenantLicense overrides, it carries no tenant_id itself"
     ),
     # ── Join/child tables — inherit scope via their tenant-scoped parents ────
     "agent_instance_certificates": "join/child table — inherits scope via agent_types (agent_type_id)",
@@ -239,6 +290,56 @@ TENANT_AGNOSTIC_REGISTRY: dict[str, str] = {
 }
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+# PLATFORM_SCOPE_MODELS — documented NULL-tenant platform-scope exception
+#
+# These models ARE tenant-scoped (they carry a direct ``tenant_id`` column and
+# are therefore bound by the ``do_orm_execute`` choke point), but the column is
+# deliberately NULLABLE: a ``tenant_id IS NULL`` row is a *platform-scope* row,
+# not a tenant's row.  Verified against the models and their only consumers
+# (app/core/key_management.py, app/services/security/rotation_service.py):
+#
+#   * ``tenant_data_keys`` — one wrapped data key per tenant, PLUS the
+#     platform-scope key that protects rows carrying no tenant assignment
+#     (pre-adoption / tenancy-disabled data).
+#   * ``key_rotation_runs`` — one run per tenant, PLUS the platform-wide
+#     external-KEK re-wrap run (``scope='platform_key'``, no tenant).
+#
+# Contract enforced by TestPlatformScopeRows (a platform-scope row is
+# legitimate, so the model is never exempted from the sweep):
+#
+#   1. a tenant-scoped SELECT/get() must NEVER return a platform-scope row
+#      (``tenant_id == <scope>`` excludes NULL — platform key material and
+#      operator run history are not a tenant's business rows);
+#   2. the platform/operator path reaches it explicitly through
+#      ``execute_unscoped`` + an explicit ``tenant_id IS NULL`` predicate —
+#      exactly how the key store and rotation service query platform scope.
+# ══════════════════════════════════════════════════════════════════════════════
+
+PLATFORM_SCOPE_MODELS: dict[type, str] = {
+    TenantDataKey: (
+        "tenant-scoped with a NULL-tenant platform scope: tenant rows are "
+        "row-scoped by tenant_id; the single platform-scope key (tenant_id "
+        "NULL, scope='platform') protects tenant-less data and is reachable "
+        "only through execute_unscoped + tenant_id IS NULL (key store)"
+    ),
+    KeyRotationRun: (
+        "tenant-scoped with a NULL-tenant platform scope: tenant runs are "
+        "row-scoped by tenant_id; the platform-wide KEK re-wrap run "
+        "(tenant_id NULL, scope='platform_key') is operator/platform "
+        "evidence, reachable only through execute_unscoped + tenant_id IS NULL"
+    ),
+    EmailVerificationRequest: (
+        "tenant-scoped with a NULL-tenant platform scope: the request is "
+        "platform-account-scoped and its tenant_id only NAMES the workspace it "
+        "was issued for (signage/context, never proof). tenant_id IS NULL is a "
+        "legitimate pre-change / workspace-less request, and every read "
+        "resolves the request by keyed token digest or by platform_user_id "
+        "through execute_unscoped — never by the session's tenant scope"
+    ),
+}
+
+
 def _scoped_model_classes() -> list[type]:
     """Every non-inherited mapped class carrying a direct tenant_id column."""
     classes = set()
@@ -261,6 +362,12 @@ SCOPED_MODEL_CLASSES = _scoped_model_classes()
 # parent rows exist in the same tenant context.  Seeding always runs on an
 # UNSCOPED session with an explicit tenant_id.
 # ══════════════════════════════════════════════════════════════════════════════
+
+
+def _now_plus_day() -> datetime:
+    """A valid verification expiry for sweep seeding (24 hours out)."""
+    return datetime.now(timezone.utc) + timedelta(hours=24)
+
 
 _OWN_KWARGS = {
     # ── Independent roots (no required FK parents) ───────────────────────────
@@ -369,6 +476,18 @@ _OWN_KWARGS = {
         "interaction_kind": MockInteractionKind.agent_loop,
     },
     DecisionModelAvailability: lambda t, s: {"model_name": f"dmodel-{s}"},
+    # ── Secret-key management models (tenant rows; see PLATFORM_SCOPE_MODELS) ─
+    TenantDataKey: lambda t, s: {
+        "scope": TenantDataKeyScope.tenant,
+        "status": TenantDataKeyStatus.active,
+        "key_version": 1,
+        "external_key_generation": f"kek-{s}",
+        "wrapped_key_material": f"wrapped-{s}",
+    },
+    KeyRotationRun: lambda t, s: {
+        "scope": KeyRotationScope.tenant_data_key,
+        "status": KeyRotationStatus.queued,
+    },
     # ── Models with required FK parents (own scalars only) ──────────────────
     PlatformUser: lambda t, s: {
         "sub": f"sub-{s}",
@@ -452,6 +571,36 @@ _OWN_KWARGS = {
         "permission_evaluation_outcome": "allowed",
         "request_status": "accepted",
     },
+    EmailVerificationRequest: lambda t, s: {
+        "email": f"verify-{s}@example.test",
+        "token_digest": f"digest-{s}",
+        "request_source": EmailVerificationRequestSource.registration,
+        "expires_at": _now_plus_day(),
+    },
+}
+
+
+#: Own scalar kwargs for the PLATFORM-scope (``tenant_id IS NULL``) row of
+#: every PLATFORM_SCOPE_MODELS entry — the platform-shaped sibling of
+#: ``_OWN_KWARGS`` (scope enum flips to the platform member).
+_PLATFORM_SCOPE_OWN_KWARGS = {
+    TenantDataKey: lambda s: {
+        "scope": TenantDataKeyScope.platform,
+        "status": TenantDataKeyStatus.active,
+        "key_version": 1,
+        "external_key_generation": f"kek-p-{s}",
+        "wrapped_key_material": f"wrapped-p-{s}",
+    },
+    KeyRotationRun: lambda s: {
+        "scope": KeyRotationScope.platform_key,
+        "status": KeyRotationStatus.queued,
+    },
+    EmailVerificationRequest: lambda s: {
+        "email": f"verify-{s}@example.test",
+        "token_digest": f"digest-{s}",
+        "request_source": EmailVerificationRequestSource.registration,
+        "expires_at": _now_plus_day(),
+    },
 }
 
 
@@ -464,6 +613,8 @@ async def _parent_fks(db, ctx, cls, tenant_id, suffix) -> dict:
 
     if cls is TenantUserMembership:
         return {"user_id": (await parent(PlatformUser)).id}
+    if cls is EmailVerificationRequest:
+        return {"platform_user_id": (await parent(PlatformUser)).id}
     if cls is AccessRequestBatch:
         return {"user_id": (await parent(PlatformUser)).id}
     if cls is AccessRequest:
@@ -675,6 +826,21 @@ class TestRegistryCompleteness:
         empty = [k for k, v in TENANT_AGNOSTIC_REGISTRY.items() if not v.strip()]
         assert not empty, f"registry entries missing a strategy note: {empty}"
 
+    def test_platform_scope_models_are_scoped_with_nullable_tenant_id(self):
+        """PLATFORM_SCOPE_MODELS is the documented NULL-tenant exception —
+        each entry must really be a tenant-scoped model with a NULLABLE
+        tenant_id (otherwise it belongs in TENANT_AGNOSTIC_REGISTRY)."""
+        for cls, strategy in PLATFORM_SCOPE_MODELS.items():
+            assert strategy.strip(), f"{cls.__name__}: missing strategy note"
+            assert cls in SCOPED_MODEL_CLASSES, (
+                f"{cls.__name__}: registered as a platform-scope tenant model "
+                "but is not a tenant-scoped model"
+            )
+            assert cls.__table__.c["tenant_id"].nullable, (
+                f"{cls.__name__}: registered as platform-scope but its "
+                "tenant_id is NOT NULL"
+            )
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Test 2 — Parametrized scoped sweep over EVERY tenant_id-bearing model
@@ -722,6 +888,81 @@ class TestScopedSweep:
             assert foreign is None, (
                 f"{model_cls.__name__}: scoped get() of another tenant's row id "
                 "returned a row (no 404 semantics)"
+            )
+
+
+class TestPlatformScopeRows:
+    """PLATFORM_SCOPE_MODELS: a NULL-tenant row is legitimate but never
+    tenant-visible; the platform/operator path reaches it via
+    ``execute_unscoped`` + an explicit ``tenant_id IS NULL`` predicate."""
+
+    @pytest.mark.parametrize(
+        "model_cls",
+        list(PLATFORM_SCOPE_MODELS),
+        ids=[c.__name__ for c in PLATFORM_SCOPE_MODELS],
+    )
+    async def test_null_tenant_platform_row_is_not_tenant_visible(
+        self, sweep_engine, model_cls
+    ):
+        SessionLocal = async_sessionmaker(
+            bind=sweep_engine, class_=AsyncSession, expire_on_commit=False
+        )
+        async with SessionLocal() as db:
+            tenant_a = Tenant(name="Platform A", slug="platform-a")
+            tenant_b = Tenant(name="Platform B", slug="platform-b")
+            db.add_all([tenant_a, tenant_b])
+            await db.flush()
+            row_a = await _ensure(db, {}, model_cls, tenant_a.id, "pa")
+            row_b = await _ensure(db, {}, model_cls, tenant_b.id, "pb")
+            platform_kwargs = dict(_PLATFORM_SCOPE_OWN_KWARGS[model_cls]("p"))
+            # Required FK parents for the platform-scope row too (a parent that
+            # is itself unscoped — e.g. PlatformUser — is created as-is).
+            platform_kwargs.update(
+                await _parent_fks(db, {}, model_cls, None, "p")
+            )
+            platform_row = model_cls(tenant_id=None, **platform_kwargs)
+            db.add(platform_row)
+            await db.flush()
+            ids = {
+                "a": row_a.id,
+                "b": row_b.id,
+                "platform": platform_row.id,
+                "tenant_a": tenant_a.id,
+            }
+            await db.commit()
+
+        async with SessionLocal() as unscoped:
+            assert (
+                await unscoped.get(model_cls, ids["platform"]) is not None
+            ), f"seed failed: platform-scope {model_cls.__name__} row missing"
+
+        async with SessionLocal() as scoped:
+            apply_tenant_scope(scoped, ids["tenant_a"])
+
+            rows = (await scoped.execute(select(model_cls))).scalars().all()
+            ids_seen = {r.id for r in rows}
+            assert ids_seen == {ids["a"]}, (
+                f"{model_cls.__name__}: tenant-scoped select must return ONLY "
+                f"tenant A's row (platform-scope NULL rows are not a tenant's "
+                f"business rows); got {sorted(str(i) for i in ids_seen)}"
+            )
+            assert (
+                await scoped.get(model_cls, ids["platform"]) is None
+            ), (
+                f"{model_cls.__name__}: tenant-scoped get() resolved a "
+                "platform-scope (tenant_id IS NULL) row — no 404 semantics"
+            )
+
+            # Documented platform/operator escape hatch (key store / rotation
+            # service): execute_unscoped + an explicit NULL-tenant predicate.
+            platform_rows = (
+                await execute_unscoped(
+                    scoped, select(model_cls).where(model_cls.tenant_id.is_(None))
+                )
+            ).scalars().all()
+            assert [r.id for r in platform_rows] == [ids["platform"]], (
+                f"{model_cls.__name__}: execute_unscoped platform-scope query "
+                "must resolve exactly the platform row"
             )
 
 

@@ -86,13 +86,14 @@ test.describe('Agent Clients - Mocked Management', () => {
     const errors: string[] = []
     page.on('pageerror', (err) => errors.push(err.message))
     await page.goto('/clients')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
     expect(errors.filter((e) => !e.includes('ResizeObserver'))).toHaveLength(0)
   })
 
   test('lists clients with agent type and credential type', async ({ page }) => {
     await page.goto('/clients')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await expect(page.getByText('Acme Support Bot')).toBeVisible()
     await expect(page.getByRole('cell', { name: 'Support Bot', exact: true })).toBeVisible()
     await expect(page.getByText('publishable', { exact: true })).toBeVisible()
@@ -100,14 +101,16 @@ test.describe('Agent Clients - Mocked Management', () => {
 
   test('shows the publishable soft warning in the create dialog', async ({ page }) => {
     await page.goto('/clients')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.getByRole('button', { name: /New Client|agentClients\.new/ })).toBeVisible()
     await page.getByRole('button', { name: /New Client|agentClients\.new/ }).click()
     await expect(page.getByText(/exposes this agent type|publishableWarning/)).toBeVisible()
   })
 
   test('creates a client and shows the credential once', async ({ page }) => {
     await page.goto('/clients')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.getByRole('button', { name: /New Client|agentClients\.new/ })).toBeVisible()
     await page.getByRole('button', { name: /New Client|agentClients\.new/ }).click()
     await page.getByLabel(/Client name|agentClients\.name/).fill('Nimbus')
     // Searchable agent-type dropdown.

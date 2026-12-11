@@ -190,26 +190,28 @@ test.describe('API Key Management - Mocked Admin CRUD', () => {
     page.on('pageerror', (err) => errors.push(err.message))
 
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.getByRole('heading', { name: 'API Key Management' })).toBeVisible()
 
     expect(errors.filter(e => !e.includes('ResizeObserver'))).toHaveLength(0)
   })
 
   test('does not redirect to login', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.getByRole('heading', { name: 'API Key Management' })).toBeVisible()
     expect(page.url()).not.toContain('/login')
   })
 
   test('displays page title', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await expect(page.getByRole('heading', { name: 'API Key Management' })).toBeVisible()
   })
 
   test('displays API key list with key names', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByRole('cell', { name: 'Production Agent Key' })).toBeVisible()
     await expect(page.getByRole('cell', { name: 'Staging Viewer Key' })).toBeVisible()
@@ -217,7 +219,7 @@ test.describe('API Key Management - Mocked Admin CRUD', () => {
 
   test('displays bound identity and role names', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByRole('cell', { name: 'Agent Alpha', exact: true })).toBeVisible()
     await expect(page.getByRole('cell', { name: 'Agent Beta', exact: true })).toBeVisible()
@@ -227,7 +229,7 @@ test.describe('API Key Management - Mocked Admin CRUD', () => {
 
   test('displays status chips', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Active chip for active key
     await expect(page.getByText('Active', { exact: true })).toBeVisible()
@@ -237,7 +239,7 @@ test.describe('API Key Management - Mocked Admin CRUD', () => {
 
   test('shows key prefix hints', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Key prefix hints visible
     await expect(page.getByText('phn_sk_...').first()).toBeVisible()
@@ -245,21 +247,21 @@ test.describe('API Key Management - Mocked Admin CRUD', () => {
 
   test('displays info banner', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByRole('alert').filter({ hasText: 'API keys allow external AI agents' })).toBeVisible()
   })
 
   test('shows Create API Key button', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByRole('button', { name: 'Create API Key' })).toBeVisible()
   })
 
   test('has status filter dropdown', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Status filter is a MUI Select labelled "Status", defaulting to All Statuses
     const statusFilter = labelledSelect(page, 'Status')
@@ -278,7 +280,8 @@ test.describe('API Key Management - Create Key Flow', () => {
 
   test('opens create dialog when clicking Create button', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.getByRole('button', { name: 'Create API Key' })).toBeVisible()
 
     await page.getByRole('button', { name: 'Create API Key' }).click()
 
@@ -290,7 +293,7 @@ test.describe('API Key Management - Create Key Flow', () => {
 
   test('create dialog has name, identity, and role fields', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const dialog = await openCreateDialog(page)
 
@@ -304,7 +307,7 @@ test.describe('API Key Management - Create Key Flow', () => {
 
   test('create dialog shows scoping info', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const dialog = await openCreateDialog(page)
 
@@ -313,7 +316,7 @@ test.describe('API Key Management - Create Key Flow', () => {
 
   test('can select identity and role then create', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const dialog = await submitCreateForm(page)
 
@@ -326,7 +329,7 @@ test.describe('API Key Management - Create Key Flow', () => {
 
   test('success step shows key summary info', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const dialog = await submitCreateForm(page)
 
@@ -339,7 +342,7 @@ test.describe('API Key Management - Create Key Flow', () => {
 
   test('create button disabled when form is empty', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const dialog = await openCreateDialog(page)
 
@@ -357,7 +360,7 @@ test.describe('API Key Management - Revoke Key Flow', () => {
 
   test('revoke button visible for active keys', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Find the row with "Production Agent Key" - it should have a revoke (block) icon
     const activeRow = page.getByRole('row', { name: /Production Agent Key/ })
@@ -371,10 +374,11 @@ test.describe('API Key Management - Revoke Key Flow', () => {
 
   test('revoke confirmation dialog appears', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Click revoke button on active key row
     const activeRow = page.getByRole('row', { name: /Production Agent Key/ })
+    await expect(activeRow.getByRole('button', { name: 'Revoke' })).toBeVisible()
     await activeRow.getByRole('button', { name: 'Revoke' }).click()
 
     // Dialog should appear
@@ -385,9 +389,10 @@ test.describe('API Key Management - Revoke Key Flow', () => {
 
   test('revoke dialog shows key name and warning', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const activeRow = page.getByRole('row', { name: /Production Agent Key/ })
+    await expect(activeRow.getByRole('button', { name: 'Revoke' })).toBeVisible()
     await activeRow.getByRole('button', { name: 'Revoke' }).click()
 
     const dialog = page.getByRole('dialog')
@@ -402,9 +407,10 @@ test.describe('API Key Management - Revoke Key Flow', () => {
 
   test('revoke dialog has cancel button', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const activeRow = page.getByRole('row', { name: /Production Agent Key/ })
+    await expect(activeRow.getByRole('button', { name: 'Revoke' })).toBeVisible()
     await activeRow.getByRole('button', { name: 'Revoke' }).click()
 
     await expect(
@@ -423,7 +429,8 @@ test.describe('API Key Management - Filtering', () => {
 
   test('status filter has all/active/revoked options', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(labelledSelect(page, 'Status')).toBeVisible()
 
     // Open the status filter select
     await labelledSelect(page, 'Status').click()
@@ -435,7 +442,7 @@ test.describe('API Key Management - Filtering', () => {
 
   test('has search text field', async ({ page }) => {
     await page.goto('/api-keys')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByPlaceholder('Search')).toBeVisible()
   })

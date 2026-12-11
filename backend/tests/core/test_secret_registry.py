@@ -37,9 +37,16 @@ NON_SECRET_CREDENTIAL_SHAPED_COLUMNS: frozenset[tuple[str, str]] = frozenset(
     {
         # Disclosure flag: is_secret governs API disclosure, not storage.
         ("channel_properties", "is_secret"),
+        ("platform_email_integration_properties", "is_secret"),
         # Session credential shape/declaration metadata (no secret values).
         ("mcp_sessions", "credential_config"),
         ("mcp_sessions", "credential_requirement"),
+        # Password-rotation metadata: a version counter and invalidation
+        # timestamps that accompany the hashed password, never credential
+        # material and never reversible.
+        ("platform_users", "credential_version"),
+        ("platform_users", "password_changed_at"),
+        ("platform_users", "credential_invalidated_at"),
     }
 )
 
@@ -104,7 +111,7 @@ class TestRegistryContents:
     def test_registry_has_expected_inventory(self) -> None:
         envelope = DEFAULT_SECRET_REGISTRY.envelope_locations()
         hashed = DEFAULT_SECRET_REGISTRY.hashed_locations()
-        assert len(envelope) == 10
+        assert len(envelope) == 11
         assert len(hashed) == 4
         assert len(envelope) + len(hashed) == len(SECRET_LOCATIONS)
 
@@ -224,6 +231,66 @@ class TestBuildSecretContext:
     def test_hashed_location_is_rejected(self) -> None:
         with pytest.raises(ValueError):
             build_secret_context("platform_users", "password_credential", "u1", None)
+
+
+class TestPlatformEmailLocation:
+    """The platform-scoped (tenant-less) integration credential location."""
+
+    def test_integration_property_is_a_platform_envelope_location(self) -> None:
+        location = DEFAULT_SECRET_REGISTRY.require(
+            "platform_email_integration_properties", "encrypted_value"
+        )
+        assert location.protection is SecretProtectionClass.envelope
+        assert location.scope_owner is SecretScopeOwner.platform
+        assert location.model == "PlatformEmailIntegrationProperty"
+        assert (
+            location.aad_location_key
+            == "platform_email_integration_properties.encrypted_value"
+        )
+
+    def test_integration_property_builds_a_null_tenant_context(self) -> None:
+        context = build_secret_context(
+            "platform_email_integration_properties",
+            "encrypted_value",
+            "property-1",
+            None,
+        )
+        # Platform scope token, no tenant id.
+        assert context.tenant_id is None
+        assert context.scope_token == "p"
+
+    def test_registry_has_no_duplicate_platform_locations(self) -> None:
+        keys = [
+            (location.table, location.column) for location in SECRET_LOCATIONS
+        ]
+        assert len(keys) == len(set(keys))
+        # Constructing the registry repeats the duplicate check and must not raise.
+        SecretRegistry(SECRET_LOCATIONS)
+
+    def test_only_the_property_value_is_envelope_protected(self) -> None:
+        table = Base.metadata.tables["platform_email_integration_properties"]
+        envelope_columns = {
+            location.column
+            for location in DEFAULT_SECRET_REGISTRY.all()
+            if location.table == "platform_email_integration_properties"
+        }
+        assert envelope_columns == {"encrypted_value"}
+        assert "is_secret" in table.columns  # disclosure flag, not secret material
+
+    def test_verification_digest_is_not_envelope_protected(self) -> None:
+        """A verification token digest is one-way hashed; it must never be
+        decryptable.  The registry either omits it or classes it ``hashed``."""
+        digest_location = DEFAULT_SECRET_REGISTRY.get(
+            "email_verification_requests", "token_digest"
+        )
+        if digest_location is not None:
+            assert digest_location.protection is SecretProtectionClass.hashed
+        # Whatever the registry records, the digest column is not envelope
+        # protected: building an envelope context for it must fail.
+        with pytest.raises((KeyError, ValueError)):
+            build_secret_context(
+                "email_verification_requests", "token_digest", "r1", None
+            )
 
 
 class TestRegistryMatchesSchema:

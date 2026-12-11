@@ -1,0 +1,2057 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Parthenon — Platform email integration (UX prototype)</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --primary:#2563EB;--primary-dark:#1D4ED8;--primary-light:#DBEAFE;
+    --surface:#FFFFFF;--bg:#FAFAFA;--border:#E0E0E0;
+    --success:#4CAF50;--warning:#FF9800;--error:#F44336;--info:#2196F3;
+    --text-primary:#212121;--text-secondary:#757575;
+    --radius:8px;--radius-sm:4px;--radius-lg:12px;
+    --shadow:0 1px 2px 0 rgba(60,64,67,.3),0 1px 3px 1px rgba(60,64,67,.15);
+    --shadow-md:0 4px 6px 0 rgba(60,64,67,.3),0 4px 8px 3px rgba(60,64,67,.15);
+  }
+  html{height:100%}
+  body{
+    font-family:'Inter','Roboto',system-ui,-apple-system,'Segoe UI',sans-serif;
+    font-size:14px;line-height:1.5;color:var(--text-primary);background:var(--bg);
+    display:flex;min-height:100vh;
+  }
+  button{font-family:inherit;cursor:pointer;font-size:14px}
+  input,select,textarea{font-family:inherit;font-size:14px}
+  [hidden]{display:none !important}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+  .mono-sm{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px}
+  .muted{color:var(--text-secondary)}
+  .nowrap{white-space:nowrap}
+  .req{color:#DC2626}
+
+  /* ── Prototype navigator ─────────────────────────────────────────────── */
+  .rail{
+    width:252px;flex:0 0 252px;background:#fff;border-right:1px solid var(--border);
+    height:100vh;position:sticky;top:0;overflow-y:auto;padding:18px 12px 28px;z-index:40;
+  }
+  .rail-head{display:flex;align-items:center;gap:10px;padding:0 6px 14px;border-bottom:1px solid var(--border)}
+  .rail-head .rail-logo{width:30px;height:30px;border-radius:8px;background:var(--primary);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+  .rail-head .rail-logo svg{width:16px;height:16px;fill:#fff}
+  .rail-title{font-size:13px;font-weight:700;letter-spacing:-.1px}
+  .rail-sub{font-size:10.5px;color:var(--text-secondary)}
+  .rail-badge{display:inline-block;margin:12px 6px 0;font-size:9px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;background:#FEF3C7;color:#92400E;padding:2px 6px;border-radius:3px}
+  .rail-group{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:#94A3B8;padding:16px 8px 6px}
+  .rail-item{
+    display:flex;align-items:baseline;gap:8px;width:100%;text-align:left;background:none;border:0;
+    padding:7px 9px;border-radius:6px;font-size:12.5px;color:#475569;line-height:1.35;margin-bottom:1px;
+  }
+  .rail-item .n{font-size:10.5px;font-weight:700;color:#94A3B8;min-width:18px;flex-shrink:0;font-variant-numeric:tabular-nums}
+  .rail-item:hover{background:#F8FAFC;color:var(--text-primary)}
+  .rail-item.active{background:var(--primary-light);color:var(--primary-dark);font-weight:600}
+  .rail-item.active .n{color:var(--primary-dark)}
+  .rail-foot{margin:18px 8px 0;padding-top:12px;border-top:1px solid var(--border);font-size:10.5px;line-height:1.55;color:#94A3B8}
+
+  /* ── Stage ───────────────────────────────────────────────────────────── */
+  .stage{flex:1;min-width:0}
+  .screen{display:none}
+  .screen.active{display:block}
+
+  /* ── Shared app chrome ───────────────────────────────────────────────── */
+  .appbar{
+    height:56px;background:#fff;border-bottom:1px solid var(--border);display:flex;align-items:center;
+    gap:11px;padding:0 20px;position:sticky;top:0;z-index:30;
+  }
+  .appbar .logo-sm{width:28px;height:28px;border-radius:8px;background:var(--primary);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+  .appbar .logo-sm svg{width:15px;height:15px;fill:#fff}
+  .appbar .app-name{font-weight:700;font-size:14px;letter-spacing:-.2px}
+  .appbar .crumb{font-size:12px;color:var(--text-secondary);border-left:1px solid var(--border);padding-left:11px}
+  .appbar .spacer{flex:1}
+  .avatar{width:30px;height:30px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0}
+  .app-main{min-height:calc(100vh - 56px);background:var(--bg);padding:30px 24px 64px}
+  .page{max-width:880px;margin:0 auto}
+  .page.narrow{max-width:600px}
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:20px}
+  .page-head h2{font-size:22px;font-weight:600;letter-spacing:-.3px}
+  .page-desc{font-size:13px;color:var(--text-secondary);margin-top:3px;max-width:620px;line-height:1.55}
+
+  /* ── Auth layout ─────────────────────────────────────────────────────── */
+  .auth{
+    min-height:100vh;display:flex;align-items:center;justify-content:center;
+    padding:36px 24px;background:linear-gradient(135deg,#f0f4ff 0%,#e8edf5 100%);
+  }
+  .auth-card{background:var(--surface);border-radius:var(--radius-lg);box-shadow:var(--shadow-md);width:100%;max-width:480px;padding:32px}
+  .auth-card.wide{max-width:540px}
+  .auth-stack{width:100%;max-width:560px}
+  .icon-badge{
+    width:52px;height:52px;border-radius:50%;background:var(--primary-light);color:var(--primary);
+    display:flex;align-items:center;justify-content:center;margin:0 auto 14px;
+  }
+  .icon-badge svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .icon-badge.good{background:#DCFCE7;color:#15803D}
+  .icon-badge.warn{background:#FEF3C7;color:#92400E}
+  .icon-badge.danger{background:#FEE2E2;color:#B91C1C}
+  .auth-title{font-size:19px;font-weight:600;text-align:center;letter-spacing:-.2px}
+  .auth-sub{font-size:12.5px;color:var(--text-secondary);text-align:center;margin-top:5px;line-height:1.6}
+
+  /* ── Cards ───────────────────────────────────────────────────────────── */
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
+  .card-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:16px 20px;border-bottom:1px solid var(--border)}
+  .card-hd h3{font-size:15.5px;font-weight:600;letter-spacing:-.1px}
+  .card-sub{font-size:12.5px;color:var(--text-secondary);margin-top:2px;line-height:1.5}
+  .hd-main{display:flex;gap:12px;align-items:flex-start}
+  .hd-ic{width:34px;height:34px;border-radius:8px;background:#EFF6FF;display:flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0}
+  .hd-ic svg{width:18px;height:18px;fill:none;stroke:#2563EB;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .empty-ic svg{width:26px;height:26px;fill:none;stroke:#94A3B8;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .card-bd{padding:18px 20px}
+  .card-ft{padding:11px 20px;border-top:1px solid var(--border);background:#FAFAFA;font-size:11.5px;color:var(--text-secondary);display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .card-ft .link{font-size:11.5px;text-align:right}
+
+  /* ── Chips & badges ──────────────────────────────────────────────────── */
+  .chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap;line-height:1.5}
+  .chip .dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+  .chip.ok{background:#DCFCE7;color:#15803D}
+  .chip.warn{background:#FEF3C7;color:#92400E}
+  .chip.danger{background:#FEE2E2;color:#B91C1C}
+  .chip.gray{background:#F1F5F9;color:#475569}
+  .chip.info{background:#DBEAFE;color:#1D4ED8}
+  .chip.purple{background:#EDE9FE;color:#6D28D9}
+  .badge{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;padding:3px 8px;border-radius:20px;vertical-align:middle}
+  .badge .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+  .badge.warn{background:#FEF3C7;color:#92400E}
+  .badge.ok{background:#DCFCE7;color:#15803D}
+
+  /* ── Buttons ─────────────────────────────────────────────────────────── */
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:7px;height:38px;padding:0 16px;
+    border-radius:var(--radius-sm);border:1px solid transparent;font-size:13.5px;font-weight:600;
+    transition:background .15s,border-color .15s,box-shadow .15s,opacity .15s;white-space:nowrap;
+  }
+  .btn svg{width:16px;height:16px;flex-shrink:0}
+  .btn.primary{background:var(--primary);color:#fff;box-shadow:var(--shadow)}
+  .btn.primary:hover{background:var(--primary-dark);box-shadow:var(--shadow-md)}
+  .btn.secondary{background:#fff;color:var(--primary-dark);border-color:#BFDBFE}
+  .btn.secondary:hover{background:#EFF6FF}
+  .btn.outlined{background:#fff;color:var(--text-primary);border-color:#C9CDD4}
+  .btn.outlined:hover{border-color:var(--primary);background:#F8FAFF}
+  .btn.text{background:none;border-color:transparent;color:var(--primary);font-weight:600;padding:0 10px}
+  .btn.text:hover{background:#EFF6FF}
+  .btn.danger{background:#DC2626;color:#fff}
+  .btn.danger:hover{background:#B91C1C}
+  .btn.text.danger{background:transparent;color:#B91C1C;border-color:transparent}
+  .btn.text.danger:hover{background:#FEF2F2}
+  .btn.sm{height:32px;padding:0 11px;font-size:12.5px;font-weight:600}
+  .btn:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
+  .btn-block{width:100%}
+  .actions-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px}
+  .link{background:none;border:0;padding:0;color:var(--primary);font-weight:600;font-size:13px}
+  .link:hover{text-decoration:underline}
+
+  /* ── Fields ──────────────────────────────────────────────────────────── */
+  .field{margin-top:14px}
+  .field > label{display:block;font-size:13px;font-weight:500;margin-bottom:6px}
+  .field-row{display:flex;gap:12px}
+  .field-row > .field{flex:1}
+  .input{
+    width:100%;height:40px;padding:0 12px;border:1px solid #C9CDD4;border-radius:var(--radius-sm);
+    background:#fff;color:var(--text-primary);outline:none;transition:border-color .15s,box-shadow .15s;
+  }
+  .input::placeholder{color:#9AA3AF}
+  .input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-light)}
+  .input.invalid{border-color:var(--error);box-shadow:0 0 0 3px rgba(244,67,54,.12)}
+  select.input{appearance:none;background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.4'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:34px}
+  .hint{font-size:11.5px;color:var(--text-secondary);line-height:1.5;margin-top:6px}
+  .ferr{font-size:11.5px;color:var(--error);margin-top:5px;font-weight:500}
+
+  /* ── Switch ──────────────────────────────────────────────────────────── */
+  .switch{display:inline-flex;align-items:center;gap:9px;font-size:13px;cursor:pointer;user-select:none}
+  .switch input{position:absolute;opacity:0;width:0;height:0}
+  .switch .track{width:36px;height:20px;border-radius:20px;background:#CBD5E1;position:relative;transition:background .15s;flex-shrink:0}
+  .switch .track::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+  .switch input:checked + .track{background:var(--primary)}
+  .switch input:checked + .track::after{transform:translateX(16px)}
+
+  /* ── Alerts ──────────────────────────────────────────────────────────── */
+  .alert{display:flex;gap:11px;border-radius:6px;padding:11px 13px;font-size:12.8px;line-height:1.55;margin-bottom:12px}
+  .alert:last-child{margin-bottom:0}
+  .alert .ai{flex-shrink:0;font-weight:700;font-size:13px;line-height:1.45;width:14px;text-align:center}
+  .alert .at{display:block;font-weight:600;margin-bottom:1px}
+  .alert.info{background:#EFF6FF;color:#1E40AF;border-left:4px solid #3B82F6}
+  .alert.warn{background:#FFFBEB;color:#92400E;border-left:4px solid #F59E0B}
+  .alert.error{background:#FEF2F2;color:#991B1B;border-left:4px solid #EF4444}
+  .alert.success{background:#F0FDF4;color:#166534;border-left:4px solid #22C55E}
+
+  /* ── Key/value grid ──────────────────────────────────────────────────── */
+  .kv-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 24px}
+  .kv-k{display:block;font-size:10px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#94A3B8;margin-bottom:3px}
+  .kv-v{font-size:13.5px;line-height:1.45;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .span2{grid-column:1 / -1}
+
+  /* ── Empty state ─────────────────────────────────────────────────────── */
+  .empty{text-align:center;padding:24px 18px;border:1px dashed #CBD5E1;border-radius:8px;background:#F8FAFC}
+  .empty-ic{font-size:24px;margin-bottom:6px}
+  .empty h4{font-size:14px;font-weight:600}
+  .empty p{font-size:12.5px;color:var(--text-secondary);line-height:1.6;max-width:480px;margin:4px auto 14px}
+
+  /* ── Tables ──────────────────────────────────────────────────────────── */
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  thead{background:#F8FAFC}
+  thead th{text-align:left;font-size:10.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:#64748B;padding:9px 20px;border-bottom:1px solid var(--border);white-space:nowrap}
+  tbody td{padding:10px 20px;border-top:1px solid #F1F5F9;vertical-align:top}
+  tbody tr:first-child td{border-top:0}
+  td.reason{max-width:280px;line-height:1.45;word-break:break-word}
+
+  /* ── Segmented control ───────────────────────────────────────────────── */
+  .seg{display:flex;gap:3px;background:#E9EEF5;border-radius:6px;padding:3px;flex-wrap:wrap}
+  .seg button{flex:1;min-width:100px;border:0;background:none;padding:6px 8px;border-radius:4px;font-size:11.5px;font-weight:600;color:#64748B;line-height:1.35;white-space:nowrap}
+  .seg button:hover{color:var(--text-primary)}
+  .seg button.on{background:#fff;color:var(--text-primary);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+
+  /* ── Prototype-only annotations ──────────────────────────────────────── */
+  .proto-control{border:1px dashed #CBD5E1;background:#F8FAFC;border-radius:6px;padding:10px 12px;margin:0 0 16px}
+  .proto-control:last-child{margin-bottom:0}
+  .pc-label{font-size:9.5px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:#64748B;margin-bottom:7px}
+  .pc-note{font-size:10.5px;color:#64748B;line-height:1.5;margin-top:7px}
+  .proto-annotation{margin-top:18px;border-top:1px dashed #CBD5E1;padding-top:10px;font-size:10.5px;line-height:1.55;color:#94A3B8}
+  .proto-annotation b{color:#64748B;font-weight:600}
+
+  /* ── Stepper (registration) ──────────────────────────────────────────── */
+  .stepper{display:flex;align-items:center;gap:8px;margin:2px 0 4px}
+  .stepper .st{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:600;color:#94A3B8;white-space:nowrap}
+  .stepper .st .num{width:20px;height:20px;border-radius:50%;background:#E2E8F0;color:#64748B;display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700}
+  .stepper .st.on{color:var(--text-primary)}
+  .stepper .st.on .num{background:var(--primary);color:#fff}
+  .stepper .st.done .num{background:#DCFCE7;color:#15803D}
+  .stepper .line{flex:1;height:1px;background:#E2E8F0}
+
+  /* ── Address pill ────────────────────────────────────────────────────── */
+  .addr-pill{display:inline-flex;align-items:center;gap:8px;background:#F1F5F9;border:1px solid #E2E8F0;border-radius:20px;padding:6px 13px;font-size:12px;color:#334155;font-weight:600;max-width:100%}
+  .addr-pill svg{width:14px;height:14px;flex-shrink:0;fill:none;stroke:#64748B;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .addr-pill .muted{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* ── Done / steps lists ──────────────────────────────────────────────── */
+  .done{list-style:none;display:grid;gap:12px;margin:18px 0;border:1px solid var(--border);border-radius:8px;padding:15px}
+  .done li{display:flex;gap:10px;font-size:12.5px;line-height:1.5}
+  .done .tick{flex:0 0 18px;height:18px;border-radius:50%;background:#DCFCE7;color:#15803D;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;margin-top:1px}
+  .done .tick.warn{background:#FEF3C7;color:#92400E}
+  .done .tick.danger{background:#FEE2E2;color:#B91C1C}
+  .done b{display:block;font-weight:600;font-size:13px}
+  .done .sub{display:block;color:var(--text-secondary);font-size:12px;margin-top:1px}
+  .steps{list-style:none;display:grid;gap:12px;counter-reset:s;margin-top:8px}
+  .steps li{display:flex;gap:11px;font-size:12.5px;line-height:1.5;counter-increment:s}
+  .steps li::before{content:counter(s);flex:0 0 20px;height:20px;border-radius:50%;background:#EFF6FF;color:var(--primary-dark);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:1px}
+  .steps b{display:block;font-weight:600;color:var(--text-primary)}
+  .steps .sub{color:var(--text-secondary);font-size:12px}
+  .mini-h{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.55px;color:#64748B;margin:18px 0 2px}
+  .ws-pill{display:inline-flex;align-items:center;gap:7px;margin:12px auto 0;padding:5px 11px;background:#F1F5F9;border-radius:20px;font-size:11.5px;color:#475569;font-weight:500}
+  .ws-pill .dot{width:6px;height:6px;border-radius:50%;background:#22C55E}
+  .ws-pill .ws-addr{color:#94A3B8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px}
+  .center{text-align:center}
+  .back{display:inline-flex;align-items:center;gap:6px;background:none;border:0;color:var(--text-secondary);font-size:12.5px;font-weight:500;padding:0;margin-bottom:16px}
+  .back:hover{color:var(--primary)}
+  .row-links{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:14px;font-size:12px;color:#CBD5E1;flex-wrap:wrap}
+
+  /* ── Dialog ──────────────────────────────────────────────────────────── */
+  .scrim{position:fixed;inset:0;background:rgba(17,24,39,.5);display:none;align-items:flex-start;justify-content:center;padding:44px 16px;z-index:200;overflow-y:auto}
+  .scrim.show{display:flex}
+  .dialog{background:#fff;border-radius:12px;box-shadow:0 20px 45px rgba(0,0,0,.28);width:100%;max-width:560px;overflow:hidden;animation:pop .16s ease}
+  @keyframes pop{from{opacity:0;transform:translateY(-8px) scale(.99)}to{opacity:1;transform:none}}
+  .dialog-hd{padding:20px 22px 4px}
+  .dialog-hd h3{font-size:18px;font-weight:600;letter-spacing:-.2px}
+  .dialog-sub{font-size:12.5px;color:var(--text-secondary);margin-top:4px;line-height:1.55}
+  .dialog-bd{padding:8px 22px 12px;max-height:60vh;overflow-y:auto}
+  .dialog-ft{display:flex;justify-content:flex-end;gap:8px;padding:14px 22px 18px;border-top:1px solid var(--border);background:#FAFAFA}
+  .dialog-bd .alert:first-child{margin-top:6px}
+  /* Shared `?` help control — the long explanation lives here, not inline */
+  .help-q{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--border);background:#fff;color:var(--text-secondary);font-size:11px;font-weight:700;line-height:1;padding:0;cursor:pointer;vertical-align:middle;flex-shrink:0}
+  .help-q:hover,.help-q[data-help-open]{background:var(--primary-light);border-color:var(--primary);color:var(--primary-dark)}
+  .help-pop{position:fixed;z-index:900;background:#fff;border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-md);padding:14px 16px;font-size:12.5px;line-height:1.6;color:var(--text-secondary);max-height:70vh;overflow-y:auto;width:420px}
+  .help-pop h5{font-size:12.5px;font-weight:700;color:var(--text-primary);margin:0 0 6px}
+  .help-pop p{margin:0 0 8px}.help-pop p:last-child{margin-bottom:0}
+  .help-pop b{color:var(--text-primary)}
+  .hd-filters{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .sending{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--text-secondary);padding:9px 0}
+  .spinner{width:15px;height:15px;border-radius:50%;border:2px solid #DBEAFE;border-top-color:var(--primary);animation:spin .7s linear infinite;flex-shrink:0}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* ── Toast ───────────────────────────────────────────────────────────── */
+  .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,18px);background:#1F2937;color:#fff;font-size:12.5px;line-height:1.5;padding:11px 18px;border-radius:8px;box-shadow:var(--shadow-md);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:999;max-width:540px;text-align:center}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+
+  @media (max-width:900px){
+    body{flex-direction:column}
+    .rail{width:100%;flex:none;height:auto;position:static;display:flex;align-items:center;gap:4px;overflow-x:auto;padding:9px 12px;border-right:0;border-bottom:1px solid var(--border)}
+    .rail-head{border:0;padding:0 10px 0 0;gap:8px;flex-shrink:0}
+    .rail-head .rail-sub,.rail-badge,.rail-group,.rail-foot{display:none}
+    .rail-title{font-size:12px;white-space:nowrap}
+    .rail-item{white-space:nowrap;width:auto;margin:0;padding:7px 10px;flex-shrink:0}
+    .rail-item .n{display:none}
+    .auth{min-height:calc(100vh - 50px);padding:24px 14px;align-items:flex-start}
+    .auth-card{padding:26px 20px}
+    .app-main{padding:22px 14px 48px}
+    .appbar .crumb{display:none}
+    .kv-grid{grid-template-columns:1fr}
+    .field-row{flex-direction:column;gap:0}
+  }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════════ PROTOTYPE-ONLY NAVIGATOR ═══════════════════ -->
+<aside class="rail" aria-label="Prototype screen navigator">
+  <div class="rail-head">
+    <div class="rail-logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm0 5a2.5 2.5 0 0 1 1.5 4.5V15h-3v-3.5A2.5 2.5 0 0 1 12 7Z"/></svg>
+    </div>
+    <div>
+      <div class="rail-title">Platform email</div>
+      <div class="rail-sub">UX prototype · sample data</div>
+    </div>
+  </div>
+  <div><span class="rail-badge">Prototype only</span></div>
+
+  <div class="rail-group">Platform admin</div>
+  <button class="rail-item active" data-screen="platform" data-state="main" onclick="nav('platform',{state:'main',mode:'untested'})"><span class="n">1</span>Platform settings · email card</button>
+  <button class="rail-item" data-screen="platform" data-state="edit" onclick="nav('platform',{state:'edit',mode:'untested',dialog:'edit'})"><span class="n">2</span>Edit integration dialog</button>
+  <button class="rail-item" data-screen="platform" data-state="test" onclick="nav('platform',{state:'test',mode:'untested',dialog:'test'})"><span class="n">3</span>Send test email</button>
+  <button class="rail-item" data-screen="platform" data-state="disable" onclick="nav('platform',{state:'disable',mode:'working',dialog:'disable'})"><span class="n">4</span>Disable confirmation</button>
+  <button class="rail-item" data-screen="platform" data-state="remove" onclick="nav('platform',{state:'remove',mode:'working',dialog:'remove'})"><span class="n">5</span>Remove confirmation</button>
+  <button class="rail-item" data-screen="platform" data-state="none" onclick="nav('platform',{state:'none',mode:'none'})"><span class="n">6</span>Not configured</button>
+
+  <div class="rail-group">Registration &amp; verification</div>
+  <button class="rail-item" data-screen="register" data-state="form" onclick="nav('register',{state:'form',mode:'working'})"><span class="n">7</span>Create your workspace</button>
+  <button class="rail-item" data-screen="register" data-state="unavailable" onclick="nav('register',{state:'unavailable',mode:'failing'})"><span class="n">8</span>Registration unavailable</button>
+  <button class="rail-item" data-screen="register" data-state="check" onclick="nav('register',{state:'check',mode:'working'})"><span class="n">9</span>Check your email</button>
+  <button class="rail-item" data-screen="verify" data-state="success" onclick="nav('verify',{state:'success',verify:'success',mode:'working'})"><span class="n">10</span>Verification link · verified</button>
+  <button class="rail-item" data-screen="verify" data-state="expired" onclick="nav('verify',{state:'expired',verify:'expired',mode:'working'})"><span class="n">11</span>Verification link · expired</button>
+  <button class="rail-item" data-screen="verify" data-state="used" onclick="nav('verify',{state:'used',verify:'used',mode:'working'})"><span class="n">12</span>Verification link · already used</button>
+
+  <div class="rail-group">Sign-in gate</div>
+  <button class="rail-item" data-screen="signin" data-state="form" onclick="nav('signin',{state:'form',mode:'working',acct:'unverified'})"><span class="n">13</span>Sign in</button>
+  <button class="rail-item" data-screen="signin" data-state="blocked" onclick="nav('signin',{state:'blocked',mode:'working',acct:'unverified'})"><span class="n">14</span>Sign-in blocked · not verified</button>
+
+  <div class="rail-group">Password recovery</div>
+  <button class="rail-item" data-screen="forgot" data-state="main" onclick="nav('forgot',{state:'main',mode:'working'})"><span class="n">15</span>Forgot password</button>
+  <button class="rail-item" data-screen="forgot" data-state="off" onclick="nav('forgot',{state:'off',mode:'none'})"><span class="n">16</span>Forgot password · unavailable</button>
+  <button class="rail-item" data-screen="reset" data-state="setpw" onclick="nav('reset',{state:'setpw',mode:'working',acct:'unverified'})"><span class="n">17</span>Reset link · choose password</button>
+  <button class="rail-item" data-screen="reset" data-state="done" onclick="nav('reset',{state:'done',mode:'working',acct:'unverified'})"><span class="n">18</span>Reset completed · still unverified</button>
+  <button class="rail-item" data-screen="password-changed" data-state="main" onclick="nav('password-changed',{state:'main',mode:'working'})"><span class="n">19</span>Password changed notice</button>
+
+  <div class="rail-group">Account &amp; boundary</div>
+  <button class="rail-item" data-screen="account" data-state="main" onclick="nav('account',{state:'main',mode:'working'})"><span class="n">20</span>Account settings · verified</button>
+  <button class="rail-item" data-screen="tenant" data-state="main" onclick="nav('tenant',{state:'main'})"><span class="n">21</span>Tenant workspace view</button>
+
+  <div class="rail-foot">
+    Jumps between screens and states only. No backend calls, no email is sent, and no credential is ever stored or displayed.
+  </div>
+</aside>
+
+<main class="stage">
+
+  <!-- ═══════════════ 1–6 · PLATFORM SETTINGS ═══════════════ -->
+  <section class="screen active" id="s-platform">
+    <header class="appbar">
+      <div class="logo-sm" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm0 5a2.5 2.5 0 0 1 1.5 4.5V15h-3v-3.5A2.5 2.5 0 0 1 12 7Z"/></svg></div>
+      <span class="app-name">Parthenon</span>
+      <span class="crumb">root workspace / Platform settings</span>
+      <span class="spacer"></span>
+      <span class="chip purple">Platform admin</span>
+      <div class="avatar" title="Alex Harper — Platform admin">AH</div>
+    </header>
+
+    <div class="app-main">
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h2>Platform settings</h2>
+            <p class="page-desc">Configuration for the whole deployment, owned by platform operators. Not visible to tenant administrators and never mixed with tenant notification channels.</p>
+          </div>
+        </div>
+
+        <div class="proto-control">
+          <div class="pc-label">Prototype control — integration state</div>
+          <div class="seg" id="pm-seg">
+            <button data-mode="none" onclick="nav('platform',{state:'none',mode:'none'})">Not configured</button>
+            <button data-mode="untested" onclick="nav('platform',{state:'main',mode:'untested'})">Configured, untested</button>
+            <button data-mode="working" onclick="nav('platform',{state:'main',mode:'working'})">Working</button>
+            <button data-mode="failing" onclick="nav('platform',{state:'main',mode:'failing'})">Failing</button>
+            <button data-mode="disabled" onclick="nav('platform',{state:'main',mode:'disabled'})">Disabled (kept)</button>
+          </div>
+          <p class="pc-note">Seeds this card, the test-send outcome and every email-dependent screen in the prototype. “Configured, untested” is the default because it is the state that most often gets mistaken for “working”. <b>Disabled</b> keeps the configuration and credential but derives as <b>Not configured</b> — the same state a removed integration shows. Not configured, disabled and failing also make <b>self-serve registration unavailable</b>.</p>
+        </div>
+
+        <div class="card" id="email-card"></div>
+
+        <div class="card" id="records-card" style="margin-top:16px"></div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-hd">
+            <div>
+              <h3>Multi-tenancy</h3>
+              <p class="card-sub">Adopts existing data into the root workspace when enabled.</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="tenancy-switch" onchange="tenancyToast(this.checked)">
+              <span class="track"></span>
+              <span id="tenancy-label">Disabled</span>
+            </label>
+          </div>
+          <div class="card-bd" style="padding-top:14px">
+            <div class="alert info" style="margin-bottom:0">
+              <span class="ai" aria-hidden="true">i</span>
+              <div><span class="at">Platform email is independent of this switch</span>It is configured here and works the same whether multi-tenancy is on or off. Platform email is never a tenant notification channel and is not listed in any workspace.</div>
+            </div>
+          </div>
+        </div>
+
+        <p class="proto-annotation"><b>Note —</b> this page is reachable only to root-workspace members holding a platform role. No tenant administrator can see it, read the integration or change it; the tenant view in this prototype shows what they see instead. Every change, test send, disable and removal is audited by actor and time, and never records a credential value, fragment or length.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ 7–9 · REGISTRATION & CHECK EMAIL ═══════════════ -->
+  <section class="screen" id="s-register">
+    <div class="auth">
+      <div class="auth-stack" id="rg-body"></div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ 10–12 · VERIFICATION LINK RESULT ═══════════════ -->
+  <section class="screen" id="s-verify">
+    <div class="auth">
+      <div class="auth-card">
+        <div class="proto-control">
+          <div class="pc-label">Prototype control — link state</div>
+          <div class="seg" id="vf-seg">
+            <button data-state="success" onclick="nav('verify',{state:'success',verify:'success'})">Verified</button>
+            <button data-state="expired" onclick="nav('verify',{state:'expired',verify:'expired'})">Expired</button>
+            <button data-state="used" onclick="nav('verify',{state:'used',verify:'used'})">Already used</button>
+          </div>
+        </div>
+        <div id="vf-body"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ 13–14 · SIGN-IN GATE ═══════════════ -->
+  <section class="screen" id="s-signin">
+    <div class="auth">
+      <div class="auth-stack" id="si-body"></div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ 15–16 · FORGOT PASSWORD ═══════════════ -->
+  <section class="screen" id="s-forgot">
+    <div class="auth">
+      <div class="auth-card">
+        <button class="back" type="button" onclick="nav('signin',{state:'form',acct:'unverified'})">← Back to sign in</button>
+
+        <div class="proto-control">
+          <div class="pc-label">Prototype control — address test</div>
+          <div class="seg" id="fg-seg">
+            <button class="on" data-addr="priya.raman@northwind.example" onclick="setFgAddr(this)">Known address</button>
+            <button data-addr="nobody@example.com" onclick="setFgAddr(this)">Unknown address</button>
+          </div>
+          <p class="pc-note">Only the address changes. The confirmation is identical either way — that is the point.</p>
+        </div>
+
+        <div class="proto-control">
+          <div class="pc-label">Prototype control — deployment email</div>
+          <div class="seg" id="fg-avail-seg">
+            <button data-mode="working" onclick="setForgotAvail('working')">Available</button>
+            <button data-mode="none" onclick="setForgotAvail('none')">Unavailable</button>
+          </div>
+          <p class="pc-note">Mirrors the platform email state set in Platform settings. Availability is a deployment-level fact, never per address.</p>
+        </div>
+
+        <div id="fg-avail"></div>
+
+        <div id="fg-form">
+          <div class="icon-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 7 8.5 6 8.5-6"/></svg>
+          </div>
+          <h2 class="auth-title">Reset your password</h2>
+          <p class="auth-sub">Enter the email address for your platform account and we'll send a link to choose a new password.</p>
+          <div class="field" style="margin-top:18px">
+            <label for="fg-email">Email address</label>
+            <input class="input" id="fg-email" type="email" value="priya.raman@northwind.example" placeholder="you@company.com" autocomplete="email">
+            <div class="ferr" id="fg-email-err" hidden>Enter the email address you use to sign in.</div>
+          </div>
+          <button class="btn primary btn-block" style="margin-top:16px" type="button" onclick="submitForgot()">Send reset instructions</button>
+          <p class="hint center">This form is for Parthenon platform accounts. If your organisation manages your sign-in, use your identity provider instead.</p>
+        </div>
+
+        <div id="fg-result" hidden></div>
+
+        <p class="proto-annotation"><b>Note —</b> reset mail for platform-issued accounts is carried by the platform email integration from this sign-in entry point. No tenant channel is consulted, and a workspace with no email configured can neither block nor receive it. A completed reset never verifies the address.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ 17–18 · RESET LINK / COMPLETION ═══════════════ -->
+  <section class="screen" id="s-reset">
+    <div class="auth">
+      <div class="auth-card" id="rs-body"></div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ 19 · PASSWORD CHANGED NOTICE ═══════════════ -->
+  <section class="screen" id="s-password-changed">
+    <header class="appbar">
+      <div class="logo-sm" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm0 5a2.5 2.5 0 0 1 1.5 4.5V15h-3v-3.5A2.5 2.5 0 0 1 12 7Z"/></svg></div>
+      <span class="app-name">Parthenon</span>
+      <span class="crumb">northwind workspace / Security</span>
+      <span class="spacer"></span>
+      <div class="avatar" title="Priya Raman">PR</div>
+    </header>
+    <div class="app-main">
+      <div class="page narrow">
+        <div class="auth-card" style="max-width:none;box-shadow:var(--shadow)">
+          <div class="icon-badge good" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z"/></svg>
+          </div>
+          <h2 class="auth-title">Your password has been changed</h2>
+          <p class="auth-sub" id="pc-lead"></p>
+          <div id="pc-alert" style="margin-top:16px"></div>
+          <ul class="done" id="pc-list"></ul>
+          <button class="btn primary btn-block" type="button" onclick="nav('signin',{state:'form',acct:'verified'})">Continue to sign in</button>
+          <div class="row-links">
+            <button class="link" type="button" onclick="nav('forgot',{state:'main',mode:email.mode})">Open the reset entry point</button>
+            <span>·</span>
+            <button class="link" type="button" onclick="nav('platform',{state:'main',mode:email.mode})">Platform email settings</button>
+          </div>
+        </div>
+        <p class="proto-annotation"><b>Note —</b> this epic carries the password-changed notice; it does not change the password-change flow. When the integration is unavailable the notice degrades honestly and the password change is never blocked.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ 20 · ACCOUNT SETTINGS (VERIFIED ONLY) ═══════════════ -->
+  <section class="screen" id="s-account">
+    <header class="appbar">
+      <div class="logo-sm" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm0 5a2.5 2.5 0 0 1 1.5 4.5V15h-3v-3.5A2.5 2.5 0 0 1 12 7Z"/></svg></div>
+      <span class="app-name">Parthenon</span>
+      <span class="crumb">northwind workspace / Account settings</span>
+      <span class="spacer"></span>
+      <div class="avatar" title="Priya Raman">PR</div>
+    </header>
+    <div class="app-main">
+      <div class="page narrow">
+        <div class="page-head">
+          <div>
+            <h2>Account settings</h2>
+            <p class="page-desc">Your Parthenon account. It is one account across every workspace you belong to.</p>
+          </div>
+        </div>
+        <div id="ac-body"></div>
+        <p class="proto-annotation"><b>Note —</b> this page is only reachable by a verified account. An unverified account is refused at sign-in, so there is no account-settings reminder to build, dismiss or nag with.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ 21 · TENANT WORKSPACE BOUNDARY ═══════════════ -->
+  <section class="screen" id="s-tenant">
+    <header class="appbar">
+      <div class="logo-sm" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm0 5a2.5 2.5 0 0 1 1.5 4.5V15h-3v-3.5A2.5 2.5 0 0 1 12 7Z"/></svg></div>
+      <span class="app-name">Parthenon</span>
+      <span class="crumb">acme workspace / Integrations / Notification channels</span>
+      <span class="spacer"></span>
+      <span class="chip gray">Tenant admin</span>
+      <div class="avatar" title="Tomas Berg">TB</div>
+    </header>
+    <div class="app-main">
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h2>Notification integration</h2>
+            <p class="page-desc">Acme's own delivery channels for agent, SOP and manual notifications. These are tenant-owned — nothing here is platform email.</p>
+          </div>
+          <button class="btn primary" onclick="showToast('Prototype only — would open the tenant channel form.')">+ Add channel</button>
+        </div>
+
+        <div class="card">
+          <div class="card-hd">
+            <div><h3>Channels</h3><p class="card-sub">Acme workspace only. Credentials are configured indicators, never values.</p></div>
+            <span class="chip gray">2 channels</span>
+          </div>
+          <div class="card-bd" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+            <div class="card" style="box-shadow:none">
+              <div class="card-bd">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  <strong style="font-size:13.5px">📧 Acme engineering email</strong>
+                  <span class="chip ok"><span class="dot"></span>Active</span>
+                </div>
+                <div class="hint" style="margin-top:6px">SMTP · smtp.acme.example:587 · credential configured</div>
+              </div>
+            </div>
+            <div class="card" style="box-shadow:none">
+              <div class="card-bd">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  <strong style="font-size:13.5px">💬 Acme alerts</strong>
+                  <span class="chip ok"><span class="dot"></span>Active</span>
+                </div>
+                <div class="hint" style="margin-top:6px">Slack webhook · #acme-alerts · credential configured</div>
+              </div>
+            </div>
+          </div>
+          <div class="card-ft"><span>Tenant delivery log covers tenant channels only.</span><span>Unchanged by platform email</span></div>
+        </div>
+
+        <div style="margin-top:16px">
+          <div class="alert info" style="margin-bottom:0">
+            <span class="ai" aria-hidden="true">i</span>
+            <div><span class="at">Platform email does not appear here — by design</span>There is nothing in this workspace to read, change or pay for. Platform lifecycle mail (registration verification, password reset, password-changed notices) is owned by platform settings, sent by the platform itself, and is not a tenant channel. Tenant administrators cannot see or alter it.</div>
+          </div>
+        </div>
+
+        <p class="proto-annotation"><b>Note —</b> this screen demonstrates the boundary only. Tenant channels, recipient groups and the tenant delivery log keep their existing behaviour, including for the platform's own root tenant.</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<!-- Dialog host -->
+<div class="scrim" id="scrim" onclick="if(event.target===this)closeDialog()"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* ══════════════════════════════════════════════════════════════════════
+   Platform email integration — prototype logic (no backend, sample data)
+   ══════════════════════════════════════════════════════════════════════ */
+var qs = function (s, r) { return (r || document).querySelector(s); };
+var qsa = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+var IC_MAIL = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 7 8.5 6 8.5-6"/></svg>';
+var IC_RECORD = '<svg viewBox="0 0 24 24"><path d="M5 7h14"/><path d="M5 12h14"/><path d="M5 17h9"/></svg>';
+var IC_LOCK = '<svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
+var IC_CHECK = '<svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z"/></svg>';
+var IC_WARN = '<svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9.5v4.5"/><path d="M12 17.2h.01"/></svg>';
+var IC_CLOCK = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+function clock() {
+  var d = new Date();
+  var h = d.getHours(), m = d.getMinutes();
+  return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+}
+function val(id, fb) { var e = document.getElementById(id); return e && 'value' in e ? e.value : fb; }
+function checked(id, fb) { var e = document.getElementById(id); return e ? e.checked : fb; }
+
+/* ── Sample data ─────────────────────────────────────────────────────── */
+var SEEDS = {
+  none: {
+    mode: 'none', enabled: false, provider: 'SMTP', host: '', port: '', username: '', tls: true,
+    fromAddress: '', fromName: '', credConfigured: false, credChangedAt: null,
+    savedAt: null, lastTestAt: null, lastSuccessAt: null, lastFailAt: null, lastFailReason: null,
+    records: []
+  },
+  untested: {
+    mode: 'untested', enabled: true, provider: 'SMTP', host: 'smtp.postmarkapp.com', port: '587', username: 'parthenon-smtp', tls: true,
+    fromAddress: 'no-reply@parthenon.app', fromName: 'Parthenon', credConfigured: true, credChangedAt: 'Today, 14:02',
+    savedAt: 'Today, 14:02', lastTestAt: '—', lastSuccessAt: null, lastFailAt: null, lastFailReason: null,
+    records: []
+  },
+  working: {
+    mode: 'working', enabled: true, provider: 'SENDGRID', host: '', port: '', username: '', tls: true,
+    fromAddress: 'no-reply@parthenon.app', fromName: 'Parthenon', credConfigured: true, credChangedAt: 'Today, 09:41',
+    savedAt: 'Today, 09:41', lastTestAt: 'Today, 14:07', lastSuccessAt: 'Today, 14:07', lastFailAt: null, lastFailReason: null,
+    records: [
+      { t: 'Today, 14:07', consumer: 'Test send', recipient: 'alex.harper@parthenon.example', outcome: 'Delivered', detail: '—' },
+      { t: 'Today, 13:52', consumer: 'Registration verification', recipient: 'priya.raman@northwind.example', outcome: 'Delivered', detail: '—' },
+      { t: 'Today, 11:26', consumer: 'Password reset', recipient: 'jordan.lee@example.org', outcome: 'Delivered', detail: '—' }
+    ]
+  },
+  failing: {
+    mode: 'failing', enabled: true, provider: 'RESEND', host: '', port: '', username: '', tls: true,
+    fromAddress: 'no-reply@parthenon.app', fromName: 'Parthenon', credConfigured: true, credChangedAt: 'Yesterday, 18:12',
+    savedAt: 'Yesterday, 18:12', lastTestAt: 'Today, 14:21', lastSuccessAt: 'Yesterday, 18:30',
+    lastFailAt: 'Today, 14:21', lastFailReason: 'Resend 403: domain parthenon.app is not verified for this account',
+    records: [
+      { t: 'Today, 14:21', consumer: 'Test send', recipient: 'alex.harper@parthenon.example', outcome: 'Failed', detail: 'Resend 403: domain parthenon.app is not verified for this account' },
+      { t: 'Today, 14:19', consumer: 'Registration verification', recipient: 'priya.raman@northwind.example', outcome: 'Failed', detail: 'Resend 403: domain parthenon.app is not verified for this account' },
+      { t: 'Yesterday, 18:30', consumer: 'Password reset', recipient: 'jordan.lee@example.org', outcome: 'Delivered', detail: '—' }
+    ]
+  },
+  disabled: {
+    mode: 'disabled', enabled: false, provider: 'SENDGRID', host: '', port: '', username: '', tls: true,
+    fromAddress: 'no-reply@parthenon.app', fromName: 'Parthenon', credConfigured: true, credChangedAt: 'Today, 09:41',
+    savedAt: 'Today, 09:41', lastTestAt: 'Today, 14:07', lastSuccessAt: 'Today, 14:07', lastFailAt: null, lastFailReason: null,
+    records: [
+      { t: 'Today, 14:07', consumer: 'Test send', recipient: 'alex.harper@parthenon.example', outcome: 'Delivered', detail: '—' }
+    ]
+  }
+};
+
+var email = clone(SEEDS.untested);
+
+/* The single account under test — created at registration, unverified. */
+var acct = {
+  email: 'priya.raman@northwind.example',
+  workspace: 'northwind',
+  verified: false,
+  verifiedAt: null
+};
+
+/* Registration flow */
+var rgState = 'form';        // form | check
+var rgStep = 0;              // 0 account · 1 organisation
+var rgSend = 'delivered';    // delivered | fail
+var su = {
+  email: 'priya.raman@northwind.example',
+  password: 'correct-horse-9',
+  confirm: 'correct-horse-9',
+  org: 'Northwind',
+  slug: 'northwind'
+};
+
+/* Verification resend state, shared by check-email and blocked sign-in */
+var resend = { cooldown: 0, kind: null };   // kind: sent | unconfirmed | throttled | unavailable
+
+/* Sign-in flow */
+var siState = 'form';        // form | blocked | success
+var signinAcct = 'unverified';
+
+/* Verification link result */
+var vfState = 'success';
+
+/* Password recovery */
+var fgState = 'form';        // form | sent
+var rsState = 'setpw';       // setpw | done
+var rsAcct = 'unverified';
+
+/* Platform dialogs / misc */
+var editState = null;
+var testOutcome = 'success';
+var current = { screen: 'platform', state: 'main' };
+var cdTimer = null;
+var toastTimer = null;
+
+function applyMode(mode) { email = clone(SEEDS[mode]); email.mode = mode; }
+
+/* ── Small view helpers ──────────────────────────────────────────────── */
+function providerLabel(p) { return p === 'SMTP' ? 'SMTP relay' : p === 'SENDGRID' ? 'SendGrid' : p === 'RESEND' ? 'Resend' : '—'; }
+function sender() { return email.fromName ? email.fromName + ' <' + email.fromAddress + '>' : email.fromAddress; }
+function alertBox(kind, title, body) {
+  var icons = { info: 'i', warn: '!', error: '!', success: '✓' };
+  return '<div class="alert ' + kind + '"><span class="ai" aria-hidden="true">' + icons[kind] + '</span><div>' +
+    (title ? '<span class="at">' + title + '</span>' : '') + body + '</div></div>';
+}
+function statusMeta() {
+  if (email.mode === 'working') return { cls: 'ok', label: 'Working' };
+  if (email.mode === 'failing') return { cls: 'danger', label: 'Failing' };
+  if (email.mode === 'untested') return { cls: 'warn', label: 'Configured — not yet verified' };
+  return { cls: 'gray', label: 'Not configured' };
+}
+function failReasonFor(provider) {
+  if (provider === 'SMTP') return 'SMTP 550 5.7.1 Sender address rejected: domain not verified';
+  if (provider === 'SENDGRID') return 'SendGrid 403: The from address does not match a verified Sender Identity';
+  return 'Resend 403: domain parthenon.app is not verified for this account';
+}
+function emailDown() { return email.mode === 'none' || email.mode === 'disabled' || email.mode === 'failing'; }
+function registrationUnavailable() { return emailDown(); }
+function availabilityWord() {
+  if (email.mode === 'none') return 'not configured';
+  if (email.mode === 'disabled') return 'switched off by a platform operator';
+  if (email.mode === 'failing') return 'failing';
+  return 'configured';
+}
+function mailIcon(badgeCls) {
+  return '<div class="icon-badge' + (badgeCls ? ' ' + badgeCls : '') + '" aria-hidden="true">' + IC_MAIL + '</div>';
+}
+function fmtCd() {
+  var m = Math.floor(resend.cooldown / 60);
+  var s = resend.cooldown % 60;
+  return m + ':' + (s < 10 ? '0' : '') + s;
+}
+
+/* ── Navigation ──────────────────────────────────────────────────────── */
+function nav(screen, opts) {
+  opts = opts || {};
+  if (opts.mode) applyMode(opts.mode);
+
+  if (screen === 'register') {
+    if (!opts.keepResend) { resend = { cooldown: 0, kind: null }; }
+    rgState = opts.state === 'check' ? 'check' : 'form';
+    rgStep = opts.step != null ? opts.step : 0;
+    rgSend = opts.send || 'delivered';
+  }
+  if (screen === 'signin') {
+    if (!opts.keepResend) { resend = { cooldown: 0, kind: null }; }
+    siState = opts.state || 'form';
+    signinAcct = opts.acct || 'unverified';
+  }
+  if (screen === 'verify') vfState = opts.verify || 'success';
+  if (screen === 'forgot') {
+    fgState = 'form';
+    var inp = qs('#fg-email');
+    if (inp) { inp.value = acct.email; inp.classList.remove('invalid'); }
+    var err = qs('#fg-email-err'); if (err) err.hidden = true;
+  }
+  if (screen === 'reset') {
+    if (!opts.keepResend) { resend = { cooldown: 0, kind: null }; }
+    rsState = opts.state || 'setpw';
+    rsAcct = opts.acct || 'unverified';
+  }
+  if (screen === 'account') acct.verified = true;
+
+  current = { screen: screen, state: opts.state || 'main' };
+  renderAll();
+  qsa('.screen').forEach(function (s) { s.classList.toggle('active', s.id === 's-' + screen); });
+  window.scrollTo(0, 0);
+  if (opts.dialog) setTimeout(function () { openDialogByName(opts.dialog); }, 20);
+}
+
+function renderAll() {
+  renderPlatform();
+  renderRecords();
+  renderRegister();
+  renderSignin();
+  renderVerify();
+  renderForgot();
+  renderReset();
+  renderPasswordChanged();
+  renderAccount();
+  syncRail();
+}
+
+function syncRail() {
+  qsa('.rail-item').forEach(function (b) {
+    var on = b.getAttribute('data-screen') === current.screen;
+    var st = b.getAttribute('data-state');
+    if (on && st) on = st === current.state;
+    b.classList.toggle('active', on);
+  });
+}
+
+var helpPopEl = null;
+function closeHelpPop(){
+  if (helpPopEl) { helpPopEl.parentNode && helpPopEl.parentNode.removeChild(helpPopEl); helpPopEl = null; }
+  qsa('[data-help-open]').forEach(function (b) { b.removeAttribute('data-help-open'); });
+}
+function helpPop(btn, title, html){
+  var open = btn.getAttribute('data-help-open') === '1';
+  closeHelpPop();
+  if (open) return;
+  btn.setAttribute('data-help-open', '1');
+  var pop = document.createElement('div');
+  pop.className = 'help-pop'; pop.setAttribute('role', 'dialog');
+  pop.innerHTML = '<h5>' + title + '</h5>' + html;
+  document.body.appendChild(pop);
+  helpPopEl = pop;
+  var r = btn.getBoundingClientRect();
+  pop.style.left = Math.max(12, Math.min(r.right - 420, window.innerWidth - 432)) + 'px';
+  pop.style.top = (r.bottom + 8) + 'px';
+  requestAnimationFrame(function(){
+    if (r.bottom + 8 + pop.offsetHeight > window.innerHeight - 12) pop.style.top = Math.max(12, r.top - pop.offsetHeight - 8) + 'px';
+  });
+}
+document.addEventListener('click', function(e){
+  if (!helpPopEl) return;
+  if (helpPopEl.contains(e.target)) return;
+  if (e.target.closest && e.target.closest('[data-help-open]')) return;
+  closeHelpPop();
+}, true);
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeHelpPop(); });
+window.addEventListener('scroll', function(){ if (helpPopEl) closeHelpPop(); }, true);
+
+function showToast(msg) {
+  var el = qs('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { el.classList.remove('show'); }, 3600);
+}
+
+/* ═══════════════════ PLATFORM EMAIL CARD ═══════════════════ */
+function renderPlatform() {
+  var seg = qs('#pm-seg');
+  if (seg) qsa('button', seg).forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === email.mode); });
+
+  var host = qs('#email-card');
+  if (!host) return;
+
+  var meta = statusMeta();
+  // The long explanation lives behind the `?`; the card keeps the status, the
+  // state title and the actions inline (shipped EmailIntegrationCard).
+  var stateBody =
+    email.mode === 'none'
+      ? '<p>Verification and password-reset email cannot be sent. <b>Self-serve registration is unavailable</b> while this is the case — no account or workspace is created. Existing accounts, workspaces and OIDC sign-in keep working.</p>'
+      : email.mode === 'disabled'
+        ? '<p>No platform email is sent while the integration is off, so availability reads <b>Not configured</b>. Verification and reset steps say so honestly, and <b>self-serve registration is unavailable</b> — no account is created. Enabling it again sends nothing by itself until a real attempt succeeds.</p>'
+        : email.mode === 'working'
+          ? '<p>Verification, password-reset and password-changed email are being delivered through this integration.</p>'
+          : email.mode === 'failing'
+            ? '<p>The last send failed: <span class="mono">' + esc(email.lastFailReason) + '</span>. Verification and reset email degrade visibly for every visitor, and <b>self-serve registration is unavailable</b> — no account is created. Nothing else in the platform is affected and nothing is retried into a silent success.</p>'
+            : '<p>The settings are saved and the credential is stored — but nothing has been sent with them yet. Status becomes <b>Working</b> only after a send succeeds, and a failure moves it to <b>Failing</b>. Registration is offered, but verification delivery cannot be guaranteed.</p>';
+  var helpHTML =
+    '<p>One platform-wide sender for account lifecycle mail — verification, password reset and password-changed notices. Not a tenant notification channel.</p>'
+    + stateBody
+    + '<p>Platform email is independent of the tenancy switch — it works the same whether multi-tenancy is on or off, and it is never a tenant notification channel.</p>';
+
+  var head = '<div class="card-hd">' +
+    '<div class="hd-main"><div class="hd-ic">' + IC_MAIL + '</div><div>' +
+    '<h3 style="display:flex;align-items:center;gap:6px">Email integration <button class="help-q" aria-label="Help" onclick="event.stopPropagation();helpPop(this,\'How platform email works\',helpHTML)">?</button></h3>' +
+    '<p class="card-sub">One platform-wide sender for account lifecycle mail — verification, password reset and password-changed notices. Not a tenant notification channel.</p>' +
+    '</div></div>' +
+    '<span class="chip ' + meta.cls + '"><span class="dot"></span>' + meta.label + '</span>' +
+    '</div>';
+
+  if (email.mode === 'none') {
+    host.innerHTML = head +
+      '<div class="card-bd">' +
+        '<div class="empty">' +
+          '<div class="empty-ic">' + IC_MAIL + '</div>' +
+          '<h4>No platform email integration is configured</h4>' +
+          '<p>Verification and password-reset email cannot be sent. <b>Self-serve registration is unavailable</b> while this is the case — no account or workspace is created. Existing accounts, workspaces and OIDC sign-in keep working.</p>' +
+          '<button class="btn primary" onclick="openEdit()">Configure email</button>' +
+        '</div>' +
+        '<div class="form-hint" style="margin-top:14px">Self-serve registration is closed while email delivery is not configured or failing — no account or workspace is created.</div>' +
+      '</div>' +
+      '<div class="card-ft"><span>Platform-scoped · visible only to platform admins</span>' +
+        '<button class="link" onclick="nav(\'register\',{state:\'unavailable\',mode:email.mode})">Registration is unavailable — see the visitor view →</button></div>';
+    return;
+  }
+
+  var availNote;
+  if (email.mode === 'working') availNote = 'Last successful send ' + email.lastSuccessAt + '. Status only ever becomes Working after a real send succeeds.';
+  else if (email.mode === 'failing') availNote = 'Last failure ' + email.lastFailAt + '. A later successful send moves it back to Working.';
+  else if (email.mode === 'disabled') availNote = 'Switched off by an operator. The configuration and credential are kept, but nothing is sent while it is off.';
+  else availNote = 'Saved ' + email.savedAt + '. No message has been sent yet, so delivery is unproven.';
+
+  var credChip = email.credConfigured
+    ? '<span class="chip info">Configured</span>'
+    : '<span class="chip gray">Not configured</span>';
+
+  // Shipped behaviour: the banner carries the state TITLE only; the paragraph
+  // that explains it lives behind the `?` beside the card title.
+  var banner = '';
+  if (email.mode === 'disabled') {
+    banner = alertBox('warn', 'Integration disabled — configuration kept', '');
+  } else if (email.mode === 'untested') {
+    banner = alertBox('warn', 'Configured is not the same as working', '');
+  } else if (email.mode === 'failing') {
+    banner = alertBox('error', 'Platform email is failing', '');
+  } else {
+    banner = alertBox('success', 'Tested and working', '');
+  }
+
+  var actions = email.mode === 'disabled'
+    ? '<div class="actions-row">' +
+        '<button class="btn primary" onclick="enableIntegration()">Enable integration</button>' +
+        '<button class="btn outlined" onclick="openEdit()">Edit configuration</button>' +
+        '<span style="flex:1"></span>' +
+        '<button class="btn text danger" onclick="openRemove()">Remove integration</button>' +
+      '</div>'
+    : '<div class="actions-row">' +
+        '<button class="btn primary" onclick="openEdit()">Edit configuration</button>' +
+        '<button class="btn outlined" onclick="openTest()">Send test email</button>' +
+        '<span style="flex:1"></span>' +
+        '<button class="btn text" onclick="openDisable()">Disable</button>' +
+        '<button class="btn text danger" onclick="openRemove()">Remove integration</button>' +
+      '</div>';
+
+  var visitorLabel = emailDown()
+    ? 'Registration is unavailable — see the visitor view →'
+    : 'What visitors see →';
+
+  host.innerHTML = head +
+    '<div class="card-bd">' +
+      '<div class="kv-grid">' +
+        '<div><span class="kv-k">Provider family</span><span class="kv-v">' + providerLabel(email.provider) + '</span></div>' +
+        '<div><span class="kv-k">Sender address</span><span class="kv-v mono">' + esc(sender()) + '</span></div>' +
+        '<div><span class="kv-k">Credential</span><span class="kv-v">' + credChip + '</span></div>' +
+        '<div><span class="kv-k">Last test</span><span class="kv-v">' + esc(email.lastTestAt || '—') + '</span></div>' +
+        '<div class="span2"><span class="kv-k">Availability</span><span class="kv-v"><span class="chip ' + meta.cls + '"><span class="dot"></span>' + meta.label + '</span><span class="muted" style="font-size:12.5px">' + esc(availNote) + '</span></span></div>' +
+      '</div>' +
+      '<div style="margin-top:16px">' + banner + '</div>' +
+      actions +
+    '</div>' +
+    '<div class="card-ft"><span>Credential values are never returned to this page — only “configured”.</span>' +
+      '<button class="link" onclick="nav(\'register\',{state:\'form\',mode:email.mode})">' + visitorLabel + '</button></div>';
+}
+
+var recFilter = { consumer: 'all', outcome: 'all' };
+function recSet(key, value){ recFilter[key] = value; renderRecords(); }
+
+function renderRecords() {
+  var host = qs('#records-card');
+  if (!host) return;
+  var body;
+  if (!email.records.length) {
+    var msg = email.mode === 'none'
+      ? 'The integration is not configured, so no platform email has been sent.'
+      : 'No message has been sent with this integration yet. Status stays “configured, not yet verified” until a send succeeds.';
+    body = '<div class="card-bd"><div class="empty" style="border-style:solid;background:#fff"><div class="empty-ic">' + IC_RECORD + '</div><h4>No platform email attempts yet</h4><p>' + msg + '</p></div></div>';
+  } else {
+    var rows = email.records.filter(function (r) {
+      var c = recFilter.consumer === 'all' || r.consumer === recFilter.consumer;
+      var o = recFilter.outcome === 'all' || r.outcome === recFilter.outcome;
+      return c && o;
+    });
+    body = '<table><thead><tr><th>Time</th><th>Consumer</th><th>Recipient</th><th>Outcome</th><th>Failure reason</th></tr></thead><tbody>' +
+      (rows.length ? rows.map(function (r) {
+        var out;
+        if (r.outcome === 'Delivered') out = '<span class="chip ok"><span class="dot"></span>Delivered</span>';
+        else if (r.outcome === 'Failed') out = '<span class="chip danger"><span class="dot"></span>Failed</span>';
+        else out = '<span class="chip warn"><span class="dot"></span>' + esc(r.outcome) + '</span>';
+        var detail = r.detail && r.detail !== '—'
+          ? '<span class="mono-sm">' + esc(r.detail) + '</span>'
+          : '<span class="muted">—</span>';
+        return '<tr><td class="nowrap mono-sm">' + esc(r.t) + '</td><td>' + esc(r.consumer) + '</td><td class="mono-sm">' + esc(r.recipient) + '</td><td>' + out + '</td><td class="reason">' + detail + '</td></tr>';
+      }).join('') : '<tr><td colspan="5" class="muted" style="font-size:12.5px">No attempts match these filters.</td></tr>') + '</tbody></table>';
+  }
+  host.innerHTML = '<div class="card-hd">' +
+      '<div class="hd-main"><div class="hd-ic">' + IC_RECORD + '</div><div><h3>Platform email delivery record</h3>' +
+      '<p class="card-sub">One record per attempt — consumer, recipient, outcome and failure reason. Support can answer “did it send, and why not?”</p></div></div>' +
+      '<div class="hd-filters">' +
+      '<select class="input" style="width:auto;padding:5px 8px;font-size:12px" onchange="recSet(\'consumer\',this.value)">' +
+        ['all','Registration verification','Password reset','Password-changed notice','Test send'].map(function(c){
+          return '<option value="' + c + '"' + (recFilter.consumer === c ? ' selected' : '') + '>' + (c === 'all' ? 'All consumers' : c) + '</option>';
+        }).join('') + '</select>' +
+      '<select class="input" style="width:auto;padding:5px 8px;font-size:12px" onchange="recSet(\'outcome\',this.value)">' +
+        ['all','Delivered','Failed','Pending'].map(function(o){
+          return '<option value="' + o + '"' + (recFilter.outcome === o ? ' selected' : '') + '>' + (o === 'all' ? 'All outcomes' : o) + '</option>';
+        }).join('') + '</select>' +
+      '</div>' +
+    '</div>' + body +
+    '<div class="card-ft"><span>Records never contain a credential, message body, link or token.</span><span>Newest first</span></div>';
+}
+
+/* ═══════════════════ EDIT DIALOG ═══════════════════ */
+function openEdit() {
+  var m = email.mode;
+  editState = {
+    provider: m === 'none' ? 'SMTP' : email.provider,
+    fromAddress: m === 'none' ? '' : email.fromAddress,
+    fromName: m === 'none' ? 'Parthenon' : email.fromName,
+    smtp: {
+      host: m === 'SMTP' ? email.host : 'smtp.postmarkapp.com',
+      port: m === 'SMTP' ? email.port : '587',
+      username: m === 'SMTP' ? email.username : '',
+      tls: m === 'SMTP' ? email.tls : true
+    },
+    cred: '',
+    hadCred: m !== 'none' && email.credConfigured,
+    errors: []
+  };
+  drawEdit();
+}
+
+function captureEdit() {
+  var prov = editState.provider;
+  editState.fromAddress = val('ef-from', editState.fromAddress);
+  editState.fromName = val('ef-name', editState.fromName);
+  var credEl = document.getElementById('ef-cred');
+  if (credEl) editState.cred = credEl.value;
+  if (prov === 'SMTP') {
+    editState.smtp = {
+      host: val('ef-host', editState.smtp.host),
+      port: val('ef-port', editState.smtp.port),
+      username: val('ef-username', editState.smtp.username),
+      tls: checked('ef-tls', editState.smtp.tls)
+    };
+  }
+}
+
+function onProviderChange() {
+  captureEdit();
+  editState.provider = qs('#ef-provider').value;
+  editState.errors = [];
+  drawEdit();
+}
+
+function providerFields() {
+  if (editState.provider !== 'SMTP') {
+    return alertBox('info', 'API-key provider',
+      'No relay host is needed. The integration talks to the provider API using the API key below and sends from the sender address above.');
+  }
+  var s = editState.smtp;
+  return '<div class="field-row">' +
+      '<div class="field"><label for="ef-host">Relay host <span class="req">*</span></label>' +
+        '<input class="input" id="ef-host" value="' + esc(s.host) + '" placeholder="smtp.example.com"></div>' +
+      '<div class="field" style="max-width:132px"><label for="ef-port">Port <span class="req">*</span></label>' +
+        '<input class="input" id="ef-port" value="' + esc(s.port) + '" placeholder="587"></div>' +
+    '</div>' +
+    '<div class="field"><label for="ef-username">Username</label>' +
+      '<input class="input" id="ef-username" value="' + esc(s.username) + '" placeholder="apikey" autocomplete="off"></div>' +
+    '<div class="field"><label class="switch"><input type="checkbox" id="ef-tls" ' + (s.tls ? 'checked' : '') + '><span class="track"></span><span>Require TLS</span></label></div>';
+}
+
+function drawEdit() {
+  var prov = editState.provider;
+  var existing = editState.hadCred;
+  var credLabel = prov === 'SMTP' ? 'Relay password' : 'API key';
+  var credPlaceholder = existing ? '••••••••••••  stored — leave blank to keep it' : 'Paste the ' + credLabel.toLowerCase();
+  var errBlock = '';
+  if (editState.errors.length) {
+    errBlock = alertBox('error', 'Some settings need attention',
+      '<ul style="margin:4px 0 0;padding-left:18px">' + editState.errors.map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') + '</ul>');
+  }
+
+  var options = [
+    ['SMTP', 'SMTP relay'],
+    ['SENDGRID', 'SendGrid'],
+    ['RESEND', 'Resend']
+  ].map(function (o) {
+    return '<option value="' + o[0] + '"' + (prov === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+  }).join('');
+
+  var html = '<div class="dialog-hd">' +
+      '<h3>' + (email.mode === 'none' ? 'Configure platform email' : 'Edit platform email integration') + '</h3>' +
+      '<p class="dialog-sub">Exactly one integration is in force. It sends verification, password-reset and password-changed email for every workspace.</p>' +
+    '</div>' +
+    '<div class="dialog-bd">' + errBlock +
+      '<div class="field" style="margin-top:4px">' +
+        '<label for="ef-provider">Provider family</label>' +
+        '<select class="input" id="ef-provider" onchange="onProviderChange()">' + options + '</select>' +
+        '<p class="hint">The same families the platform already supports for notifications.</p>' +
+      '</div>' +
+      '<div class="field">' +
+        '<label for="ef-from">Sender address <span class="req">*</span></label>' +
+        '<input class="input" id="ef-from" type="email" value="' + esc(editState.fromAddress) + '" placeholder="no-reply@your-domain.com">' +
+        '<p class="hint">The From address every platform email uses. Your provider must authorise this sender.</p>' +
+      '</div>' +
+      '<div class="field">' +
+        '<label for="ef-name">Sender name</label>' +
+        '<input class="input" id="ef-name" value="' + esc(editState.fromName) + '" placeholder="Parthenon">' +
+      '</div>' +
+      '<div id="ef-provider-fields">' + providerFields() + '</div>' +
+      '<div class="field">' +
+        '<label for="ef-cred">' + credLabel + (existing ? '' : ' <span class="req">*</span>') + '</label>' +
+        '<input class="input" id="ef-cred" type="password" value="' + esc(editState.cred) + '" placeholder="' + esc(credPlaceholder) + '" autocomplete="new-password">' +
+        (existing
+          ? '<p class="hint">A credential is stored and marked <b>configured</b>. Leave this blank to keep it — the stored value is never returned to this screen. Typing a new value replaces it.</p>'
+          : '<p class="hint">Stored encrypted at rest. After saving, only a <b>configured</b> indicator is shown — never the value.</p>') +
+      '</div>' +
+      alertBox('info', 'Credentials are never echoed',
+        'Not in this form, a confirmation, a response, an export, a log or an audit entry. Saving without re-entering the secret preserves it.') +
+    '</div>' +
+    '<div class="dialog-ft">' +
+      '<button class="btn text" onclick="closeDialog()">Cancel</button>' +
+      '<button class="btn primary" onclick="saveEdit()">' + (email.mode === 'none' ? 'Save integration' : 'Save changes') + '</button>' +
+    '</div>';
+
+  openDialog(html, 580);
+}
+
+function saveEdit() {
+  captureEdit();
+  var errors = [];
+  var addr = (editState.fromAddress || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr)) errors.push('Sender address is required and must be a valid email address.');
+  if (editState.provider === 'SMTP') {
+    var host = (editState.smtp.host || '').trim();
+    var port = (editState.smtp.port || '').trim();
+    if (!host) errors.push('Relay host is required for an SMTP relay.');
+    if (!/^\d{1,5}$/.test(port) || +port < 1 || +port > 65535) errors.push('Port must be a number between 1 and 65535.');
+  }
+  var credProvided = (editState.cred || '').trim().length > 0;
+  var credLabel = editState.provider === 'SMTP' ? 'Relay password' : 'API key';
+  if (!credProvided && !editState.hadCred) errors.push(credLabel + ' is required the first time the integration is configured.');
+  if (errors.length) { editState.errors = errors; drawEdit(); return; }
+
+  var replaced = editState.hadCred && credProvided;
+
+  email.mode = 'untested';
+  email.enabled = true;
+  email.provider = editState.provider;
+  email.fromAddress = addr;
+  email.fromName = (editState.fromName || '').trim();
+  if (editState.provider === 'SMTP') {
+    email.host = editState.smtp.host.trim();
+    email.port = editState.smtp.port.trim();
+    email.username = editState.smtp.username.trim();
+    email.tls = editState.smtp.tls;
+  }
+  email.credConfigured = true;
+  email.credChangedAt = 'Today, ' + clock();
+  email.savedAt = 'Just now, ' + clock();
+  email.lastTestAt = '—';
+  email.lastSuccessAt = null;
+  email.lastFailAt = null;
+  email.lastFailReason = null;
+  editState.errors = [];
+
+  closeDialog();
+  renderAll();
+  showToast(replaced
+    ? 'Saved and credential replaced. The new value is never shown again — status is “Configured, not yet verified”.'
+    : 'Saved. Status is “Configured, not yet verified” until a test send succeeds.');
+}
+
+/* ═══════════════════ TEST SEND DIALOG ═══════════════════ */
+function openTest() {
+  if (email.mode === 'none') { showToast('Configure the integration before sending a test.'); return; }
+  testOutcome = 'success';
+  openDialog('<div class="dialog-hd"><h3>Send test email</h3>' +
+      '<p class="dialog-sub">Sends one message through ' + providerLabel(email.provider) + ' as <span class="mono">' + esc(sender()) + '</span>. The outcome updates the integration\'s status and last test time.</p>' +
+    '</div>' +
+    '<div class="dialog-bd">' +
+      '<div class="kv-grid" style="margin:4px 0 6px">' +
+        '<div><span class="kv-k">From</span><span class="kv-v mono">' + esc(sender()) + '</span></div>' +
+        '<div><span class="kv-k">Provider</span><span class="kv-v">' + providerLabel(email.provider) + '</span></div>' +
+      '</div>' +
+      '<div class="field">' +
+        '<label for="tf-recipient">Recipient <span class="req">*</span></label>' +
+        '<input class="input" id="tf-recipient" type="email" value="alex.harper@parthenon.example">' +
+        '<p class="hint">Any address you can check. This is a real send through the configured provider — the only way status earns “Working”.</p>' +
+      '</div>' +
+      '<div class="proto-control" style="margin:14px 0 0">' +
+        '<div class="pc-label">Prototype control — provider response</div>' +
+        '<div class="seg" id="tf-seg">' +
+          '<button class="on" data-out="success" onclick="setTestOutcome(this)">Provider accepts</button>' +
+          '<button data-out="fail" onclick="setTestOutcome(this)">Provider rejects</button>' +
+        '</div>' +
+        '<p class="pc-note">Choose “rejects” to see the failing state, the provider reason, and how the record and email-dependent screens change.</p>' +
+      '</div>' +
+      '<div id="tf-result" style="margin-top:12px"></div>' +
+    '</div>' +
+    '<div class="dialog-ft">' +
+      '<button class="btn text" onclick="closeDialog()">Close</button>' +
+      '<button class="btn primary" id="tf-send" onclick="sendTest()">Send test email</button>' +
+    '</div>', 560);
+}
+
+function setTestOutcome(btn) {
+  testOutcome = btn.getAttribute('data-out');
+  qsa('#tf-seg button').forEach(function (b) { b.classList.toggle('on', b === btn); });
+}
+
+function sendTest() {
+  var recEl = qs('#tf-recipient');
+  var rec = recEl.value.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rec)) {
+    recEl.classList.add('invalid');
+    qs('#tf-result').innerHTML = alertBox('error', 'Enter a recipient address', 'A valid email address is required to send a test message.');
+    return;
+  }
+  recEl.classList.remove('invalid');
+
+  var btn = qs('#tf-send');
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+  qs('#tf-result').innerHTML = '<div class="sending"><span class="spinner"></span>Sending through ' + providerLabel(email.provider) + '…</div>';
+
+  setTimeout(function () {
+    var t = 'Just now, ' + clock();
+    if (testOutcome === 'success') {
+      email.mode = 'working';
+      email.lastTestAt = t;
+      email.lastSuccessAt = t;
+      email.lastFailAt = null;
+      email.lastFailReason = null;
+      email.records.unshift({ t: t, consumer: 'Test send', recipient: rec, outcome: 'Delivered', detail: '—' });
+      qs('#tf-result').innerHTML = alertBox('success', 'Test message delivered',
+        'Delivered to <span class="mono-sm">' + esc(rec) + '</span> at ' + t + '. Status is now <b>Working</b> and the last test time is updated.');
+    } else {
+      var reason = failReasonFor(email.provider);
+      email.mode = 'failing';
+      email.lastTestAt = t;
+      email.lastFailAt = t;
+      email.lastFailReason = reason;
+      email.records.unshift({ t: t, consumer: 'Test send', recipient: rec, outcome: 'Failed', detail: reason });
+      qs('#tf-result').innerHTML = alertBox('error', 'Test message failed',
+        '<span class="mono-sm">' + esc(reason) + '</span><br>Status is now <b>Failing</b>. Self-serve registration is now unavailable, and verification and reset email degrade visibly for every visitor. Nothing else is affected, and nothing is retried into a false success.');
+    }
+    renderAll();
+    var b = document.getElementById('tf-send');
+    if (b) { b.disabled = false; b.textContent = 'Send another test'; }
+  }, 850);
+}
+
+/* ═══════════════════ DISABLE / ENABLE ═══════════════════ */
+function openDisable() {
+  openDialog('<div class="dialog-hd"><h3>Disable platform email</h3>' +
+      '<p class="dialog-sub">The configuration and the stored credential are kept. Nothing is sent while the integration is off.</p>' +
+    '</div>' +
+    '<div class="dialog-bd">' +
+      alertBox('warn', 'Platform email stops immediately',
+        'Verification and reset email become unavailable for every visitor, availability reads <b>Not configured</b>, and <b>self-serve registration is unavailable — no account is created</b> while it is off. Existing accounts and workspaces are unaffected, and password changes are never blocked.') +
+      '<p class="hint">To delete the configuration and destroy the credential, use <b>Remove integration</b> instead.</p>' +
+    '</div>' +
+    '<div class="dialog-ft">' +
+      '<button class="btn text" onclick="closeDialog()">Cancel</button>' +
+      '<button class="btn danger" onclick="disableIntegration()">Disable integration</button>' +
+    '</div>', 520);
+}
+
+function disableIntegration() {
+  email.mode = 'disabled';
+  email.enabled = false;
+  closeDialog();
+  renderAll();
+  showToast('Integration disabled — configuration kept, no email is sent, registration is unavailable.');
+}
+
+function enableIntegration() {
+  email.mode = 'untested';
+  email.enabled = true;
+  renderAll();
+  showToast('Integration enabled. Nothing has been sent yet, so status is “Configured, not yet verified”.');
+}
+
+/* ═══════════════════ REMOVE DIALOG ═══════════════════ */
+function openRemove() {
+  openDialog('<div class="dialog-hd"><h3>Remove platform email integration</h3>' +
+      '<p class="dialog-sub">Exactly one integration is in force. Removing it leaves the platform with no sender for lifecycle mail.</p>' +
+    '</div>' +
+    '<div class="dialog-bd">' +
+      alertBox('warn', 'Email will stop until a new integration is configured',
+        'This is a deliberate, explicit step — not a toggle you can flip back without re-entering the settings and credential.') +
+      '<ul class="done" style="margin:14px 0 0">' +
+        '<li><span class="tick danger">✕</span><div><b>Self-serve registration stops</b><span class="sub">The sign-up form is replaced by an honest “verification email cannot be sent, registration is unavailable” message for every visitor. No account or workspace is created.</span></div></li>' +
+        '<li><span class="tick danger">✕</span><div><b>New unverified accounts cannot activate</b><span class="sub">They stay blocked at sign-in and keep a resend action that will fail honestly until a new integration works.</span></div></li>' +
+        '<li><span class="tick danger">✕</span><div><b>Password reset email becomes unavailable</b><span class="sub">The sign-in entry point carries the same deployment-level “reset email is currently unavailable” message for all visitors.</span></div></li>' +
+        '<li><span class="tick">✓</span><div><b>Verified accounts and workspaces are unaffected</b><span class="sub">Sign-in, workspace use and existing passwords keep working. Password <i>changes</i> are never blocked; only the notice is.</span></div></li>' +
+      '</ul>' +
+      '<label style="display:flex;gap:9px;align-items:flex-start;font-size:12.5px;margin-top:16px;line-height:1.5">' +
+        '<input type="checkbox" id="rm-ack" onchange="qs(\'#rm-btn\').disabled=!this.checked" style="margin-top:3px">' +
+        '<span>I understand platform email will stop until a new integration is configured, that registration becomes unavailable, and that the stored credential is destroyed.</span>' +
+      '</label>' +
+    '</div>' +
+    '<div class="dialog-ft">' +
+      '<button class="btn text" onclick="closeDialog()">Cancel</button>' +
+      '<button class="btn danger" id="rm-btn" disabled onclick="removeIntegration()">Remove integration</button>' +
+    '</div>', 540);
+}
+
+function removeIntegration() {
+  email = clone(SEEDS.none);
+  closeDialog();
+  renderAll();
+  showToast('Integration removed. Platform email is “Not configured” — registration is unavailable and every email-dependent step says so honestly.');
+}
+
+/* ═══════════════════ DIALOG HOST ═══════════════════ */
+function openDialog(html, width) {
+  var scrim = qs('#scrim');
+  scrim.innerHTML = '<div class="dialog" role="dialog" aria-modal="true" style="max-width:' + (width || 560) + 'px">' + html + '</div>';
+  scrim.classList.add('show');
+}
+function closeDialog() { qs('#scrim').classList.remove('show'); qs('#scrim').innerHTML = ''; }
+function openDialogByName(name) {
+  if (name === 'edit') openEdit();
+  else if (name === 'test') openTest();
+  else if (name === 'disable') openDisable();
+  else if (name === 'remove') openRemove();
+}
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDialog(); });
+
+/* ═══════════════════ SHARED RESEND BLOCK ═══════════════════ */
+function resendControlsHTML() {
+  var down = emailDown();
+  var alerts = '';
+  if (down) {
+    alerts += alertBox('error', 'We couldn\'t send the verification email',
+      'Platform email is currently <b>' + availabilityWord() + '</b> on this deployment, so no verification message was sent. Your account stays <b>unverified</b> and sign-in stays locked. Resending will keep failing until a platform operator restores email.');
+  } else if (resend.kind === 'sent') {
+    alerts += alertBox('success', 'Verification email sent just now',
+      'Sent to <span class="mono-sm">' + esc(acct.email) + '</span>. It works once and expires in 24 hours. Any earlier link no longer works.');
+  } else if (resend.kind === 'unconfirmed') {
+    alerts += alertBox('warn', 'Resend attempted — delivery not confirmed',
+      'Platform email is configured but has not been proven with a test send, so we can\'t confirm the message left Parthenon. Your account stays unverified until the link is opened.');
+  }
+  if (resend.kind === 'throttled') {
+    alerts += alertBox('warn', 'You\'ve asked for this recently',
+      'Try again in <b>' + fmtCd() + '</b>. No new message was sent. If nothing arrives after that, ask your platform operator to check the platform email integration.');
+  }
+
+  var hint = resend.cooldown > 0
+    ? '<p class="hint" style="text-align:center">You can ask again in <b>' + fmtCd() + '</b>.</p>'
+    : '<p class="hint" style="text-align:center">Check your spam folder before resending — the link works once and expires in 24 hours.</p>';
+
+  return '<div style="margin-top:14px">' + alerts +
+    '<button class="btn secondary btn-block" type="button" onclick="resendVerification()">Resend verification email</button>' +
+    hint +
+    '</div>';
+}
+
+function startCooldown() {
+  resend.cooldown = 30;
+  clearInterval(cdTimer);
+  cdTimer = setInterval(function () {
+    resend.cooldown = Math.max(0, resend.cooldown - 1);
+    if (resend.cooldown === 0) { clearInterval(cdTimer); cdTimer = null; }
+    renderRegister();
+    renderSignin();
+    renderReset();
+  }, 1000);
+}
+
+function resendVerification() {
+  if (emailDown()) {
+    resend.kind = 'unavailable';
+    renderAll();
+    showToast('No verification email could be sent — platform email is unavailable.');
+    return;
+  }
+  if (resend.cooldown > 0) {
+    resend.kind = 'throttled';
+    renderAll();
+    return;
+  }
+  resend.kind = email.mode === 'untested' ? 'unconfirmed' : 'sent';
+  startCooldown();
+  renderAll();
+  showToast(resend.kind === 'sent'
+    ? 'Verification email sent.'
+    : 'Verification email attempted — delivery not confirmed.');
+}
+
+/* ═══════════════════ 7–9 · REGISTRATION ═══════════════════ */
+function suCapture() {
+  su.email = val('su-email', su.email) || su.email;
+  su.password = val('su-pass', su.password) || su.password;
+  su.confirm = val('su-confirm', su.confirm) || su.confirm;
+  su.org = val('su-org', su.org) || su.org;
+  su.slug = val('su-slug', su.slug) || su.slug;
+}
+
+function setRgMode(m) {
+  var down = (m === 'none' || m === 'disabled' || m === 'failing');
+  nav('register', { state: down ? 'unavailable' : 'form', mode: m });
+}
+function setRgSend(v) {
+  rgSend = v;
+  renderRegister();
+}
+
+function suNext() {
+  suCapture();
+  rgStep = 1;
+  renderRegister();
+  window.scrollTo(0, 0);
+}
+function suBack() {
+  suCapture();
+  rgStep = 0;
+  renderRegister();
+  window.scrollTo(0, 0);
+}
+function suSubmit() {
+  suCapture();
+  if (registrationUnavailable()) { renderRegister(); return; }
+  acct.email = su.email.trim();
+  acct.workspace = (su.slug || 'northwind').trim();
+  acct.verified = false;
+  acct.verifiedAt = null;
+  resend = { cooldown: 0, kind: null };
+
+  var t = 'Just now, ' + clock();
+  if (rgSend === 'fail') {
+    var reason = failReasonFor(email.provider);
+    email.mode = 'failing';
+    email.lastFailAt = t;
+    email.lastFailReason = reason;
+    email.records.unshift({ t: t, consumer: 'Registration verification', recipient: acct.email, outcome: 'Failed', detail: reason });
+  } else if (email.mode === 'untested') {
+    email.records.unshift({ t: t, consumer: 'Registration verification', recipient: acct.email, outcome: 'Accepted — not confirmed', detail: 'Provider accepted the message; delivery unproven on this deployment' });
+  } else {
+    email.records.unshift({ t: t, consumer: 'Registration verification', recipient: acct.email, outcome: 'Delivered', detail: '—' });
+  }
+
+  rgState = 'check';
+  current = { screen: 'register', state: 'check' };
+  renderAll();
+  qsa('.screen').forEach(function (s) { s.classList.toggle('active', s.id === 's-register'); });
+  window.scrollTo(0, 0);
+  showToast('Workspace created. No session was issued — the account must be verified before sign-in.');
+}
+
+function signupHTML() {
+  var modeSeg = ['working', 'untested', 'none', 'failing'].map(function (m) {
+    var labels = { working: 'Available (working)', untested: 'Configured, untested', none: 'Not configured', failing: 'Failing' };
+    return '<button data-mode="' + m + '" class="' + (email.mode === m ? 'on' : '') + '" onclick="setRgMode(\'' + m + '\')">' + labels[m] + '</button>';
+  }).join('');
+
+  var ctl = '<div class="proto-control">' +
+      '<div class="pc-label">Prototype control — platform email availability</div>' +
+      '<div class="seg" id="rg-mode-seg">' + modeSeg + '</div>' +
+      '<div class="pc-label" style="margin-top:12px">Prototype control — verification send outcome</div>' +
+      '<div class="seg" id="rg-send-seg">' +
+        '<button data-send="delivered" class="' + (rgSend === 'delivered' ? 'on' : '') + '" onclick="setRgSend(\'delivered\')">Delivered</button>' +
+        '<button data-send="fail" class="' + (rgSend === 'fail' ? 'on' : '') + '" onclick="setRgSend(\'fail\')">Send fails after the account is created</button>' +
+      '</div>' +
+      '<p class="pc-note">Registration is offered only while the integration is configured and enabled. “Untested” means the message may go out but delivery is unproven. Choosing a down state flips this page to “registration unavailable” — no account is created.</p>' +
+    '</div>';
+
+  var warn = email.mode === 'untested'
+    ? alertBox('warn', 'Verification email is configured but not yet proven',
+        'Registration is available. The verification message will be attempted, but this deployment has not confirmed that platform email works, so delivery can\'t be guaranteed — and sign-in stays locked until you verify.')
+    : '';
+
+  var stepper = '<div class="stepper">' +
+      '<span class="st ' + (rgStep === 0 ? 'on' : 'done') + '"><span class="num">' + (rgStep === 0 ? '1' : '✓') + '</span>Account</span>' +
+      '<span class="line"></span>' +
+      '<span class="st ' + (rgStep === 1 ? 'on' : '') + '"><span class="num">2</span>Organisation</span>' +
+    '</div>';
+
+  var step0 = '<div class="field" style="margin-top:6px"><label for="su-email">Email address</label>' +
+      '<input class="input" id="su-email" type="email" value="' + esc(su.email) + '" autocomplete="email"></div>' +
+    '<div class="field"><label for="su-pass">Password</label>' +
+      '<input class="input" id="su-pass" type="password" value="' + esc(su.password) + '" autocomplete="new-password">' +
+      '<p class="hint">At least 8 characters, including a letter and a number.</p></div>' +
+    '<div class="field"><label for="su-confirm">Confirm password</label>' +
+      '<input class="input" id="su-confirm" type="password" value="' + esc(su.confirm) + '" autocomplete="new-password"></div>' +
+    '<button class="btn primary btn-block" style="margin-top:18px" type="button" onclick="suNext()">Continue</button>';
+
+  var step1 = '<div class="field" style="margin-top:6px"><label for="su-org">Organisation name</label>' +
+      '<input class="input" id="su-org" value="' + esc(su.org) + '"></div>' +
+    '<div class="field"><label for="su-slug">Workspace address</label>' +
+      '<div style="display:flex;align-items:center;gap:6px">' +
+        '<span class="mono muted">/</span>' +
+        '<input class="input" id="su-slug" value="' + esc(su.slug) + '" style="flex:1">' +
+        '<span class="mono muted" style="font-size:11.5px">.parthenon.app</span>' +
+      '</div>' +
+      '<p class="hint">This is the address you\'ll use to reach the workspace. Your account comes first — the workspace is created with it.</p></div>' +
+    '<div style="display:flex;gap:8px;margin-top:18px">' +
+      '<button class="btn outlined" style="flex:1" type="button" onclick="suBack()">Back</button>' +
+      '<button class="btn primary" style="flex:2" type="button" onclick="suSubmit()">Create workspace</button>' +
+    '</div>';
+
+  return '<div class="auth-card wide">' + ctl +
+      '<div class="icon-badge" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M18 8v6"/><path d="M21 11h-6"/></svg></div>' +
+      '<h2 class="auth-title">Create your workspace</h2>' +
+      '<p class="auth-sub">Start with a Parthenon account, then name your organisation. You\'ll confirm your email before first sign-in.</p>' +
+      '<div style="margin-top:16px">' + warn + '</div>' +
+      stepper + (rgStep === 0 ? step0 : step1) +
+      '<div class="row-links"><span class="muted">Already have an account?</span><button class="link" type="button" onclick="nav(\'signin\',{state:\'form\',acct:\'unverified\'})">Sign in</button></div>' +
+    '</div>';
+}
+
+function registrationUnavailableHTML() {
+  return '<div class="auth-card wide">' +
+      '<button class="back" type="button" onclick="nav(\'signin\',{state:\'form\',acct:\'unverified\'})">← Back to sign in</button>' +
+      '<div class="icon-badge danger" aria-hidden="true">' + IC_MAIL + '</div>' +
+      '<h2 class="auth-title">Registration is unavailable</h2>' +
+      '<p class="auth-sub">Verification email cannot be sent on this deployment, so we can\'t create an account it would be impossible to activate.</p>' +
+      '<div style="margin-top:16px">' +
+        alertBox('error', 'Verification email cannot be sent — registration cannot proceed',
+          'Platform email is <b>' + availabilityWord() + '</b>. Every new self-serve account has to confirm its address before it can sign in, and that message can\'t leave Parthenon right now. <b>No account or workspace is created.</b> This message is the same for every visitor.') +
+      '</div>' +
+      '<ul class="done" style="margin-top:16px">' +
+        '<li><span class="tick">✓</span><div><b>Nothing was created</b><span class="sub">No account, no workspace, no membership — nothing to clean up or activate later.</span></div></li>' +
+        '<li><span class="tick">✓</span><div><b>Existing accounts are unaffected</b><span class="sub">Verified accounts keep signing in. OIDC-federated sign-in is unaffected and never needs platform verification mail.</span></div></li>' +
+      '</ul>' +
+      '<div class="mini-h">What to do</div>' +
+      '<ol class="steps">' +
+        '<li><div><b>Try again once platform email is restored</b><span class="sub">Only a platform operator can configure or repair the platform email integration.</span></div></li>' +
+        '<li><div><b>Signing in through an identity provider?</b><span class="sub">Use your provider instead — your credentials and address are managed there, not by Parthenon.</span></div></li>' +
+        '<li><div><b>Already have an account?</b><span class="sub">Sign in as usual; this only blocks new self-serve registrations.</span></div></li>' +
+      '</ol>' +
+      '<button class="btn primary btn-block" style="margin-top:16px" type="button" onclick="nav(\'signin\',{state:\'form\',acct:\'unverified\'})">Go to sign in</button>' +
+      '<div class="row-links"><button class="link" type="button" onclick="nav(\'platform\',{state:\'main\',mode:email.mode})">Platform email settings (operator view)</button></div>' +
+      '<p class="proto-annotation"><b>Prototype note —</b> this is the same page the platform settings card links to when the integration is not configured, disabled or failing. Registration is refused up front rather than creating an account that could never be activated.</p>' +
+    '</div>';
+}
+
+function checkEmailHTML() {
+  var alert;
+  if (email.mode === 'failing') {
+    alert = alertBox('error', 'We couldn\'t send the verification email',
+      'The platform email integration failed at ' + esc(email.lastFailAt || 'just now') + ': <span class="mono-sm">' + esc(email.lastFailReason || 'send failed') + '</span>. Your account and workspace were created, but no message was sent. Resending will fail until an operator fixes the integration.');
+  } else if (email.mode === 'disabled' || email.mode === 'none') {
+    alert = alertBox('error', 'We couldn\'t send the verification email',
+      'Email delivery is ' + availabilityWord() + ' on this deployment. Your account stays unverified and a message could not be sent — we\'re telling you rather than claiming one was.');
+  } else if (email.mode === 'untested') {
+    alert = alertBox('warn', 'Verification email not confirmed',
+      'Platform email is configured but hasn\'t been proven with a test send, so we can\'t confirm the message left Parthenon. Your account stays unverified until you open the link.');
+  } else {
+    alert = alertBox('success', 'Verification email sent',
+      'Sent to <span class="mono-sm">' + esc(acct.email) + '</span> just now. It works once and expires in 24 hours.');
+  }
+
+  var linkBtn = (!emailDown())
+    ? '<button class="btn outlined btn-block" style="margin-top:8px" type="button" onclick="openVerificationLink()">Open the verification link (prototype)</button>'
+    : '';
+
+  return '<div class="auth-card wide">' +
+      mailIcon('') +
+      '<h2 class="auth-title">Check your email</h2>' +
+      '<p class="auth-sub">Your workspace was created, but you\'re <b>not signed in</b>. Sign-in is locked until <span class="mono">' + esc(acct.email) + '</span> is verified.</p>' +
+      '<div class="center" style="margin-top:14px"><span class="addr-pill">' + IC_MAIL + '<span class="muted">' + esc(acct.email) + '</span></span></div>' +
+      '<ul class="done">' +
+        '<li><span class="tick warn">!</span><div><b>Account created — unverified</b><span class="sub">No authenticated session was issued at registration.</span></div></li>' +
+        '<li><span class="tick">✓</span><div><b>Workspace created</b><span class="sub">' + esc(acct.workspace) + ' is reserved for you but cannot be used until verification.</span></div></li>' +
+        '<li><span class="tick danger">✕</span><div><b>Sign-in locked</b><span class="sub">Signing in with the correct password is refused with an “email not verified” message until this link is opened.</span></div></li>' +
+      '</ul>' +
+      alert +
+      resendControlsHTML() +
+      linkBtn +
+      '<div class="row-links">' +
+        '<button class="link" type="button" onclick="nav(\'signin\',{state:\'form\',acct:\'unverified\'})">Back to sign in</button>' +
+        (emailDown() ? '<span>·</span><button class="link" type="button" onclick="nav(\'platform\',{state:\'main\',mode:email.mode})">Platform email settings</button>' : '') +
+      '</div>' +
+      '<p class="proto-annotation"><b>Prototype note —</b> this screen replaces onboarding. Registration never signs anyone in and never opens the workspace. Resending from here (or from the blocked sign-in screen) is throttled and reports honestly when nothing could be sent.</p>' +
+    '</div>';
+}
+
+function renderRegister() {
+  var host = qs('#rg-body');
+  if (!host) return;
+  if (rgState === 'check') { host.innerHTML = checkEmailHTML(); return; }
+  if (registrationUnavailable()) { host.innerHTML = registrationUnavailableHTML(); return; }
+  host.innerHTML = signupHTML();
+}
+
+/* ═══════════════════ 13–14 · SIGN-IN GATE ═══════════════════ */
+function signinFormHTML() {
+  var acctSeg = [
+    ['unverified', 'Unverified account'],
+    ['verified', 'Verified account']
+  ].map(function (o) {
+    return '<button data-acct="' + o[0] + '" class="' + (signinAcct === o[0] ? 'on' : '') + '" onclick="setSigninAcct(\'' + o[0] + '\')">' + o[1] + '</button>';
+  }).join('');
+
+  var ctl = '<div class="proto-control">' +
+      '<div class="pc-label">Prototype control — account state</div>' +
+      '<div class="seg" id="si-acct-seg">' + acctSeg + '</div>' +
+      '<p class="pc-note">Both states use the same password. On an unverified account the correct password is refused with an actionable “email not verified” message and no workspace access.</p>' +
+    '</div>';
+
+  return '<div class="auth-card">' + ctl +
+      '<div class="icon-badge" aria-hidden="true">' + IC_LOCK + '</div>' +
+      '<h2 class="auth-title">Sign in</h2>' +
+      '<p class="auth-sub">Sign in to your Parthenon workspace with the account you registered.</p>' +
+      '<div class="field" style="margin-top:18px"><label for="si-email">Email address</label>' +
+        '<input class="input" id="si-email" type="email" value="' + esc(acct.email) + '" autocomplete="email"></div>' +
+      '<div class="field"><label for="si-pass">Password</label>' +
+        '<input class="input" id="si-pass" type="password" value="correct-horse-9" autocomplete="current-password"></div>' +
+      '<button class="btn primary btn-block" style="margin-top:18px" type="button" onclick="submitSignin()">Sign in</button>' +
+      '<div class="row-links">' +
+        '<button class="link" type="button" onclick="nav(\'forgot\',{state:\'main\',mode:email.mode})">Forgot password?</button>' +
+        '<span>·</span>' +
+        '<button class="link" type="button" onclick="nav(\'register\',{state:\'form\',mode:email.mode})">Create your workspace</button>' +
+      '</div>' +
+      '<p class="hint center" style="margin-top:12px">Your organisation manages sign-in? Use your identity provider — verification email is your provider\'s responsibility, not Parthenon\'s.</p>' +
+    '</div>';
+}
+
+function setSigninAcct(v) {
+  signinAcct = v;
+  renderSignin();
+}
+
+function submitSignin() {
+  var e = val('si-email', acct.email);
+  if (e) acct.email = e.trim();
+  if (signinAcct === 'unverified') {
+    resend = { cooldown: 0, kind: null };
+    siState = 'blocked';
+    renderSignin();
+    window.scrollTo(0, 0);
+    return;
+  }
+  acct.verified = true;
+  acct.verifiedAt = 'Today, ' + clock();
+  siState = 'success';
+  renderSignin();
+  window.scrollTo(0, 0);
+}
+
+function blockedHTML() {
+  return '<div class="auth-card wide">' +
+      '<button class="back" type="button" onclick="backToSigninForm()">← Back to sign in</button>' +
+      '<div class="icon-badge warn" aria-hidden="true">' + IC_WARN + '</div>' +
+      '<h2 class="auth-title">Email not verified — sign-in is locked</h2>' +
+      '<p class="auth-sub">Your password is correct, but this account can\'t sign in until <span class="mono">' + esc(acct.email) + '</span> is verified.</p>' +
+      '<div class="center" style="margin-top:14px"><span class="addr-pill">' + IC_MAIL + '<span class="muted">' + esc(acct.email) + '</span></span></div>' +
+      '<div style="margin-top:16px">' +
+        alertBox('warn', 'This is not a wrong password',
+          'The account\'s email address has never been confirmed. Until it is, <b>no workspace or capability is available</b> — the sign-in is refused rather than opening a partially usable account.') +
+      '</div>' +
+      '<div class="mini-h">What to do</div>' +
+      '<ol class="steps">' +
+        '<li><div><b>Open the verification link we emailed you</b><span class="sub">It was sent when the workspace was created, to the address above. Check spam too; it works once and expires in 24 hours.</span></div></li>' +
+        '<li><div><b>Request it again if it never arrived</b><span class="sub">Use the resend action below. Asking too often is throttled with a plain “try again later”.</span></div></li>' +
+        '<li><div><b>Then sign in with the same password</b><span class="sub">Verification is the only thing unlocking this account — it does not change your password.</span></div></li>' +
+      '</ol>' +
+      resendControlsHTML() +
+      alertBox('info', 'Resetting your password won\'t unlock this',
+        'A password reset never verifies an address. The reset completion screen will still send you back here to verify — after the reset, sign-in stays blocked until the address is confirmed.') +
+      '<button class="btn outlined btn-block" style="margin-top:12px" type="button" onclick="nav(\'forgot\',{state:\'main\',mode:email.mode})">Forgot your password?</button>' +
+      (emailDown() ? '' : '<button class="btn text btn-block" style="margin-top:4px" type="button" onclick="openVerificationLink()">Open the verification link (prototype)</button>') +
+      '<div class="row-links">' +
+        '<button class="link" type="button" onclick="nav(\'register\',{state:\'form\',mode:email.mode})">Use a different account</button>' +
+        (emailDown() ? '<span>·</span><button class="link" type="button" onclick="nav(\'platform\',{state:\'main\',mode:email.mode})">Platform email settings</button>' : '') +
+      '</div>' +
+      '<p class="proto-annotation"><b>Prototype note —</b> the refusal is actionable because the caller proved knowledge of the password, but it still withholds every workspace surface. No dashboard, workspace switcher or account settings is reachable from here.</p>' +
+    '</div>';
+}
+
+function signedInHTML() {
+  return '<div class="auth-card">' +
+      '<div class="icon-badge good" aria-hidden="true">' + IC_CHECK + '</div>' +
+      '<h2 class="auth-title">You\'re signed in</h2>' +
+      '<p class="auth-sub">Signed in as <span class="mono">' + esc(acct.email) + '</span> — the address is verified and the workspace is available.</p>' +
+      alertBox('success', 'Workspace access granted',
+        'The dashboard and every capability in <b>' + esc(acct.workspace) + '</b> are now reachable. Verification happened before this session was issued.') +
+      '<button class="btn primary btn-block" type="button" onclick="nav(\'account\',{state:\'main\',mode:email.mode})">Open account settings</button>' +
+      '<div class="row-links"><button class="link" type="button" onclick="backToSigninForm()">Sign out</button></div>' +
+      '<p class="proto-annotation"><b>Prototype note —</b> the dashboard itself is out of scope for this prototype; verification only changes whether this point is reachable.</p>' +
+    '</div>';
+}
+
+function backToSigninForm() {
+  siState = 'form';
+  signinAcct = acct.verified ? 'verified' : 'unverified';
+  resend = { cooldown: 0, kind: null };
+  renderSignin();
+  window.scrollTo(0, 0);
+}
+
+function renderSignin() {
+  var host = qs('#si-body');
+  if (!host) return;
+  if (siState === 'blocked') { host.innerHTML = blockedHTML(); return; }
+  if (siState === 'success') { host.innerHTML = signedInHTML(); return; }
+  host.innerHTML = signinFormHTML();
+}
+
+/* ═══════════════════ 10–12 · VERIFICATION LINK ═══════════════════ */
+function openVerificationLink() {
+  current = { screen: 'verify', state: 'success' };
+  vfState = 'success';
+  renderAll();
+  qsa('.screen').forEach(function (s) { s.classList.toggle('active', s.id === 's-verify'); });
+  window.scrollTo(0, 0);
+}
+
+function requestNewVerification() {
+  if (emailDown()) {
+    resend = { cooldown: 0, kind: 'unavailable' };
+    nav('register', { state: 'check', keepResend: true });
+    showToast('No new link could be sent — platform email is unavailable.');
+    return;
+  }
+  resend = { cooldown: 30, kind: email.mode === 'untested' ? 'unconfirmed' : 'sent' };
+  startCooldown();
+  nav('register', { state: 'check', keepResend: true });
+  showToast(email.mode === 'untested'
+    ? 'New verification email attempted — delivery not confirmed.'
+    : 'A new verification email was sent; the previous link no longer works.');
+}
+
+function renderVerify() {
+  var host = qs('#vf-body');
+  if (!host) return;
+  qsa('#vf-seg button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-state') === vfState); });
+
+  if (vfState === 'success') {
+    host.innerHTML =
+      '<div class="icon-badge good" aria-hidden="true">' + IC_CHECK + '</div>' +
+      '<h2 class="auth-title">Your email address is verified</h2>' +
+      '<p class="auth-sub"><span class="mono">' + esc(acct.email) + '</span> is confirmed. You can now sign in and use ' + esc(acct.workspace) + '.</p>' +
+      '<ul class="done">' +
+        '<li><span class="tick">✓</span><div><b>Status updated immediately</b><span class="sub">The account is verified now — no page reload, no waiting for a sync.</span></div></li>' +
+        '<li><span class="tick">✓</span><div><b>Sign-in is unlocked</b><span class="sub">The same password that was refused a moment ago now opens the workspace.</span></div></li>' +
+        '<li><span class="tick">✓</span><div><b>This link is now spent</b><span class="sub">It works once. Opening it again reports that the address is already verified, with no further effect.</span></div></li>' +
+      '</ul>' +
+      '<button class="btn primary btn-block" type="button" onclick="completeVerification()">Continue to sign in</button>' +
+      '<p class="proto-annotation"><b>Prototype note —</b> verification is bound to the address that registered. Repeatedly requesting verification never creates a second account or workspace and never invalidates the existing one.</p>';
+    return;
+  }
+
+  if (vfState === 'expired') {
+    host.innerHTML =
+      '<div class="icon-badge warn" aria-hidden="true">' + IC_CLOCK + '</div>' +
+      '<h2 class="auth-title">This verification link has expired</h2>' +
+      '<p class="auth-sub">Verification links expire 24 hours after they are sent. This one is past that window, so it can\'t confirm the address.</p>' +
+      alertBox('warn', 'Your account is still unverified', 'Sign-in and every workspace stay locked until a new link is opened. Nothing else changed.') +
+      '<button class="btn primary btn-block" type="button" onclick="requestNewVerification()">Request a new verification email</button>' +
+      '<button class="btn text btn-block" style="margin-top:6px" type="button" onclick="nav(\'signin\',{state:\'form\',acct:\'unverified\'})">Back to sign in</button>' +
+      '<p class="proto-annotation"><b>Why this state exists —</b> an expired link fails with a reason and a route forward, rather than a silent error page.</p>';
+    return;
+  }
+
+  host.innerHTML =
+    '<div class="icon-badge warn" aria-hidden="true">' + IC_WARN + '</div>' +
+    '<h2 class="auth-title">This verification link has already been used</h2>' +
+    '<p class="auth-sub">Each link works once. This one has already been opened, so it can\'t be used again.</p>' +
+    alertBox('warn', 'No further effect',
+      acct.verified
+        ? 'This address is already <b>verified</b> — sign in to continue. Opening the link again changed nothing.'
+        : 'This link has been spent and the address is still unverified. Request a new link to activate the account.') +
+    '<button class="btn primary btn-block" type="button" onclick="nav(\'signin\',{state:\'form\',acct:' + (acct.verified ? "'verified'" : "'unverified'") + '})">Continue to sign in</button>' +
+    '<button class="btn outlined btn-block" style="margin-top:8px" type="button" onclick="requestNewVerification()">Request a new verification email</button>' +
+    '<p class="proto-annotation"><b>Why this state exists —</b> a used link is refused explicitly, so a user is never left guessing whether verification went through.</p>';
+}
+
+function completeVerification() {
+  acct.verified = true;
+  acct.verifiedAt = 'Just now, ' + clock();
+  nav('signin', { state: 'form', acct: 'verified', mode: email.mode });
+  showToast('Address verified — sign-in is unlocked.');
+}
+
+/* ═══════════════════ 15–16 · FORGOT PASSWORD ═══════════════════ */
+function setFgAddr(btn) {
+  qsa('#fg-seg button').forEach(function (b) { b.classList.toggle('on', b === btn); });
+  var input = qs('#fg-email');
+  input.value = btn.getAttribute('data-addr');
+  input.classList.remove('invalid');
+  qs('#fg-email-err').hidden = true;
+}
+
+function setForgotAvail(mode) {
+  applyMode(mode);
+  renderAll();
+  showToast(mode === 'working'
+    ? 'Platform email available — reset requests will be delivered.'
+    : 'Platform email unavailable — reset requests cannot be delivered.');
+}
+
+function submitForgot() {
+  var input = qs('#fg-email');
+  var value = input.value.trim();
+  var valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  input.classList.toggle('invalid', !valid);
+  qs('#fg-email-err').hidden = valid;
+  if (!valid) return;
+  fgState = 'sent';
+  renderForgot();
+  window.scrollTo(0, 0);
+}
+
+function forgotEdit() {
+  fgState = 'form';
+  renderForgot();
+  var input = qs('#fg-email');
+  input.classList.remove('invalid');
+  qs('#fg-email-err').hidden = true;
+}
+
+function renderForgot() {
+  var hostAvail = qs('#fg-avail');
+  var form = qs('#fg-form');
+  var result = qs('#fg-result');
+  if (!hostAvail || !form || !result) return;
+
+  var down = emailDown();
+  var inp = qs('#fg-email');
+  qsa('#fg-seg button').forEach(function (b) { b.classList.toggle('on', inp && b.getAttribute('data-addr') === inp.value); });
+  qsa('#fg-avail-seg button').forEach(function (b) {
+    b.classList.toggle('on', b.getAttribute('data-mode') === (down ? 'none' : 'working'));
+  });
+
+  hostAvail.innerHTML = (fgState === 'form' && down)
+    ? alertBox('warn', 'Reset email is currently unavailable',
+      'Platform email is not available on this deployment, so no reset email can be sent. This message is shown to everyone — it does not depend on whether an address has an account.')
+    : '';
+
+  form.hidden = fgState === 'sent';
+  result.hidden = fgState !== 'sent';
+  if (fgState !== 'sent') return;
+
+  var addr = inp ? inp.value.trim() : acct.email;
+  var safe = '<span class="mono">' + esc(addr) + '</span>';
+
+  if (down) {
+    result.innerHTML =
+      '<div class="icon-badge danger" aria-hidden="true">' + IC_WARN + '</div>' +
+      '<h2 class="auth-title">We couldn\'t send the reset email</h2>' +
+      '<p class="auth-sub">Your request was recorded. Nothing about your account has changed.</p>' +
+      alertBox('error', 'Email delivery isn\'t available on this deployment',
+        'No reset email was sent for ' + safe + '. We\'re telling you instead of showing a confirmation for a message that never left Parthenon. This affects everyone — it is not specific to your address.') +
+      '<div class="mini-h">What to do</div><ol class="steps">' +
+        '<li><div><b>Contact your platform administrator</b><span class="sub">Only a platform operator can restore outbound email for this deployment.</span></div></li>' +
+        '<li><div><b>Ask them to check the platform email integration</b><span class="sub">They can see whether it is unconfigured, untested, working or failing — and the failure reason.</span></div></li>' +
+        '<li><div><b>Request a new link once it is restored</b><span class="sub">Return here afterwards. Until then, don\'t wait on a link that cannot arrive.</span></div></li>' +
+      '</ol>' +
+      '<button class="btn primary btn-block" style="margin-top:16px" type="button" onclick="forgotEdit()">Use a different address</button>' +
+      '<button class="btn text btn-block" style="margin-top:4px" type="button" onclick="nav(\'signin\',{state:\'form\',acct:\'unverified\'})">Back to sign in</button>' +
+      '<p class="proto-annotation"><b>Prototype note —</b> toggle the address control and submit again. This panel is identical for a known and an unknown address; the failure is a deployment fact, never an account-existence oracle.</p>';
+    return;
+  }
+
+  var caveat = email.mode === 'untested'
+    ? '<p class="hint" style="text-align:center;margin-top:10px">Email delivery is configured but not yet verified on this deployment, so we can\'t confirm the message left Parthenon. The request is recorded either way.</p>'
+    : '<p class="hint" style="text-align:center;margin-top:10px">The link expires in 30 minutes and works once. If it hasn\'t arrived, check your spam folder before requesting another.</p>';
+
+  var title = email.mode === 'untested' ? 'We\'ve attempted to send reset instructions' : 'Check your email';
+  var lead = email.mode === 'untested'
+    ? 'If an account exists for ' + safe + ', a reset email has been attempted.'
+    : 'If an account exists for ' + safe + ', we\'ve sent reset instructions.';
+
+  result.innerHTML =
+    '<div class="icon-badge good" aria-hidden="true">' + IC_MAIL + '</div>' +
+    '<h2 class="auth-title">' + title + '</h2>' +
+    '<p class="auth-sub">' + lead + '</p>' +
+    caveat +
+    '<button class="btn primary btn-block" style="margin-top:16px" type="button" onclick="showToast(\'Prototype — a second request in a short window would be throttled.\')">Send another link</button>' +
+    '<button class="btn outlined btn-block" style="margin-top:8px" type="button" onclick="openResetLink()">Open the reset link (prototype)</button>' +
+    '<div class="row-links">' +
+      '<button class="link" type="button" onclick="forgotEdit()">Use a different address</button>' +
+      '<span>·</span>' +
+      '<button class="link" type="button" onclick="nav(\'signin\',{state:\'form\',acct:\'unverified\'})">Back to sign in</button>' +
+    '</div>' +
+    '<p class="proto-annotation"><b>Prototype note —</b> this panel, its wording and next step are identical whether or not the address belongs to an account. Toggle the address control and submit to compare. A completed reset never verifies the address.</p>';
+}
+
+function openResetLink() {
+  rsState = 'setpw';
+  rsAcct = acct.verified ? 'verified' : 'unverified';
+  nav('reset', { state: 'setpw', acct: rsAcct, mode: email.mode });
+}
+
+/* ═══════════════════ 17–18 · RESET LINK / COMPLETION ═══════════════════ */
+function setRsAcct(v) { rsAcct = v; renderReset(); }
+function setNewPassword() {
+  rsState = 'done';
+  if (rsAcct === 'verified') { acct.verified = true; }
+  renderReset();
+  window.scrollTo(0, 0);
+}
+
+function renderReset() {
+  var host = qs('#rs-body');
+  if (!host) return;
+
+  var ctl = '<div class="proto-control">' +
+      '<div class="pc-label">Prototype control — account state when the reset completes</div>' +
+      '<div class="seg">' +
+        '<button class="' + (rsAcct === 'unverified' ? 'on' : '') + '" onclick="setRsAcct(\'unverified\')">Unverified account</button>' +
+        '<button class="' + (rsAcct === 'verified' ? 'on' : '') + '" onclick="setRsAcct(\'verified\')">Verified account</button>' +
+      '</div>' +
+      '<p class="pc-note">A reset only changes the password. On an unverified account, completing it leaves sign-in blocked — the completion surface says so and offers a resend.</p>' +
+    '</div>';
+
+  if (rsState === 'setpw') {
+    host.innerHTML = ctl +
+      '<button class="back" type="button" onclick="nav(\'signin\',{state:\'form\',acct:' + (acct.verified ? "'verified'" : "'unverified'") + '})">← Back to sign in</button>' +
+      '<div class="icon-badge" aria-hidden="true">' + IC_LOCK + '</div>' +
+      '<h2 class="auth-title">Choose a new password</h2>' +
+      '<p class="auth-sub">You opened a reset link for <span class="mono">' + esc(acct.email) + '</span>. This link works once.</p>' +
+      '<div class="field" style="margin-top:18px"><label for="rs-pass">New password</label>' +
+        '<input class="input" id="rs-pass" type="password" value="new-correct-horse-9" autocomplete="new-password">' +
+        '<p class="hint">At least 8 characters, including a letter and a number.</p></div>' +
+      '<div class="field"><label for="rs-confirm">Confirm new password</label>' +
+        '<input class="input" id="rs-confirm" type="password" value="new-correct-horse-9" autocomplete="new-password"></div>' +
+      '<button class="btn primary btn-block" style="margin-top:18px" type="button" onclick="setNewPassword()">Set new password</button>' +
+      '<p class="hint center" style="margin-top:10px">Resetting a password never verifies an email address.</p>';
+    return;
+  }
+
+  if (rsAcct === 'verified') {
+    host.innerHTML = ctl +
+      '<div class="icon-badge good" aria-hidden="true">' + IC_CHECK + '</div>' +
+      '<h2 class="auth-title">Your password has been changed</h2>' +
+      '<p class="auth-sub">The new password is active. This account\'s address is already verified, so sign-in is available.</p>' +
+      alertBox('success', 'Sign in with your new password',
+        'Every other session was signed out. The workspace is available as before.') +
+      '<button class="btn primary btn-block" type="button" onclick="nav(\'signin\',{state:\'form\',acct:\'verified\'})">Continue to sign in</button>' +
+      '<p class="proto-annotation"><b>Prototype note —</b> a verified account is unaffected by the verification gate before or after a reset.</p>';
+    return;
+  }
+
+  host.innerHTML = ctl +
+    '<div class="icon-badge warn" aria-hidden="true">' + IC_WARN + '</div>' +
+    '<h2 class="auth-title">Your password is set — your email is still unverified</h2>' +
+    '<p class="auth-sub">The new password is active, but <span class="mono">' + esc(acct.email) + '</span> has not been confirmed, so sign-in stays locked.</p>' +
+    alertBox('warn', 'A password reset does not bypass verification',
+      'Resetting proves you can read a reset link, not that the account\'s address is confirmed. Until the address is verified, <b>no sign-in and no workspace capability</b> is available — the same gate as before the reset.') +
+    resendControlsHTML() +
+    '<button class="btn primary btn-block" style="margin-top:12px" type="button" onclick="nav(\'signin\',{state:\'blocked\',acct:\'unverified\',mode:email.mode})">Back to sign in</button>' +
+    (emailDown() ? '' : '<button class="btn text btn-block" style="margin-top:4px" type="button" onclick="openVerificationLink()">Open the verification link (prototype)</button>') +
+    '<p class="proto-annotation"><b>Prototype note —</b> the reset completion surface is where people most often assume they are unblocked. It states the gate, names the address and offers a resend instead of implying success.</p>';
+}
+
+/* ═══════════════════ 19 · PASSWORD CHANGED ═══════════════════ */
+function renderPasswordChanged() {
+  var lead = qs('#pc-lead');
+  var alertHost = qs('#pc-alert');
+  var list = qs('#pc-list');
+  if (!lead || !alertHost || !list) return;
+
+  var down = emailDown();
+
+  lead.innerHTML = down
+    ? 'Your password is changed and active. We couldn\'t send the confirmation email — platform email is unavailable on this deployment.'
+    : 'Your password is changed and active for every workspace you belong to. All other sessions were signed out.';
+
+  if (down) {
+    alertHost.innerHTML = alertBox('warn', 'The password change went through — the notice did not',
+      'The change is recorded and active. Only the informational email could not be sent, so nothing is retried into a false “sent” claim.');
+  } else if (email.mode === 'untested') {
+    alertHost.innerHTML = alertBox('info', 'Confirmation email attempted',
+      'Platform email is configured but not yet verified on this deployment, so delivery of the notice cannot be confirmed.');
+  } else {
+    alertHost.innerHTML = alertBox('success', 'Confirmation email sent',
+      'We emailed <span class="mono-sm">' + esc(acct.email) + '</span> at ' + clock() + ' to confirm the password changed.');
+  }
+
+  var notifItem;
+  if (down) {
+    notifItem = { cls: 'tick warn', ic: '!', title: 'Confirmation email not sent', sub: 'Platform email is not available, so no notice could be delivered. This does not affect the password itself.' };
+  } else if (email.mode === 'untested') {
+    notifItem = { cls: 'tick warn', ic: '!', title: 'Confirmation email attempted — unconfirmed', sub: 'The platform email integration has not been verified with a test send, so delivery could not be confirmed.' };
+  } else {
+    notifItem = { cls: 'tick', ic: '✓', title: 'Confirmation email sent', sub: acct.email + ' was told the password changed.' };
+  }
+
+  list.innerHTML =
+    '<li><span class="tick">✓</span><div><b>Signed out elsewhere</b><span class="sub">Every other session for this account ended. The browser you reset from stays signed in.</span></div></li>' +
+    '<li><span class="' + notifItem.cls + '">' + notifItem.ic + '</span><div><b>' + notifItem.title + '</b><span class="sub">' + notifItem.sub + '</span></div></li>' +
+    '<li><span class="tick">✓</span><div><b>One account, every workspace</b><span class="sub">The new password works in ' + esc(acct.workspace) + ' and in every other workspace this account belongs to.</span></div></li>';
+}
+
+/* ═══════════════════ 20 · ACCOUNT SETTINGS (VERIFIED) ═══════════════════ */
+function renderAccount() {
+  var host = qs('#ac-body');
+  if (!host) return;
+
+  host.innerHTML = '<div class="card">' +
+      '<div class="card-hd"><div><h3>Account</h3><p class="card-sub">One Parthenon account, separate from any workspace membership.</p></div>' +
+        '<span class="badge ok"><span class="dot"></span>Verified</span></div>' +
+      '<div class="card-bd"><div class="kv-grid">' +
+        '<div><span class="kv-k">Name</span><span class="kv-v">Priya Raman</span></div>' +
+        '<div><span class="kv-k">Role</span><span class="kv-v">Workspace root</span></div>' +
+        '<div><span class="kv-k">Email address</span><span class="kv-v">' + esc(acct.email) + '</span></div>' +
+        '<div><span class="kv-k">Verified on</span><span class="kv-v">' + esc(acct.verifiedAt || 'Today, 14:31') + '</span></div>' +
+      '</div></div>' +
+      '<div class="card-ft"><span>Verification is a one-time gate at first sign-in.</span><span>No reminder or banner is needed</span></div>' +
+    '</div>' +
+    '<div style="margin-top:16px">' + alertBox('success', 'Your email address is verified',
+      'Sign-in and every workspace are available. Nothing needs attention here.') + '</div>' +
+    '<div class="card" style="margin-top:16px">' +
+      '<div class="card-hd"><div><h3>Who this affects</h3><p class="card-sub">The verification gate applies to new self-serve registrations only.</p></div></div>' +
+      '<div class="card-bd">' +
+        '<ul class="done" style="margin:0">' +
+          '<li><span class="tick">✓</span><div><b>Verified accounts are unaffected</b><span class="sub">Sign-in, workspace use and quotas are exactly as before.</span></div></li>' +
+          '<li><span class="tick">✓</span><div><b>Accounts that existed before this shipped are grandfathered as verified</b><span class="sub">Nobody is retroactively asked to confirm an address they supplied earlier.</span></div></li>' +
+          '<li><span class="tick">✓</span><div><b>OIDC-federated users are unaffected</b><span class="sub">Their credentials and address are their identity provider\'s responsibility; their sign-in is never gated by platform email.</span></div></li>' +
+        '</ul>' +
+      '</div>' +
+      '<div class="card-ft"><span>An unverified account never reaches this page.</span>' +
+        '<button class="link" onclick="nav(\'signin\',{state:\'blocked\',acct:\'unverified\',mode:\'working\'})">See the blocked sign-in state →</button></div>' +
+    '</div>';
+}
+
+/* ═══════════════════ Misc ═══════════════════ */
+function tenancyToast(on) {
+  qs('#tenancy-label').textContent = on ? 'Enabled' : 'Disabled';
+  showToast(on
+    ? 'Prototype — would show the adoption warning and require the confirmation phrase before enabling.'
+    : 'Prototype — multi-tenancy disabled. Platform email is unaffected.');
+}
+
+(function boot() {
+  applyMode('untested');
+  var input = qs('#fg-email');
+  if (input) {
+    input.addEventListener('input', function () {
+      qs('#fg-email-err').hidden = true;
+      input.classList.remove('invalid');
+    });
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') submitForgot(); });
+  }
+  nav('platform', { state: 'main' });
+})();
+</script>
+</body>
+</html>

@@ -19,6 +19,7 @@ Decision Model Providers is the central catalogue for decision-skill vendors and
 - Decision model evaluations pass through the same guardrail checks as regular agent model usage; guardrails for decision models are managed in this module, reusing the platform guardrail system
 - Decision model usage is metered against the same budget/spend limits as regular agent model usage; breaches and budget exhaustion block evaluations with the same observable outcomes and audit trail
 - Execution and audit records identify the provider and model used for each decision evaluation
+- Provider registration and update — including replacing a credential (the value is never echoed) and enabling or disabling individual models — can also be performed conversationally through the [Control Center Assistant](control-center-assistant.md), at parity with this module's forms and under the same permission and preview-and-approve rules
 
 ## Key Concepts
 - **Decision Model Provider**: A registered decision-skill vendor with its own configuration and credentials
@@ -37,6 +38,7 @@ Decision Model Providers is the central catalogue for decision-skill vendors and
 - A provider still referenced by decision tools cannot be deleted — a clear error names the blocking references
 - Duplicate provider names (per vendor) are rejected with a clear, user-friendly message
 - Connection tests can be run before saving and at any time afterwards, with results shown to the administrator
+- Providers can be registered and updated conversationally, including replacing a credential and toggling model enablement, each change previewed and approved first; a credential value is never shown or echoed in the conversation, which reports only that it is configured
 
 ### Model Enablement
 - Administrators can view a provider's model catalogue and toggle individual models on or off; changes take effect immediately for decision tool authoring

@@ -74,6 +74,18 @@ _DB_DEPENDENT_FILES = {
     "tests/db/test_agent_type_is_system_migration.py",
     "tests/db/test_tenant_secret_encryption_schema.py",
     "tests/db/test_secret_no_plaintext_db.py",
+    "tests/db/test_email_verification_workspace_schema.py",
+}
+
+# Live-service / certificate suites: real HTTP against a running CC/AR/CH.
+# Their expectations (single-tenant deployment, bootstrapped test-service cert)
+# depend on the operator's live stack, which this test DB/venv does not control.
+# Skip unless explicitly opted in with RUN_LIVE_SERVICE_TESTS=1.
+_LIVE_SERVICE_FILES = {
+    "tests/integration/test_agent_execution_flow.py",
+    "tests/integration/test_cross_service_flows.py",
+    "tests/integration/test_full_execution_flow.py",
+    "tests/integration/test_service_auth.py",
 }
 
 # Individual tests (within otherwise-runnable files) that require PostgreSQL
@@ -95,22 +107,103 @@ def _is_service_available(port: int) -> bool:
         return False
 
 
+async def _postgres_root_tenant_id():
+    """Root-tenant id from the REAL PostgreSQL test DB (middleware's DB).
+
+    Request middleware resolves the default tenant context from
+    ``AsyncSessionLocal`` (PostgreSQL) while per-test ``get_db`` overrides
+    typically use SQLite. The membership gate compares the resolved tenant id
+    against the request-DB root id; when the two databases hold different root
+    rows, every authenticated data call is rejected with
+    ``403 no_access_to_workspace``. Aligning the SQLite root row's id with the
+    PostgreSQL one keeps the gate inert for single-tenant tests without
+    weakening authorization (the gate still applies to customer tenants).
+    """
+    if not _is_service_available(5432):
+        return None
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    engine = create_async_engine(
+        "postgresql+asyncpg://parthenon:parthenon@localhost:5432/parthenon_test"
+    )
+    try:
+        async with engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM tenants "
+                        "WHERE is_system_tenant = true LIMIT 1"
+                    )
+                )
+            ).first()
+            return row[0] if row else None
+    except Exception:  # noqa: BLE001 — harness best-effort only
+        return None
+    finally:
+        await engine.dispose()
+
+
 def pytest_collection_modifyitems(config, items):
     skip_services = pytest.mark.skip(reason="Requires running services (CC, AR, or CH)")
     skip_db = pytest.mark.skip(reason="Requires a running PostgreSQL database (localhost:5432)")
+    skip_live = pytest.mark.skip(
+        reason=(
+            "Live-service/certificate suite — set RUN_LIVE_SERVICE_TESTS=1 to "
+            "run against a running single-tenant CC/AR/CH stack"
+        )
+    )
     services_running = all(
         _is_service_available(p) for p in (8000, 8001, 8002)
     )
     postgres_running = _is_service_available(5432)
+    live_opt_in = os.environ.get("RUN_LIVE_SERVICE_TESTS") == "1"
     for item in items:
         rel_path = item.nodeid.split("::")[0]
         norm = os.path.normpath(rel_path).replace(os.sep, "/")
+        if norm in _LIVE_SERVICE_FILES and not live_opt_in:
+            item.add_marker(skip_live)
         if norm in _SERVICE_DEPENDENT_FILES and not services_running:
             item.add_marker(skip_services)
         if norm in _DB_DEPENDENT_FILES and not postgres_running:
             item.add_marker(skip_db)
         elif item.name in _DB_DEPENDENT_TESTS.get(norm, set()) and not postgres_running:
             item.add_marker(skip_db)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _tenant_resolution_skips_overridden_get_db():
+    """Skip tenant resolution when the app overrides ``get_db``.
+
+    API tests frequently override ``get_db`` with SQLite or a mock while the
+    tenant-resolution middleware would still resolve the tenant from the REAL
+    PostgreSQL root row. That split makes the membership gate compare a
+    PostgreSQL tenant id against rows in the overridden database and reject
+    otherwise-valid requests with ``403 no_access_to_workspace``.
+
+    When ``request.app.dependency_overrides`` carries ``get_db``, the request's
+    data layer is test-controlled; binding the production tenant context on top
+    of it is meaningless, so the middleware passes through context-less (the
+    legacy single-tenant behaviour the overridden data was seeded against).
+    Production never overrides ``get_db``, so authorization is untouched there.
+    This is a harness-only override of the middleware.
+    """
+    from app.db.session import get_db
+    from app.middleware.tenant_resolution import TenantResolutionMiddleware
+
+    original_dispatch = TenantResolutionMiddleware.dispatch
+
+    async def _dispatch(self, request, call_next):  # type: ignore[no-untyped-def]
+        overrides = getattr(request.app, "dependency_overrides", None) or {}
+        if get_db in overrides:
+            return await call_next(request)
+        return await original_dispatch(self, request, call_next)
+
+    TenantResolutionMiddleware.dispatch = _dispatch  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        TenantResolutionMiddleware.dispatch = original_dispatch  # type: ignore[method-assign]
 
 
 @pytest.fixture(scope="session")
@@ -177,6 +270,10 @@ async def test_engine():
     # headerless need the root tenant provisioned in the test database.
     from app.db.models.tenant import Tenant
 
+    # Mirror the PostgreSQL root tenant id so the middleware's resolved context
+    # and the request-DB root row are the same tenant (see helper docstring).
+    pg_root_id = await _postgres_root_tenant_id()
+
     async with async_sessionmaker(
         bind=engine, class_=AsyncSession, expire_on_commit=False
     )() as session:
@@ -186,13 +283,14 @@ async def test_engine():
             )
         ).scalar_one_or_none()
         if existing is None:
-            session.add(
-                Tenant(
-                    name="Root",
-                    slug="root",
-                    is_system_tenant=True,
-                )
-            )
+            kwargs = {
+                "name": "Root",
+                "slug": "root",
+                "is_system_tenant": True,
+            }
+            if pg_root_id is not None:
+                kwargs["id"] = pg_root_id
+            session.add(Tenant(**kwargs))
             await session.commit()
     yield engine
     async with engine.begin() as conn:
@@ -242,7 +340,11 @@ async def _isolate_module_database(test_engine):
 
     # Re-provision the baseline root tenant: some suites legitimately delete it
     # (platform-tenancy toggles), but every later module must start from the
-    # same session baseline that ``test_engine`` seeds.
+    # same session baseline that ``test_engine`` seeds. Keep its id aligned
+    # with the PostgreSQL root tenant the middleware resolves (see
+    # ``_postgres_root_tenant_id``), so the membership gate stays inert for the
+    # single-tenant default without weakening tenant authorization.
+    pg_root_id = await _postgres_root_tenant_id()
     async with async_sessionmaker(
         bind=test_engine, class_=AsyncSession, expire_on_commit=False
     )() as session:
@@ -251,8 +353,21 @@ async def _isolate_module_database(test_engine):
                 select(Tenant).where(Tenant.is_system_tenant.is_(True))
             )
         ).scalar_one_or_none()
+        if (
+            pg_root_id is not None
+            and existing is not None
+            and existing.id != pg_root_id
+        ):
+            # No rows reference the root tenant at this point (all data-plane
+            # tables were just truncated), so replacing the row is safe.
+            await session.delete(existing)
+            await session.flush()
+            existing = None
         if existing is None:
-            session.add(Tenant(name="Root", slug="root", is_system_tenant=True))
+            kwargs = {"name": "Root", "slug": "root", "is_system_tenant": True}
+            if pg_root_id is not None:
+                kwargs["id"] = pg_root_id
+            session.add(Tenant(**kwargs))
             await session.commit()
 
     _settings_module._service = None

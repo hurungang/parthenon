@@ -208,3 +208,37 @@ Control Center is the only service that holds key material or decrypts; Agent Ru
 | **Secret Verification** | `secret.verification.failures_total` | Non-clean exits from the secrets audit — the audit verdict; a non-zero value means legacy or plaintext-suspect work remains |
 
 Alert names and first actions for these series are in [monitoring-alerts.md](monitoring-alerts.md) under Secret Protection Alerts; the dashboard is in [monitoring-dashboards.md](monitoring-dashboards.md) under Secret Protection; the operator triage is [runbooks/secret-protection-failure.md](runbooks/secret-protection-failure.md).
+
+### Platform Email & Account Lifecycle (Control Center)
+
+Both families run in Control Center only — Agent Runtime and Communication Hub have no mail path and emit none of these signals. Platform email is the sender for registration verification, password reset, password-changed notices and operator test sends; the account-lifecycle series cover the reset/change flow and credential-generation invalidation.
+
+**All series are aggregate-only.** No `email`, `account_id`, `request_id`, recipient or free-form label appears on any of them; the recipient address exists only in the access-controlled platform delivery record. Outcome splits are internal signals and must never reach a user-visible surface, an unauthenticated API, or a shared status page — anything a requester can observe must be identical for an existing and a non-existing address.
+
+| Component | Metric | Why It Matters |
+|-----------|--------|----------------|
+| **Platform Email** | `platform_email.integration_state{state}` (gauge, one-hot: `not_configured`, `configured_unverified`, `working`, `failing`) | **The single most important signal.** Derived from the integration row plus recorded attempts on every read — never a stored field. `not_configured` covers no integration or a disabled one; either way platform mail is off, self-serve registration is closed and unverified users cannot sign in, while the rest of the product looks healthy |
+| **Platform Email** | `platform_email.registration_available` (gauge `1`/`0`) | **The admission fact.** `0` whenever the integration is not configured, disabled or known-failing: registration is refused for every visitor and no account is written. A drop to `0` is a self-serve outage even though sign-in looks healthy |
+| **Platform Email** | `platform_email.last_success_age_seconds`, `platform_email.last_failure_age_seconds` | Proves mail is actually leaving, and distinguishes a live failure from a stale one. Keep the failure reason out of metric labels (cardinality) — read it from the delivery record or log |
+| **Platform Email** | `platform_email.attempt_total{consumer,outcome}` (consumer `registration_verification` / `password_reset` / `password_changed` / `test_send`; outcome `delivered` / `failed` / `unavailable`) | Volume and outcome per consumer. `unavailable` means not configured, disabled, undecryptable credential or unknown provider family — not a provider rejection |
+| **Platform Email** | `platform_email.attempt_duration_seconds{consumer}` (optional) | Provider slowness when users report "nothing arrived" while sends eventually succeed |
+| **Platform Email** | `platform_email.verification_total{event,reason}` (event `issued` / `consumed` / `refused` / `throttled`; refusal reason `expired` / `used` / `superseded` / `unknown` / `already_verified`) | Shows whether verification converts; a refusal spike split by reason separates stale links, bad links and mail-scanner prefetch |
+| **Platform Email** | Verification completion rate — `consumed / issued` over 24 h | The gate's real health: if `issued` climbs while `consumed` does not, users are being registered into a lockout |
+| **Platform Email** | `platform_email.resend_throttle_total` | Request bursts, aggressive resend UIs, or users retrying because mail never arrived |
+| **Platform Email** | `platform_email.sign_in_refused_total{reason="email_not_verified"}` | Users who proved their password but cannot enter because the address is unverified. Low steady state; a spike after rollout or after registration reopens is expected, a sustained level means verification is not completing |
+| **Platform Email** | Successful platform sign-ins — existing `auth.sign_in_total{result="success"}` for platform-issued accounts | Compare against the pre-rollout baseline. A step drop right after deploy points at the gate or a missed grandfathering backfill — the clearest signal of a bad rollout |
+| **Platform Email** | `platform_email.test_send_total{outcome}` | Operator confidence checks; a failed test is the clearest proof the configuration is still broken |
+| **Platform Email** | `platform_email.decrypt_failure_total` (optional) | Key rotation, vault misconfiguration or a missing secret-registry entry. Never label by credential or record id |
+| **Platform Account Lifecycle** | `password_reset.request_total{outcome}` (`issued`, `no_account`, `federated_directed`, `throttled_account`, `throttled_source`, `invalid_address`) | The front door of recovery. `issued` collapsing to zero with traffic present is a silent outage; a rising `no_account` share is enumeration attempts |
+| **Platform Account Lifecycle** | `password_reset.redeem_total{outcome}` (`success`, `expired`, `consumed`, `unusable`, `rule_rejected`, `throttled`) and redemption success ratio (`success / redeem_total`, min 20 attempts) | Funnel endpoint and the primary health number; a drop means links are dead on arrival or the origin in the mail is wrong |
+| **Platform Account Lifecycle** | `password_reset.expired_total` | Distinguishes "links are not arriving" from "links are arriving too late" |
+| **Platform Account Lifecycle** | `password_change_total{outcome}` (`success`, `wrong_current`, `federated_refused`, `rule_rejected`, `throttled`) | `wrong_current` spikes are user error or credential confusion; `federated_refused` should trend to zero once the UI hides the entry |
+| **Platform Account Lifecycle** | `password_reset.throttle_total{scope}` (`account`, `source`) | Sustained `source` throttling is a shared-egress (office NAT) symptom or an abuse burst; `account` throttling is reset-bombing against one address |
+| **Platform Account Lifecycle** | `auth.platform.generation_reject_total{tier}` | Proves credential-generation invalidation is enforced. Small decaying bumps after resets/changes are correct; sustained volume unrelated to reset activity means a validating path is misbehaving |
+
+Delivery and integration-availability signals are the shared `platform_email.*` series above, read with consumers `password_reset` / `password_changed` — reset recovery is only as good as the platform mail path, never a parallel pipeline.
+
+> **Instrumentation status:** these rows are *proposed*. No dedicated platform email or lifecycle counters ship yet; derive them from the structured log events in [logging-platform.md](logging-platform.md) (Platform Email Log Events) and [logging-security.md](logging-security.md) (Platform Account Lifecycle Log Events), plus the platform delivery record. No new metrics backend is introduced.
+
+Alert names live in [monitoring-alerts.md](monitoring-alerts.md) under Platform Email and Account Lifecycle Alerts; the dashboard is in [monitoring-dashboards.md](monitoring-dashboards.md); operator triage is [runbooks/platform-email.md](runbooks/platform-email.md) and [runbooks/account-recovery.md](runbooks/account-recovery.md).
+

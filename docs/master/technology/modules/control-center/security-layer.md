@@ -121,7 +121,7 @@ The security layer is the zero-trust PKI and authorisation core of the Control C
 | `refresh_oauth_token` | function | Provider refresh with backoff; persists health and outcome | `backend/app/services/token_refresh.py` |
 | `store_refreshed_token` | function | Persist the encrypted access token and provider-reported refresh expiry | `backend/app/services/token_refresh.py` |
 | `log_refresh_attempt` | function | Write the attempt outcome to `token_refresh_log` | `backend/app/services/token_refresh.py` |
-| `TokenHealthService` | class | Health classification/persistence and preflight evaluation | `backend/app/services/token_health.py` |
+| `TokenHealthService` | class | Health classification/persistence and preflight evaluation; MCP session queries join the tenant-scoped parent server so only the current workspace's sessions are considered | `backend/app/services/token_health.py` |
 | `is_token_bearing_identity` | function | Single predicate deciding whether an identity carries credentials (built-in identities do not) | `backend/app/services/token_health.py` |
 | `classify_identity_health` / `compute_identity_state` | functions | Return no state (never `unknown`) for a non-token-bearing identity; provider rules unchanged | `backend/app/services/token_health.py` |
 | `TokenHealthService.list_identity_states` / `resolve_execution_targets` | methods | Skip built-in identities before count, target or audit-row production | `backend/app/services/token_health.py` |

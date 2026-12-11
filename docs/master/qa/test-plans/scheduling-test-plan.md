@@ -3,28 +3,23 @@
 ## What to Test
 
 ### Schedule CRUD — API
-- `POST /api/v1/schedules` with valid data returns 201 with schedule record including `scheduler_job_id`
-- `GET /api/v1/schedules` returns paginated list of active schedules (status ≠ `deleted`)
-- `GET /api/v1/schedules/{id}` returns full schedule record by ID
-- `GET /api/v1/schedules/{id}` returns 404 for unknown schedule ID
-- `PUT /api/v1/schedules/{id}` updates fields (name, description, cron_expression, payload, target_id)
-- `DELETE /api/v1/schedules/{id}` performs a soft delete (status → `deleted`); record still exists but excluded from list
-- Duplicate name registration is rejected with appropriate 4xx error
-- Permission enforcement on all schedule endpoints (`scheduling:read`, `scheduling:create`, `scheduling:update`, `scheduling:delete`)
-- 403 structured error responses with resource type, action, and resource ID
+- Admin can create, read, update and delete a schedule; a created schedule is scheduled immediately and carries its scheduler job reference
+- The list shows only live schedules; a deleted schedule disappears from it while its history remains
+- Unknown schedule identifiers are reported as not found
+- Duplicate schedule names are rejected with a clear conflict error
+- Every operation is permission-checked and refusals carry the structured resource/action context
 
 ### Schedule Pause/Resume Lifecycle — API
-- `POST /api/v1/schedules/{id}/pause` transitions `active` schedule to `paused`; APScheduler job paused
-- `POST /api/v1/schedules/{id}/resume` transitions `paused` schedule to `active`; APScheduler job resumed
-- Pausing an already-deleted schedule returns 404
-- Idempotent pause/resume: calling pause twice does not error
+- Pausing an active schedule stops future fires and shows the paused state; resuming restores firing
+- Pause/resume is idempotent, and acting on a deleted schedule reports it as not found
 
 ### Execution History — API
-- `GET /api/v1/schedules/{id}/executions` returns empty list for a schedule with no runs
-- `GET /api/v1/schedules/{id}/executions` returns records ordered by `started_at` desc
-- Pagination support on execution list (skip/limit parameters)
-- Execution records include `status`, `error`, `result`, `started_at`, `finished_at`, and `agent_session` fields
-- `GET /api/v1/schedules/{id}/executions` returns 404 for unknown schedule ID
+- A schedule with no runs reports an empty history; with runs it reports them newest-first, paginated
+- Each history entry exposes its status, error/result detail, start/finish timestamps and the linked agent session
+- Unknown schedule identifiers are reported as not found
+
+> Request/response shapes, status codes and the cron/trigger contract are defined in
+> `docs/master/technology/modules/scheduling/tech-spec.md`; this plan asserts observable behaviour only.
 
 ### Scheduling Engine
 - Engine starts and shuts down cleanly; no orphaned APScheduler jobs remain
@@ -80,6 +75,22 @@
 - Control Center restarts → all active schedules re-register with APScheduler and resume firing
 - User without `scheduling:read` receives 403 on `GET /api/v1/schedules`
 - User without `scheduling:create` receives 403 on `POST /api/v1/schedules`
+
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the inventory above.
+
+| WHEN | THEN |
+|---|---|
+| An admin saves a new schedule from the dialog | The schedule appears in the list as active, with its cron expression and next-fire preview, and no manual reload is needed |
+| An admin edits a schedule's name | The new name is visible in the list immediately and the stored schedule reflects it |
+| An admin pauses and then resumes a schedule | The status alternates paused/active and the schedule stops and resumes firing accordingly |
+| An admin deletes a schedule and recreates one with the same name | The deleted entry leaves the list and the recreate succeeds, proving a true removal |
+| A schedule's cron time arrives | An execution record is created for that schedule and an agent session is launched |
+| An admin opens a schedule's history | The runs are listed newest-first with status, timestamps and a working link to the agent session |
+| Control Center restarts | Every active schedule is re-registered and resumes firing; deleted and paused schedules stay out |
+| A user without schedule read permission opens the scheduling page | A structured permission denial is shown and no schedule data is rendered |
+| A schedule is created with an invalid cron expression | The form blocks the save and the backend rejects the same expression with a descriptive error |
 
 ## Edge Cases
 - Invalid cron expression blocked by frontend validation; backend also rejects with clear error

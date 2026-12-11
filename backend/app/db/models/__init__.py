@@ -113,7 +113,7 @@ from app.db.models.policy_statement import PolicyStatement  # noqa: F401
 from app.db.models.policy_action import PolicyAction  # noqa: F401
 from app.db.models.policy_resource import PolicyResource  # noqa: F401
 from app.db.models.policy_tag_condition import PolicyTagCondition  # noqa: F401
-from app.db.models.platform_user import PlatformUser  # noqa: F401
+from app.db.models.platform_user import EmailStatus, PlatformUser  # noqa: F401
 from app.db.models.user_role import UserRole  # noqa: F401
 from app.db.models.group import Group  # noqa: F401
 from app.db.models.group_role import GroupRole  # noqa: F401
@@ -187,6 +187,30 @@ from app.db.models.key_rotation_run import (  # noqa: F401
     KeyRotationRun,
     KeyRotationScope,
     KeyRotationStatus,
+)
+
+# Platform-scoped email integration, delivery evidence and account verification
+# requests — all tenant-less by design (see docs change platform-email-integration)
+from app.db.models.platform_email_integration import (  # noqa: F401
+    PLATFORM_EMAIL_INTEGRATION_SINGLETON_KEY,
+    PlatformEmailIntegration,
+    PlatformEmailIntegrationProperty,
+    PlatformEmailProviderFamily,
+)
+from app.db.models.platform_email_delivery import (  # noqa: F401
+    PlatformEmailConsumer,
+    PlatformEmailDelivery,
+    PlatformEmailDeliveryStatus,
+)
+from app.db.models.email_verification_request import (  # noqa: F401
+    EmailVerificationRequest,
+    EmailVerificationRequestSource,
+    EmailVerificationRequestStatus,
+)
+from app.db.models.password_reset_request import (  # noqa: F401
+    PasswordResetRequest,
+    PasswordResetSource,
+    PasswordResetStatus,
 )
 
 # Software 3.0 Agent Framework — script registry and compiled execution models

@@ -22,6 +22,9 @@
 - Role assignment changes saved via `PUT /skills/{id}/roles`
 - SkillListPage parent table refreshes after create/edit/delete without page reload
 - SkillEditor form errors displayed inline on 422 validation failure
+- Tool picker is **names-only** by default (descriptions are not rendered inline), and each tool's description is reachable through a per-tool help affordance (`?`) that opens a scrollable popover
+- Activating the help affordance never changes the tool's selection/checkbox state; a tool with no description shows no help affordance
+- Regression: the tool list, server-slug grouping and save payload are unchanged by the help affordance
 
 ### SOPs — API
 - SOP sequencing and step management
@@ -82,6 +85,24 @@
 - User without `skill:read` receives 403 on `GET /api/v1/skills`; UI shows permission-denied message
 - User without `skill:create` receives 403 on `POST /api/v1/skills`; snackbar pre-filled with resource context
 - User with correct permissions completes full Skill CRUD flow
+- Skill tool picker lists only tool names; opening a tool's `?` shows that tool's description and leaves the checkbox unchanged
+
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the inventory above.
+
+| WHEN | THEN |
+|---|---|
+| An admin creates a skill with two bound tools | The skill appears in the list with the correct bound-tool count and is selectable by a role |
+| An author adds instructions to a skill and saves | The exact instruction text is returned when the skill is reopened |
+| An admin replaces a skill's role list | Only the new roles remain bound; previously bound roles are gone |
+| An admin submits an empty role list | The skill ends with no role bindings |
+| An admin edits and deletes a skill | The parent list reflects both changes without a page reload, and recreating the same name succeeds |
+| An author defines a SOP step that delegates to another agent type | Saving derives that target for the SOP's allowed delegation set and A2A requests to it are permitted |
+| A delegation target is not defined by any SOP step | An A2A request to that target is denied |
+| An author reorders SOP steps and saves | The new order is returned when the SOP is reopened |
+| An author requests workflow generation with no model configured | A user-visible error is shown and no fallback model is used |
+| A user without skill read permission opens the skills page | A structured permission denial is shown and no skill data is rendered |
 
 ## Edge Cases
 - First tool succeeds, second fails (partial state)
@@ -116,6 +137,7 @@
 - `frontend/src/__tests__/SopEditor.workflow-generation-preview.test.tsx` — SOP generate/preview actions, delegation-aware preview freshness, dialog-visible API error handling
 - `frontend/src/__tests__/ModelConfigListPage.workflow-generation.test.tsx` — workflow generation model selection and persistence behavior used by Skill/SOP generate and preview flows
 - `frontend/src/__tests__/WorkflowTerminology.rename-coverage.test.tsx` — workflow terminology rename coverage for Skill and SOP surfaces
+- `frontend/src/__tests__/SkillEditor.toolHelp.test.tsx` — names-only tool picker, per-tool `?` help popover shows the description, help click leaves selection unchanged, empty description renders no affordance
 
 ### E2E
 - `e2e/tests/skills-sops.spec.ts` — SkillEditor with tool binding and role assignment (mocked), SopEditor with instructions and steps (mocked), parent table refresh for both, `target_agent_type_id` round-trip; `test.describe('Real Backend Integration - Skills and SOPs')` — real skill creation with tool bindings (verifies `tool_ids`), real SOP creation with `instructions` and steps using `target_agent_type_id`
@@ -130,6 +152,7 @@
 |--------|-------------|-------|
 | ai-assisted-workflow-authoring-for-sop-and-skill | Added workflow terminology rename coverage, Skill/SOP workflow generate+preview coverage, configured-model dependency checks, and preview freshness/security assertions across backend/frontend/e2e | 2026-05-29 |
 | control-center-chatbot | Skill ↔ tool binding through the management toolset (names/ids, additive merge, tenant-scoped 404, `cc____` bindable); `tool_bindings` read payload; zero-binding non-fatal warning; single-surface skill editor with locked referenced-`cc` entries; table count + tooltip | 2026-11-02 |
+| dashboard-metric-and-skill-tool-help | Skill tool picker shows names only, with a per-tool `?` help popover for the description that does not toggle selection | 2026-12 |
 
 ## control-center-chatbot Update (2026-11)
 

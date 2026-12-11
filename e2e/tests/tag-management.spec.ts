@@ -76,7 +76,8 @@ test.describe('Tag Management - Allowed Values', () => {
 
     // Navigate to permissions page
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.getByRole('button', { name: /add tag/i })).toBeVisible()
 
     // Click "Add Tag" button
     await page.getByRole('button', { name: /add tag/i }).click()
@@ -211,7 +212,7 @@ test.describe('Tag Management - Allowed Values', () => {
 
     // Navigate to permissions page
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Wait for tag to load
     await page.waitForSelector('text=environment')
@@ -279,7 +280,8 @@ test.describe('Tag Management - Allowed Values', () => {
     })
 
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.getByRole('row', { name: /status/i })).toBeVisible()
 
     // Click Edit button (row action — the icon button is named "Edit" via
     // its Tooltip; MUI icons carry no data-testid)
@@ -311,7 +313,8 @@ test.describe('Tag Management - Allowed Values', () => {
     })
 
     await page.goto('/user-permissions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.getByRole('button', { name: /add tag/i })).toBeVisible()
 
     // Click "Add Tag" button
     await page.getByRole('button', { name: /add tag/i }).click()

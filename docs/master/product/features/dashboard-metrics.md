@@ -16,6 +16,8 @@ The Dashboard Metrics feature replaces the original placeholder dashboard — wh
 - Provides **three time-sensitive metric cards** filtered by a date range picker, surfacing guardrail breach events, agent execution outcomes, and model usage posture breaches over a selectable time window
 - Enforces **permission awareness** on every card — data queries are gated behind the same permissions as the corresponding admin screen, and unauthorized operators see a "Permission Denied" placeholder
 - Retains the existing identity provider configuration status cards in a secondary, visually de-emphasised area below the operational metrics for first-run setup context
+- Counts only the workspace's own MCP servers, so a workspace that has added no integrations reads "0" rather than reflecting platform-provided entities
+- Can be consulted conversationally through the [Control Center Assistant](control-center-assistant.md): its indicators are answerable as read-only information with the same values and permission behaviour, and no conversational path can alter a metric
 
 ## Key Concepts
 
@@ -25,6 +27,7 @@ The Dashboard Metrics feature replaces the original placeholder dashboard — wh
 - **Date Range Picker**: Provides quick preset shortcuts (Last Hour, Last 24 Hours, Last 7 Days) and custom date/time selection. Default range is the last 24 hours. Changing the range immediately refreshes all time-sensitive cards.
 - **Permission-Denied Placeholder**: When an operator lacks the required permission for a metric's underlying data domain, the card displays a muted "Permission Denied" message with a lock icon instead of the count. The card remains visible so operators know the domain exists even if they cannot access it.
 - **IdP Status Cards**: The original identity provider configuration status cards (user provider, agent provider, super-admin indicator) are retained but moved to a secondary or collapsed area below the operational metrics.
+- **User-Managed Servers Only**: The MCP Servers count reflects the workspace's own integrations. Platform-provided entities that appear on the MCP Hub page are labelled there but never inflate the dashboard count, so the number matches what the workspace actually added.
 
 ## Stat Cards Reference
 
@@ -38,7 +41,7 @@ The Dashboard Metrics feature replaces the original placeholder dashboard — wh
 | **Active Schedules** | Count of active scheduled jobs | View schedules |
 | **Agent Identities** | Total count of provisioned agent identities | View agent identities |
 | **Agent Roles** | Total count of defined agent roles | View agent roles |
-| **MCP Servers** | Total count of registered MCP servers | View MCP Hub |
+| **MCP Servers** | Total count of MCP servers the workspace added. The platform's built-in entities (system tools, decision tools and the Control Center integration) are never counted, so a workspace with no integrations of its own shows 0 | View MCP Hub |
 
 ### Time-Sensitive Metric Cards
 
@@ -64,7 +67,9 @@ The Dashboard Metrics feature replaces the original placeholder dashboard — wh
 - Dashboard page displays a grid of seven stat cards, each with a numeric count and descriptive label
 - Agent Types card shows total count plus active/running breakdown
 - Cards with zero data display "0" — not blank, not hidden
+- The MCP Servers card counts only servers the workspace added: a workspace with only platform-provided entities shows 0, and a workspace with its own servers counts exactly those
 - Identity provider status cards are retained but moved to a secondary or collapsed area below the operational metrics
+- Dashboard indicators can be reported conversationally with the same values and permission behaviour as the page, and no conversational request changes them
 
 ### Time-Sensitive Metrics
 - A date range picker with date and time selection is present above the time-sensitive metrics section

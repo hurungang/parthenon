@@ -23,7 +23,12 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
-from app.communication_hub.mcp.cc_client import build_cc_client, get_control_center_url
+from app.communication_hub.mcp.cc_client import (
+    build_cc_client,
+    get_control_center_url,
+    has_platform_account_marker,
+    validate_platform_token_via_control_center,
+)
 from app.core.internal_http import internal_httpx_client
 from app.core.oidc_client import OIDCError, get_oidc_client
 
@@ -58,23 +63,27 @@ def _looks_like_jwt(token: str) -> bool:
         return False
 
 
-async def _validate_token(token: str) -> dict[str, Any] | None:
-    """Validate an OIDC token; fall back to a platform-account JWT."""
-    try:
-        return await get_oidc_client().validate_token(token)
-    except OIDCError:
-        pass
-    except Exception:  # noqa: BLE001
-        logger.warning("OAuth middleware: unexpected OIDC error", exc_info=True)
-    try:
-        from app.services.tenancy.platform_account_auth_service import (
-            validate_platform_account_token,
-        )
+async def _validate_token(request: Request, token: str) -> dict[str, Any] | None:
+    """Validate a user token: OIDC first, platform-account tokens via CC.
 
-        return validate_platform_account_token(token)
-    except Exception:
-        logger.warning("OAuth middleware: platform token validation failed", exc_info=True)
-        return None
+    OIDC tokens keep their existing local validation path.  Platform-issued
+    (email + password) tokens are validated **at Control Center** — the hub has
+    no database access, and the credential-generation check that invalidates a
+    token after a password reset/change needs the stored generation.  A CC
+    failure (unreachable, non-200, explicit rejection) is a rejection: the hub
+    never accepts a platform token it could not have validated.
+    """
+    if not has_platform_account_marker(token):
+        try:
+            return await get_oidc_client().validate_token(token)
+        except OIDCError:
+            return None
+        except Exception:  # noqa: BLE001
+            logger.warning("OAuth middleware: unexpected OIDC error", exc_info=True)
+            return None
+
+    # Platform-issued token: signature + credential generation at CC.
+    return await validate_platform_token_via_control_center(request, token)
 
 
 class OAuthBearerAuthMiddleware(BaseHTTPMiddleware):
@@ -96,7 +105,7 @@ class OAuthBearerAuthMiddleware(BaseHTTPMiddleware):
             # Not an OAuth token — leave it to the API-key middleware / transport.
             return await call_next(request)
 
-        claims = await _validate_token(token)
+        claims = await _validate_token(request, token)
         if claims is None:
             logger.warning("OAuth middleware: invalid user token on %s", path)
             return JSONResponse(

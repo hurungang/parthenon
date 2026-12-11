@@ -46,14 +46,16 @@ test.describe('Authentication', () => {
     page.on('pageerror', (err) => errors.push(err.message))
     await page.addInitScript(() => { localStorage.removeItem('access_token') })
     await page.goto('/')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
     expect(errors.filter((e) => !e.includes('ResizeObserver'))).toHaveLength(0)
   })
 
   test('login page has a clickable action button', async ({ page }) => {
     await page.addInitScript(() => { localStorage.removeItem('access_token') })
     await page.goto('/')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
     const btn = page.getByRole('button').first()
     await expect(btn).toBeVisible()
     await expect(btn).toBeEnabled()
@@ -62,7 +64,8 @@ test.describe('Authentication', () => {
   test('unauthenticated request to protected route redirects to login', async ({ page }) => {
     await page.addInitScript(() => { localStorage.removeItem('access_token') })
     await page.goto('/dashboard')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
     // Should either redirect to /login or show login UI, not the protected content
     const url = page.url()
     const hasLoginInUrl = url.includes('/login')
@@ -83,10 +86,12 @@ test.describe('Authentication', () => {
     await page.evaluate((token) => { localStorage.setItem('access_token', token) }, FAKE_TOKEN)
     await page.goto('/dashboard')
     await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
     // Now clear token and reload — should go to login
     await page.evaluate(() => { localStorage.removeItem('access_token') })
     await page.goto('/dashboard')
     await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
     const url = page.url()
     const hasLoginBtn = await page.locator('button').first().isVisible()
     expect(url.includes('/login') || hasLoginBtn).toBeTruthy()

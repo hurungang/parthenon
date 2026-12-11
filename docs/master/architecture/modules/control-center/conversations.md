@@ -47,7 +47,7 @@ Confirmed writes apply at most once: the answer, the idempotency marker, and the
 
 | Bound | Scope | Meaning |
 |---|---|---|
-| **Resume answerable window** | Tenant policy, platform default 15 minutes | How long a durable pause stays answerable. The resume record's expiry mirrors the pending intervention, and an answer arriving later resolves the turn terminally as expired. |
+| **Resume answerable window** | Tenant policy, platform default 86,400 s (24 h) | How long a durable pause stays answerable. The resume record's expiry mirrors the pending intervention, and an answer arriving later resolves the turn terminally as expired. |
 | **Conversational intervention timeout** (240 s default) | Legacy in-process pause fallback only | The in-process re-arm bound while an approval is pending, kept below the Communication Hub turn watchdog. It does not size a durable pause — the answerable window does. |
 
 ### Intervention Flow

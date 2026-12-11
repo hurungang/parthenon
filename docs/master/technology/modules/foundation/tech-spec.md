@@ -36,7 +36,7 @@ Shared FastAPI dependencies and the platform-wide resource type registry. Every 
 | `RT_SCHEDULING` | Resource type constant: `"scheduling"` — scheduling module |
 | `RT_NOTIFICATION` | Resource type constant: `"notification"` — notifications module |
 | `RT_CONVERSATION` | Resource type constant: `"conversation"` — conversations module |
-| `RT_RESULT` | Resource type constant: `"result"` — results module; registered in this change |
+| `RT_RESULT` | Resource type constant: `"result"` — results module |
 | `RT_ACCESS_REQUEST` | Resource type constant: `"access_request"` — user access requests module |
 
 ### Frontend
@@ -70,7 +70,7 @@ Every infrastructure connection supports per-component environment variables for
 |---|---|---|
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Composed PostgreSQL connection parameters. When set, override the monolithic `DATABASE_URL`. | Control Center |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB` | Composed Redis connection parameters. When set, override the monolithic `REDIS_URL`. | Control Center, Communication Hub |
-| `OIDC_PROVIDER_URL`, `OIDC_REALM`, `OIDC_CLIENT_ID` | Per-component OIDC provider configuration. Override values from `config/identity.yaml`. | Control Center |
+| `OIDC_PROVIDER_URL`, `OIDC_REALM`, `OIDC_CLIENT_ID` | Per-component OIDC provider configuration used by startup validation, agent-realm management and token-refresh defaults. | Control Center |
 | `KEYCLOAK_ADMIN_USER`, `KEYCLOAK_ADMIN_PASSWORD` | **Setup-only** — Keycloak master-realm admin credentials. Never available to the runtime Control Center. | Setup tool only |
 | `CONTROL_CENTER_URL` | Base URL of the Control Center. Used by Agent Runtime and Communication Hub for health checks and certificate bootstrap. | Agent Runtime, Communication Hub |
 | `AGENT_CERT_PATH`, `AGENT_KEY_PATH`, `AGENT_CA_CERT_PATH` | File system paths to agent instance certificate materials. | Agent Runtime |
@@ -86,10 +86,11 @@ At startup, `Settings.log_config_sources` logs which source resolved each infras
 
 | File | Domain | Purpose |
 |---|---|---|
-| `config/identity.yaml` | Identity / OIDC | Identity provider type, OIDC URL, realm, client ID, audience, setup-complete flag. Written by the Identity Bootstrap Service after first-run setup. |
 | `config/telemetry.yaml` | Telemetry | Telemetry export targets, signal enable/disable flags, and log levels. Overridable by `TELEMETRY_*` environment variables. |
 
 Additional `config/<domain>.yaml` files may be introduced by future modules following the same pattern — each domain owns its own YAML file and adds a corresponding `_SparseYamlSource` subclass to `config.py`.
+
+> **Legacy file**: `config/identity.yaml` is not read at runtime — only the one-time upgrade migration for releases that shipped file-based identity configuration ever consumed it, and identity provider configuration is database-backed (see [identity providers & OIDC](../identity/identity-provider-oidc.md)).
 
 ### Adding Config for a New Module
 
@@ -103,9 +104,9 @@ Additional `config/<domain>.yaml` files may be introduced by future modules foll
 
 The YAML config files contain **no secrets**. Sensitive values (tokens, passwords, API keys) are protected through the credential-vault façade and stored in the database as tenant-scoped envelopes; the operator-held master key is supplied by environment configuration and never persisted. See the [security module](../security/tech-spec.md) for envelope, key-management, rotation and startup-validation detail. The YAML layer is safe to version-control.
 
-### Config Reload
+### Config Lifetime
 
-`get_settings()` is cached with `@lru_cache`. After the Identity Bootstrap Service (or any future provisioning service) writes a new YAML config, it must call `get_settings.cache_clear()` to invalidate the cache. The next call to `get_settings()` will re-read all sources and re-validate, picking up the new values without a process restart.
+`get_settings()` is cached with `@lru_cache` for the process lifetime. Configuration is read once at startup; there is no runtime config writer to invalidate the cache.
 
 ---
 
@@ -139,11 +140,12 @@ The foundation module does not expose its own HTTP endpoints. It provides the sh
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `get_settings` | function | Returns application settings resolved through the layered config chain (env → YAML → defaults); cached with `@lru_cache`; call `get_settings.cache_clear()` to force a re-read after config changes | `backend/app/core/config.py` |
+| `get_settings` | function | Returns application settings resolved through the layered config chain (env → YAML → defaults); cached with `@lru_cache` for the process lifetime | `backend/app/core/config.py` |
 | `Settings` | class | Pydantic `BaseSettings` subclass; declares all platform config fields including per-component env var fields for PostgreSQL, Redis, and OIDC connections; wires config sources via `settings_customise_sources()` | `backend/app/core/config.py` |
 | `Settings.computed_database_url` | property | Composed PostgreSQL connection URL from `POSTGRES_*` env vars; falls back to `DATABASE_URL` when per-component vars are not set | `backend/app/core/config.py` |
 | `Settings.computed_redis_url` | property | Composed Redis connection URL from `REDIS_*` env vars; falls back to `REDIS_URL` when per-component vars are not set | `backend/app/core/config.py` |
 | `Settings.log_config_sources` | method | Logs resolved configuration sources for every infrastructure connection at startup; aids operators in diagnosing misconfigurations | `backend/app/core/config.py` |
+| `Settings.frontend_base_url` | field | Browser-facing origin (`FRONTEND_BASE_URL`, default `http://localhost:5173`) used to build verification and password-reset links | `backend/app/core/config.py` |
 | `Settings.keycloak_admin_user` | field | Keycloak master-realm admin username; setup tool only — never available to runtime Control Center | `backend/app/core/config.py` |
 | `Settings.keycloak_admin_password` | field | Keycloak master-realm admin password; setup tool only — never available to runtime Control Center | `backend/app/core/config.py` |
 | `TelemetrySettings` | class | Nested telemetry configuration model within Settings; controls export targets, signals, and log levels | `backend/app/core/config.py` |

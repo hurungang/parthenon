@@ -15,13 +15,12 @@ flowchart TD
     FE[Frontend Policy Editor] -->|"POST/PUT namespaced type"| API[Policy API]
     API -->|"writes module::submodule"| DB[(PostgreSQL<br>policy_statements)]
 
-    EP[Protected API Endpoint] -->|"Depends(require_permission)"| RP[require_permission<br>FastAPI dependency]
-    RP -->|"user_id, module, action"| ENG[PermissionEngine<br>authorize]
-    ENG -->|"validates against"| MAN["ResourceTypeManifest<br>29 registered types"]
+    EP[Protected API Endpoint<br/>declares resource type + action] -->|"permission check at the boundary"| ENG[Permission Engine<br/>authorization decision]
+    ENG -->|"validates against"| MAN["Resource Type Manifest<br/>registered types + module groups"]
     ENG -->|"queries allow policies"| DB
-    ENG -->|"Authorized / Denied"| RP
-    RP -->|"403"| FEE[Frontend Error Display]
-    RP -->|"200 OK"| EP
+    ENG -->|"allowed / denied"| EP
+    EP -->|"denied → 403 response, handler never runs"| FEE[Frontend Error Display]
+    EP -->|"allowed → handler runs"| OK[200 OK]
 
     BS[Bootstrap Service] -->|"system_admin<br>module=*::*"| DB
     MIG[Alembic Migration] -->|"transforms legacy"| DB
@@ -44,8 +43,8 @@ Wildcards are additive — a role holding both `agent::*` and `system::audit` ca
 | Component | Responsibility |
 |---|---|
 | **Permission Management UI** | Provides administrators with interfaces to manage user roles, policies, and resource permissions |
-| **require_permission** | FastAPI dependency factory that resolves the authenticated user and calls `PermissionEngine.authorize()` with a `(resource_type, action)` tuple; raises `HTTPException(403)` on denial |
-| **Permission Engine** | Central `authorize()` method that evaluates policy statements against the requested resource type and action; evaluates wildcard policies at three levels of specificity (exact match → module-level `agent::*` → global `*::*`); all evaluation is contained within the session's resolved tenant |
+| **Endpoint permission gate** | Every protected endpoint declares the resource type and action it requires; the gate identifies the authenticated caller, asks the Permission Engine for a decision, and denies the request before the handler executes |
+| **Permission Engine** | Central authorization decision: evaluates policy statements against the requested resource type and action, resolving wildcards at three levels of specificity (exact match → module-level `agent::*` → global `*::*`); all evaluation is contained within the session's resolved tenant |
 | **ResourceTypeManifest** | Central registry in `backend/app/core/resource_types.py` mapping all `module::submodule` resource types to their allowed actions; validated at startup; mirrored in the frontend as `RESOURCE_TYPE_MANIFEST` |
 | **Policy Statements** | Database-backed policy rules linking user roles to allowed resources, actions, and optional tag conditions |
 
@@ -55,16 +54,27 @@ All resource types follow the two-level namespaced format `module::submodule`:
 
 | Module | Example Resource Types |
 |---|---|
-| `agent` | `agent::management`, `agent::roles`, `agent::identities`, `agent::trails`, `agent::data`, `agent::outputs`, `agent::skills`, `agent::sops`, `agent::model_configs`, `agent::schedules`, `agent::data_types`, `agent::api_keys`, `agent::human_intervention`, `agent::runtime_control` |
-| `integration` | `integration::mcp_hub`, `integration::notifications` |
-| `system` | `system::observability`, `system::permissions`, `system::system_config` |
+| `agent` | `agent::management`, `agent::roles`, `agent::identities`, `agent::trails`, `agent::data`, `agent::outputs`, `agent::skills`, `agent::sops`, `agent::model_configs`, `agent::schedules`, `agent::data_types`, `agent::api_keys`, `agent::clients`, `agent::human_intervention`, `agent::runtime_control` |
+| `integration` | `integration::mcp_hub`, `integration::notifications`, `integration::control_center` |
+| `system` | `system::observability`, `system::permissions`, `system::system_config`, `system::system_one`, `system::decision_tools` |
+| `tenant` | `tenant::settings`, `tenant::members`, `tenant::identity_providers` |
+
+### Manifest, Module Groups and Preset Propagation
+
+A new submodule is not registered by adding a string: it must be declared in the backend `ResourceTypeManifest` **and** placed in the matching module group, and mirrored in the frontend `RESOURCE_TYPE_MANIFEST` plus its module groups. Three consequences follow:
+
+- **Presets derive from the manifest** — built-in role presets are computed at import time, so a new submodule is picked up by the preset *definition* automatically.
+- **Existing preset rows need a top-up** — a startup sweep that only seeds entirely missing preset roles never revisits a role that already exists, so an adopted submodule must be added to existing preset policies by an idempotent statement top-up. Until that runs, a tenant whose system-admin role was seeded earlier is refused on the adopted route while `*::*` holders are unaffected.
+- **Containers are automatic** — `agent::*`, `integration::*`, `system::*` and `tenant::*` wildcards cover a new submodule by construction, and a type that cannot be expressed as a namespaced submodule (bare `agent`) still needs `*::*` or an explicit statement, which is exactly why surfaces that require `manage` adopt a namespaced type.
+
+The frontend mirror must ship in the same change or the mirror test fails.
 
 ## Key Flows
 
 | Flow | Path |
 |---|---|
-| **API authorization** | Endpoint → `require_permission(resource_type, action)` → `PermissionEngine.authorize()` → ResourceTypeManifest validation → Policy Statement evaluation → Allow/Deny |
-| **System startup** | `PermissionEngine` validates `ResourceTypeManifest` entries at init; unknown resource types are rejected before any wildcard evaluation |
+| **API authorization** | Protected endpoint → permission check at the boundary (resource type + action) → manifest validation → policy evaluation → allow (handler runs) or deny (403, handler never runs) |
+| **System startup** | The Permission Engine validates manifest entries at init; unknown resource types are rejected before any wildcard evaluation |
 
 ## RolePolicyDialog: Batch Save Flow
 

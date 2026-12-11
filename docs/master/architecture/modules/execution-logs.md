@@ -1,5 +1,7 @@
 # Execution Logs
 
+Execution and session history are also answerable **read-only** through the Control Center Assistant, under `agent::trails` `read`: status, timing, agent, and failure reason are returned as facts, with no preview, no approval and no write path — the observation family registers no write verb.
+
 ```mermaid
 sequenceDiagram
     participant CHAT as Conversation UI

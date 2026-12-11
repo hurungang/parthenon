@@ -77,6 +77,15 @@ interface AuthContextValue extends AuthState {
    */
   login: () => Promise<boolean>
   logout: () => void
+  /**
+   * Clear the local credential state **without** any redirect.
+   *
+   * Used after a completed password reset: the credential-generation bump signs
+   * the account out everywhere, so the browser that performed the reset must
+   * hold no stale token. The per-tab workspace binding is credential-independent
+   * and is deliberately left untouched.
+   */
+  clearSession: () => void
   setToken: (token: string) => void
   availableProviders: AvailableProvider[] | null
   superAdminEnabled: boolean
@@ -397,6 +406,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     authorityForSlugRef.current = null
   }, [])
 
+  /**
+   * Clear local credential state with no redirect.
+   *
+   * A completed password reset invalidates every token server-side; this drops
+   * the stored copies (access/refresh/id/super-admin) and the in-memory claims
+   * so the tab cannot keep using a stale session. Workspace binding is not a
+   * credential and is left untouched (one session = one tenant still holds for
+   * the next sign-in).
+   */
+  const clearSession = useCallback(() => {
+    localStorage.removeItem('access_token')
+    localStorage.removeItem('refresh_token')
+    localStorage.removeItem('id_token')
+    localStorage.removeItem('super_admin_token')
+    setTokenState(null)
+    setAvailableTenants([])
+  }, [])
+
   const logout = useCallback(() => {
     // Clear local tokens
     const idToken = localStorage.getItem('id_token')
@@ -489,6 +516,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       claims,
       login,
       logout,
+      clearSession,
       setToken,
       availableProviders,
       superAdminEnabled,
@@ -504,7 +532,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // also unbind a host-derived tenant so the finder can render.
       clearResolvedTenant,
     }),
-    [isAuthenticated, isLoading, token, claims, login, logout, setToken, availableProviders, superAdminEnabled, isSuperAdmin, multiTenancyEnabled, resolvedTenant, availableTenants, refreshAvailableTenants, activeTenant, discoverProviders, bindTenantSlug, clearResolvedTenant],
+    [isAuthenticated, isLoading, token, claims, login, logout, clearSession, setToken, availableProviders, superAdminEnabled, isSuperAdmin, multiTenancyEnabled, resolvedTenant, availableTenants, refreshAvailableTenants, activeTenant, discoverProviders, bindTenantSlug, clearResolvedTenant],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

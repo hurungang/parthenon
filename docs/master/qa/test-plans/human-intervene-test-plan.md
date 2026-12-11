@@ -8,7 +8,7 @@ Test each service component in isolation with mocked dependencies. Focus on busi
 - **`InterveneRequestStore`**: validate CRUD operations, status transition rules (`pending→responded`, `pending→cancelled`, `pending→expired`), duplicate prevention (same session cannot have two `pending` requests), metrics aggregation (pending count, avg response time, resolution rate), and expiry logic.
 - **`AgentRuntimeExecutor._handle_human_intervene`**: validate context snapshot serialization (messages, iteration count, tool results), loop suspension with no further LLM/tool calls, and resume flow where response value is injected as tool result.
 - **`ControlCenterDataClient`**: validate `mark_session_waiting_for_human` and `create_intervene_request` internal API calls with correct payloads and mTLS headers.
-- **Tool registration**: validate `_HUMAN_INTERVENE_TOOL_DEF` structure follows the same pattern as `system____save_result` and is registered in `SYSTEM_TOOL_NAMES`.
+- **Tool registration**: validate `_HUMAN_INTERVENE_TOOL_DEF` structure follows the same shape as the other `system____` tools (e.g. `system____save_data`) and is registered in `SYSTEM_TOOL_NAMES`; the retired `system____save_result` is not registered.
 - **Notification triggers**: validate `intervene_request_created` and `intervene_request_responded` events are emitted and formatted correctly for all configured channels.
 - **Permission validation**: validate `intervene:view` and `intervene:respond` permission checks at service layer.
 

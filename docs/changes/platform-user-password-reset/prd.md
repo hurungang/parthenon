@@ -10,7 +10,7 @@ Parthenon supports two kinds of human sign-in: people who authenticate entirely 
 - Reduce time-to-recovery for a locked-out user from "raise a ticket and wait" to a self-service action measured in minutes.
 - Give every signed-in platform user a safe way to rotate a password they believe is exposed, without an administrator.
 - Make credential recovery trustworthy: account existence is never revealed, recovery links are short-lived and single-use, and a successful recovery signs the account out everywhere, including the session it was performed in.
-- Extend the platform's existing email delivery — already available through its notification channels (SMTP, SendGrid, Resend) with delivery logging — onto the account-recovery path, so account-lifecycle mail is honest and dependable: no silent failures and a clear operator-owned fallback when email is unavailable.
+- Extend the platform's existing email delivery — a platform-scoped SMTP/SendGrid/Resend sender configured in platform settings — onto the account-recovery path, so account-lifecycle mail is honest and dependable: no silent failures and a clear operator-owned fallback when email is unavailable.
 
 ## Users & Personas
 
@@ -76,7 +76,7 @@ Parthenon supports two kinds of human sign-in: people who authenticate entirely 
 
 ## Dependencies & Constraints
 
-- **Email delivery must be configured by the operator.** The platform already sends outbound email through its notification channels (SMTP, SendGrid, Resend) with delivery logging; this epic puts that existing capability on the account-recovery path rather than introducing it. The operator must designate a platform-level email channel for account-lifecycle mail: a password reset request arrives before sign-in and the account may span several workspaces, so a tenant-scoped channel cannot be used. Until such a channel is designated and working, the email-dependent flows cannot complete and must say so.
+- **Email delivery must be configured by the operator.** The platform sends account-lifecycle mail through its singleton platform email integration (SMTP, SendGrid or Resend) with platform-scoped delivery records; this epic puts that capability on the account-recovery path rather than introducing it. The operator must configure the platform email integration and prove it with a test send: a password reset request arrives before sign-in and the account may span several workspaces, so a tenant-scoped channel cannot be used. Until the integration is configured and working, the email-dependent flows cannot complete and must say so.
 - **Platform-issued accounts only.** Federated users are out of reach by design — their identity provider owns their credentials.
 - **Accounts are tenant-independent.** One account can belong to several workspaces, so a credential change is account-wide; the product must communicate this rather than implying a workspace-scoped effect.
 - **Existing password rules apply unchanged.** Reset and change reuse the current password requirements; this epic does not redefine them.

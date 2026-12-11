@@ -90,10 +90,7 @@ Both jobs must show green for the deployment to be considered successful. The `c
 ### Option B — Revert the Commit and Push
 
 1. Identify the commit hash of the last known-good state using `git log`.
-2. Create a revert commit:
-   ```powershell
-   git revert <bad-commit-hash>
-   ```
+2. Create a revert commit for the identified hash.
 3. Push to `main`. This triggers a fresh build from the reverted source, producing and deploying clean output.
 
 ---

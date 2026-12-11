@@ -176,6 +176,9 @@ The `airline-booking-demo` change is a **live-platform** demo (MCP demo app book
 | No-delete / permission boundary | See demo-cases.md | Unauthenticated `/mcp` → 401; delete-shaped and out-of-scope calls declined in-band |
 | **CC Assistant tool coverage** (cc-assistant-management-tool-coverage) | | |
 | Full agent-type update via assistant | `Control Center Assistant — agent-type update journey (mocked WS/API) > preview is presented, approval is sent, and the list reflects the update` | Chat preview (old → new incl. role/I/O config) → approve → Agent Types list reflects the update. Demo cases: `docs/changes/cc-assistant-management-tool-coverage/demo-cases.md` |
+| **CC assistant Integrations / System / Tenant Admin coverage** (expand-cc-assistant-tool-coverage) | | |
+| Preview → approve → created channel | See `docs/changes/expand-cc-assistant-tool-coverage/demo-cases.md` (Grep Patterns) | Mocked chat journey: canonical preview (`Create Notification Channel`) → approve → Notifications shows the channel |
+| Real-backend tool coverage | See demo-cases.md | ⚠️ Live stack (CC :8000 + CH :8002) + dev admin: idempotent channel create/read-back, dashboard read-only answer, API-key mint/revoke with no secret, in-band refusals (deletion/out-of-scope) |
 | **Agent Type Scripts tab** (agent-type-scripts-tab — change `software-3.0-agent-framework`) | | |
 | Scripts tab list | `Agent Type Scripts tab — agent-owned script governance > Scripts tab lists the agent type script with description, lifecycle and health` | Agent Type dialog Scripts tab: script with description, lifecycle chip (Compiled), health chip (Degraded) |
 | Version lineage & evidence | `Agent Type Scripts tab — agent-owned script governance > version lineage with repaired_from and verification evidence are visible` | Versions with derived / repair-of lineage badges; Promoted verdict; fallback reason |
@@ -196,6 +199,10 @@ Demo cases for this change: `docs/changes/software-3.0-agent-framework/demo-case
 Delegation-depth demo cases: `docs/changes/remove-delegation-depth-cap/demo-cases.md` — run with `--cases docs/changes/remove-delegation-depth-cap/demo-cases.md`.
 
 Unified Agent I/O Contract demo cases: `docs/changes/unified-agent-io-contract/demo-cases.md` — run with `--cases docs/changes/unified-agent-io-contract/demo-cases.md`. Journeys: data type editor (child/list + source view), agent contract form (declared result type + conversational fixed markdown), structured launch (repeatable child rows), envelope result rendering (semantic vs scriptable).
+
+Platform email integration demo cases: `docs/changes/platform-email-integration/demo-cases.md` — run with `--cases docs/changes/platform-email-integration/demo-cases.md`. Journeys: configure + test send, configured≠working, derived failing closes registration, registration gate/check-email, blocked sign-in + resend, verification link states, tenant boundary.
+
+Password reset demo cases: `docs/changes/platform-user-password-reset/demo-cases.md` — run with `--cases docs/changes/platform-user-password-reset/demo-cases.md`. Journeys: neutral request, expired/used link panels, reset then signed out, unverified reset still blocked, change password stays signed in, wrong-current inline error, federated notice.
 
 ## Prerequisites
 

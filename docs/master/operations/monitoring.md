@@ -84,6 +84,17 @@ Resume metrics, the dashboard panel group, and the resume alert table → [monit
 
 Boundary dashboard panels, trust alerts, and boundary metrics → [monitoring-tenancy.md](monitoring-tenancy.md).
 
+### Platform Email and Account Lifecycle
+
+Platform email state and registration availability, delivery attempts by consumer, the verification funnel, unverified sign-in refusals, reset/change outcomes and credential-generation rejections:
+
+- Metrics → [monitoring-metrics.md](monitoring-metrics.md) (Platform Email & Account Lifecycle)
+- Dashboard → [monitoring-dashboards.md](monitoring-dashboards.md) (Super Admin & Auth Pipeline, Platform Email and Account Lifecycle panel group)
+- Alerts → [monitoring-alerts.md](monitoring-alerts.md) (Platform Email and Account Lifecycle Alerts)
+- Runbooks → [runbooks/platform-email.md](runbooks/platform-email.md) and [runbooks/account-recovery.md](runbooks/account-recovery.md)
+
+These signals exist in Control Center only; Agent Runtime and Communication Hub hold no platform credential and emit no platform mail or lifecycle events.
+
 ### Secret Protection
 
 Protection and key-custody metrics, dashboard, alerts, and the operator runbook:

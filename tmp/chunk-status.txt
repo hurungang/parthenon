@@ -1,0 +1,11 @@
+core EXIT=1
+security EXIT=0
+db EXIT=0
+services EXIT=1
+unit EXIT=1
+api EXIT=0
+integration EXIT=0
+agent_runtime EXIT=1
+communication_hub EXIT=1
+e2e EXIT=1
+root EXIT=TIMEOUT

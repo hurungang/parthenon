@@ -130,6 +130,32 @@ These counters are new with the conversational-durability changes and are **log-
 
 ---
 
+### Platform Email and Account Lifecycle Alerts
+
+All signals are Control Center-only, aggregate-only, and log-derived until counters ship. Every alert states its admission consequence: when platform email is not working, **self-serve registration is closed and unverified users cannot sign in**, while existing verified accounts and OIDC-federated sign-in keep working — so the incident can go unnoticed. Operator triage: [runbooks/platform-email.md](runbooks/platform-email.md) and [runbooks/account-recovery.md](runbooks/account-recovery.md).
+
+| Alert Name | Condition | Severity | Action |
+|------------|-----------|----------|--------|
+| `PlatformEmailIntegrationFailing` | Derived state is `failing` for 5 min (an attempt was made and the latest terminal attempt failed) | Critical | Read the last failure reason and the newest failed delivery row; check provider status, credential and egress. Registration is closed and unverified users are blocked while failing; fix, then send a test |
+| `PlatformEmailIntegrationUnavailable` | Derived state is `not_configured` for 5 min (no integration or disabled), or the password-reset capability probe reports email unavailable | Critical | Platform mail is off and every self-serve recovery is refused. Configure or re-enable the integration, repair the credential/egress, then send a test. Never create a tenant channel as a workaround |
+| `PlatformEmailNoSuccessfulSend24h` | Integration enabled, at least one attempt in 24 h, zero delivered in 24 h | Critical | All platform mail is dead while demand exists. Check egress, provider account standing, credential decryption and the delivery records' failure reasons. A deployment with no attempts must not fire this |
+| `PlatformEmailRegistrationClosed` | `platform_email.registration_available = 0` for 5 min with registration traffic, or any transition to `0` after previously working | Critical | Self-serve registration is refused for every visitor. Confirm the integration is configured and enabled, read the failure reason if failing, and send a test. Do not bypass the gate — there is no supported way to register without a sendable integration |
+| `PlatformEmailUnverifiedSignInSpike` | `platform_email.sign_in_refused_total{reason="email_not_verified"}` above 3× baseline (or an absolute floor) for 15 min | Warning | Users are proving their password but cannot enter. Check verification completion, delivery outcomes and resend throttling; a short spike after rollout or after registration reopens is expected |
+| `PlatformEmailVerificationCompletionDrop` | `consumed / issued < 0.50` over 24 h with at least 20 issued | Warning | Registrations are not converting into verified accounts. Split by refusal reason and check the delivery record for late mail, scanner prefetch, or sends failing after account creation |
+| `PlatformEmailSignInSuccessDrop` | Successful platform sign-ins down >20% against the 7-day baseline for 30 min | Critical | Suspect the gate or the grandfathering backfill, not an auth outage: check unverified refusals, confirm existing accounts read verified, and confirm the migration was applied at rollout |
+| `PlatformEmailDeliveryFailureRate` | `failed / (delivered + failed) > 0.10` for 15 min, minimum 10 attempts | Warning | Provider outage, throttling, quota or credential failure. Expect honest "could not send" messages and a closed registration; there are no silent retries |
+| `PlatformEmailVerificationRefusalSpike` | `refused / all verification confirmations > 0.30` (or 3× baseline) for 15 min, minimum 10 confirmations | Warning | Split by reason: `expired` → mail delay or late clicks; `used` / `already_verified` → scanner prefetch or repeated clicks; `superseded` → a newer link was requested; `unknown` → malformed or wrong-origin links |
+| `PlatformEmailCredentialUndecryptable` (recommended) | Any sustained credential decrypt failure | Critical | Key-custody incident: `CREDENTIAL_VAULT_KEY` changed or vault unavailable. Restore the key or re-enter the credential; check tenant credentials for the same symptom |
+| `PlatformEmailTestSendFailed` | `platform_email.test_send_total{outcome="failed"} > 0` | Info | The operator just proved the configuration is broken; use the returned provider reason. Not a page |
+| `PasswordResetDeliveryFailureSpike` | `failed / (delivered + failed) > 0.10` for 15 min (min 10 attempts) with consumer `password_reset` | Warning | Provider outage, throttling or credential failure. Check the integration's last failure reason and provider status; users see honest "could not be sent" messages |
+| `PasswordResetRedemptionFailureSpike` | Redemption success ratio < 0.70 for 15 min (min 20 attempts) | Warning | Split by outcome: `expired` → mail delay or scanner prefetch; `consumed` → prefetch or reused links; `unusable` → malformed/wrong-origin links; `rule_rejected` → copy/rule mismatch |
+| `PasswordResetThrottleSurge` | `rate(password_reset.throttle_total) > baseline` for 10 min | Warning | Separate `source` (shared egress — raise the limit or ask the user to retry from another network) from `account` (targeted reset bombing — review audit rows) |
+| `PlatformTokenGenerationRejectSustained` | `rate(auth.platform.generation_reject_total) > baseline` for 10 min with no corresponding reset/change volume | Warning | Users are being signed out unexpectedly, or a validating path is stale. Confirm Agent Runtime and Communication Hub resolve platform-token validity through Control Center and that nothing caches a "valid" answer |
+
+`PlatformEmailNoSuccessfulSend24h` must require at least one attempt, otherwise a deployment that legitimately sends no mail pages forever. `PlatformEmailRegistrationClosed` should not page while registration traffic is zero, but must fire when the gate closes after having been open.
+
+---
+
 ### OIDC Identity Alerts
 
 | Alert Name | Condition | Severity | Action |

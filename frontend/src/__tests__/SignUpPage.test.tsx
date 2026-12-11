@@ -14,6 +14,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
@@ -38,19 +39,29 @@ vi.mock('../stores/authStore', () => ({
 
 vi.mock('../api/tenantAuthApi', () => ({
   registerAccount: vi.fn(),
-  setResolvedTenantSlug: vi.fn(),
 }))
 
-import { registerAccount, setResolvedTenantSlug } from '../api/tenantAuthApi'
+vi.mock('../api/verificationApi', () => ({
+  getRegistrationAvailability: vi.fn(),
+  getRegistrationUnavailableDetail: vi.fn(() => null),
+}))
+
+import { registerAccount } from '../api/tenantAuthApi'
+import { getRegistrationAvailability } from '../api/verificationApi'
 import { SignUpPage } from '../pages/auth/SignUpPage'
 
 const mocked = vi.mocked
 
 function renderPage() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
   return render(
-    <MemoryRouter>
-      <SignUpPage />
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <SignUpPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
 }
 
@@ -59,6 +70,13 @@ describe('SignUpPage', () => {
     vi.clearAllMocks()
     mockTenancyState = true
     localStorage.clear()
+    mocked(getRegistrationAvailability).mockResolvedValue({
+      registration_open: true,
+      email_available: true,
+      email_status: 'working',
+      reason: null,
+      message: null,
+    })
   })
 
   it('renders a spinner while the tenancy switch is unresolved', () => {
@@ -151,15 +169,18 @@ describe('SignUpPage', () => {
     ).toBe('acme-corp')
   })
 
-  it('registers successfully and lands in guided onboarding as the root', async () => {
+  it('registers successfully and routes to check-email with no session', async () => {
     mocked(registerAccount).mockResolvedValue({
       tenant_id: 't-1',
       name: 'Acme Corp',
       slug: 'acme-corp',
       your_role: 'tenant_admin',
       is_root: true,
-      access_token: 'TOKEN-123',
-      token_type: 'bearer',
+      email: 'owner@test.dev',
+      email_status: 'unverified',
+      verification_required: true,
+      verification: { outcome: 'sent', detail: null },
+      next_step: 'check_email',
     })
     renderPage()
     fireEvent.change(screen.getByLabelText('signup.email'), {
@@ -185,15 +206,26 @@ describe('SignUpPage', () => {
         slug: 'acme-corp',
       })
     })
-    // Session stored + tenant-bound per-tab slug + onboarding redirect.
+    // Verification-required result: NO token is stored, no auth state is
+    // written and onboarding is never reached — the check-email screen is.
     await waitFor(() => {
-      expect(mockSetToken).toHaveBeenCalledWith('TOKEN-123')
-      expect(localStorage.getItem('access_token')).toBe('TOKEN-123')
-      expect(mocked(setResolvedTenantSlug)).toHaveBeenCalledWith('acme-corp')
-      expect(mockNavigate).toHaveBeenCalledWith('/tenant/onboarding', {
+      expect(mockNavigate).toHaveBeenCalledWith('/check-email', {
         replace: true,
+        state: {
+          email: 'owner@test.dev',
+          workspaceName: 'Acme Corp',
+          workspaceSlug: 'acme-corp',
+          outcome: 'sent',
+          detail: null,
+        },
       })
     })
+    expect(mockSetToken).not.toHaveBeenCalled()
+    expect(localStorage.getItem('access_token')).toBeNull()
+    expect(mockNavigate).not.toHaveBeenCalledWith(
+      '/tenant/onboarding',
+      expect.anything(),
+    )
   })
 
   it('surfaces a duplicate-email rejection clearly', async () => {

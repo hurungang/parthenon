@@ -22,6 +22,7 @@ Update this table whenever new components are added or new log events are instru
 | **Communication Hub** | WebSocket connect and disconnect (with session ID and client identifier); message routing events; delivery failures |
 | **Scheduling Engine** | Job trigger events (job ID, target agent type, cron expression); job completion (duration, status); missed or skipped executions (with reason); job store errors |
 | **Notification Engine** | Notification dispatch attempt (channel type, recipient summary); delivery success and failure per channel (failure includes error detail) |
+| **Platform Email (Control Center)** | Integration saved / disabled / removed; test send; platform mail dispatch per consumer with outcome and reason code; verification issued / consumed / refused / throttled; registration availability refusals; unverified sign-in refusals; credential decrypt failures — never a credential, body, link, token or digest |
 | **Telemetry System** (`parthenon.telemetry`) | Config file loaded, missing, or parse error; each exporter initialised; signals disabled (no-op provider); exporter runtime failures; telemetry fully initialised (`Telemetry initialised`); frontend config endpoint calls |
 | **MCP Demo App** | Keycloak token grant success/failure at startup; Hub registration success/conflict/failure; tool manifest sync success/failure; incoming `tools/call` JWT validation pass/fail; `helloWorld` invocation completed; JWKS cache refresh; access token refresh |
 | **Certificate Authority (CertificateManager)** | CA initialization success and failure; certificate issued (serial number, expiry); certificate renewed (old serial, new serial, expiry); certificate renewal failure (instance ID, error, attempt count); certificate revoked (serial number, reason, actor); certificate validation outcome (serial, CN, outcome: valid/expired/revoked/invalid) |
@@ -111,6 +112,35 @@ The consolidated setup command emits its own structured log events, separate fro
 | Source | Access Method |
 |--------|---------------|
 | Setup tool stdout | stdout of the `setup` command or setup Job pod — not shipped to Loki |
+
+---
+
+## Platform Email Log Events
+
+All platform email events are written by Control Center to `backend/logs/control-center.log` (container stdout; Loki selector `{service="control-center"}`). Agent Runtime and Communication Hub emit **no** platform email events by design — a platform-account sign-in appears there only as an ordinary authentication decision.
+
+Consumer vocabulary is closed: `registration_verification`, `password_reset`, `password_changed`, `test_send`. Attempt outcomes are `delivered`, `failed`, `unavailable` (not configured, disabled, undecryptable credential or unknown provider family — not a provider rejection).
+
+| Event | Level | Fields |
+|---|---|---|
+| `platform_email.integration.saved` | INFO | `actor`, `provider_family`, `sender_address`, changed key **names** only, derived state before/after |
+| `platform_email.integration.disabled` | INFO | `actor`, derived state after |
+| `platform_email.integration.removed` | INFO | `actor`, removal confirmation |
+| `platform_email.integration.tested` | INFO/WARN | `actor`, `delivery_id`, outcome, provider reason, duration |
+| `platform_email.dispatch.completed` | INFO/WARN | `delivery_id`, `integration_id`, `consumer`, `provider_family`, outcome, reason code, duration |
+| `platform_email.verification.issued` | INFO | `request_id`, `source`, `delivery_id`, outcome |
+| `platform_email.verification.consumed` | INFO | `request_id`, `account_id` (UUID only), outcome |
+| `platform_email.verification.refused` | WARN | refusal reason, `request_id` when resolvable |
+| `platform_email.verification.throttled` | WARN | `scope`, `retry_after_s` |
+| `platform_email.registration.refused` | INFO | the derived availability reason (`not_configured`, `disabled`, `failing`) and that nothing was written; never an address or account id |
+| `platform_email.sign_in.refused` | INFO | outcome `email_not_verified`, `account_id` (UUID only); never the password or any credential material |
+| `platform_email.credential.decrypt_failed` | ERROR/WARN | location key only, never a value, fragment or length |
+
+The root-tenant audit events (`platform_email_integration_created/updated/tested/disabled/removed`, `platform_email_verification_requested/completed`) are the record of record for operator actions and verification transitions; ordinary sends are answered from the delivery record, not the audit trail.
+
+**`email_not_verified` is a distinct outcome, not a credential failure.** It is logged separately from an invalid-credential refusal (which stays generic and carries no verification detail), and neither line logs a password, password hash, token or provided credential. Registration refusals log the availability reason that closed the gate, so "why can nobody sign up?" is answerable without inspecting individual visitors.
+
+Search `control-center.log` for `platform_email.` to see the full family. Never log the credential value, fragment or length; the message body or rendered link; the raw verification token; the token digest; or the full recipient address in general log lines — the address lives only in the access-controlled platform delivery record. Redaction rules are in [logging-security.md](logging-security.md); standing triage is [runbooks/platform-email.md](runbooks/platform-email.md).
 
 ---
 

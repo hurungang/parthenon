@@ -239,3 +239,53 @@ def test_corpus_is_platform_knowledge_only() -> None:
     text = _all_rule_text()
     for forbidden in ("password", "api_key", "token=", "secret"):
         assert forbidden not in text
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — knowledge for the new family groups (S36)
+# ═══════════════════════════════════════════════════════════════════════════
+
+_NEW_FAMILY_KNOWLEDGE = {
+    "notification-channels-and-groups": "notification channel secret properties",
+    "mcp-sessions": "mcp session passthrough credential",
+    "agent-clients-and-api-keys": "agent client allowed origins",
+    "user-roles-and-permission-policies": "how do I author a permission policy",
+    "system-configuration-children": "system configuration assistant model",
+    "decision-availability-cascade": "decision model availability cascade",
+    "read-only-observations": "dashboard metrics permission denied",
+    "tenant-admin-surfaces": "tenant invitation quota",
+    "tenant-identity-provider": "identity provider client secret",
+    "credential-boundary": "never print a credential in the chat",
+}
+
+
+@pytest.mark.parametrize("entry_id,query", sorted(_NEW_FAMILY_KNOWLEDGE.items()))
+def test_relevant_entry_returned_for_each_new_family_group(entry_id, query) -> None:
+    """S36 — every new family group surfaces its platform-rule entry."""
+    results = search_knowledge(query, top_k=3)
+    assert results, f"no results for query: {query!r}"
+    assert entry_id in {r["id"] for r in results}, (
+        query,
+        [r["id"] for r in results],
+    )
+
+
+def test_new_family_knowledge_ids_are_registered() -> None:
+    from app.services.agents.assistant_knowledge import _KNOWLEDGE_ENTRIES
+
+    ids = {entry["id"] for entry in _KNOWLEDGE_ENTRIES}
+    assert set(_NEW_FAMILY_KNOWLEDGE) <= ids
+
+
+def test_new_family_corpus_stays_tenant_free() -> None:
+    """No tenant data, credential value or bearer material in the corpus."""
+    text = _all_rule_text()
+    for forbidden in (
+        "password",
+        "api_key",
+        "token=",
+        "secret",
+        "phn_",
+        "sk-live",
+    ):
+        assert forbidden not in text, forbidden

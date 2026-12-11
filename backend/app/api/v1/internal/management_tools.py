@@ -1,9 +1,8 @@
 """Internal management tool endpoints for the Control Center Assistant.
 
-Exposes the Agents-menu management operations (create / update / read of
-skills, SOPs, agent types, roles, identities, model configurations,
-schedules, data types, and MCP Hub connections) as Control Center-side
-handlers for the management MCP tools registered in
+Exposes the tenant-scoped management operations (create / update / read /
+revoke across the Agents, Integrations, System and Tenant Admin families) as
+Control Center-side handlers for the management MCP tools registered in
 ``SystemToolRegistry``.
 
 These are reached over mTLS by the Communication Hub (forward-only).  Every
@@ -17,21 +16,23 @@ Endpoints:
 - ``POST /internal/management-tools/resolve``          → resolve an OAuth
   user's identity, tenant and permitted management tools (session creation).
 - ``POST /internal/management-tools/{tool_name}``      → execute one
-  management tool (create / update / list / get).
+  management tool (create / update / list / get / revoke).
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
+import secrets
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as _SimpleNamespace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import delete, func, inspect as sa_inspect, select
+from sqlalchemy import delete, func, inspect as sa_inspect, or_, select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -167,14 +168,16 @@ def _is_write_tool(tool_name: str, action: str) -> bool:
     """Is this dispatch a write (deduped per call) rather than a read?
 
     Reads bypass the applied-marker path entirely.  Every write verb is
-    ``create_*`` / ``update_*``; SOP tools report the broader ``manage`` parity
-    action rather than ``create``/``update``, so the verb is authoritative once
-    the action is not the explicit ``read`` sentinel.
+    ``create_*`` / ``update_*`` / ``revoke_*``; SOP tools report the broader
+    ``manage`` parity action rather than ``create``/``update``, so the verb is
+    authoritative once the action is not the explicit ``read`` sentinel.
+    ``revoke`` is a NON-DESTRUCTIVE state change and is treated as a write so a
+    replayed approval applies exactly once.
     """
     if action == "read":
         return False
     verb, _, _ = tool_name.partition("_")
-    return verb in ("create", "update")
+    return verb in ("create", "update", "revoke")
 
 
 def compute_effect_key(tool_name: str, args: dict[str, Any] | None) -> str:
@@ -470,6 +473,9 @@ async def invoke_management_tool_meta(
             ),
         )
 
+    # Structural fail-closed check BEFORE the permission evaluation.
+    _assert_dispatchable_tool(target)
+
     resource_type, action = tool.parity
     # Permission parity per wrapped invocation — the same _authorize the
     # per-tool endpoint uses (no elevation through the wrapper).
@@ -523,22 +529,67 @@ async def get_management_tool_schema_meta(
     return ManagementToolResponse(result={"tool_name": target, "schema": tool.openai_schema})
 
 
+def _filter_management_catalogue(
+    tools: list[dict[str, Any]], keyword: str
+) -> list[dict[str, Any]]:
+    """Keyword filter shared by the catalogue meta tool.
+
+    Every whitespace-separated keyword token must appear (case-insensitive
+    substring) in the tool's matching haystack: tool name, description,
+    resource family and the permission string.  A blank keyword returns the
+    list unchanged, so the catalogue stays a full listing unless a filter is
+    actually requested.
+    """
+    tokens = [t for t in keyword.strip().lower().split() if t]
+    if not tokens:
+        return tools
+    filtered: list[dict[str, Any]] = []
+    for entry in tools:
+        haystack = " ".join(
+            str(entry.get(key) or "")
+            for key in ("name", "description", "family", "requires_permission")
+        ).lower()
+        if all(token in haystack for token in tokens):
+            filtered.append(entry)
+    return filtered
+
+
+def _tool_family(tool_name: str) -> str:
+    """The resource family a management tool name refers to (singular)."""
+    verb, _, resource = tool_name.partition("_")
+    if verb == "list":
+        return _singular(resource)
+    return _singular(resource)
+
+
 @meta_router.post("/list_management_tools", response_model=ManagementToolResponse)
 async def list_management_tools_meta(
     body: ManagementToolRequest,
 ) -> ManagementToolResponse:
-    """Return the cheap catalog: name + one-line description + permission."""
+    """Return the cheap catalog: name + one-line description + permission.
+
+    ``keyword`` (optional) narrows the catalogue to the tools whose name,
+    description, resource family or permission string matches every token —
+    the meta tool set itself never changes, only the payload does.
+    """
     from app.services.agents.system_tool_registry import SystemToolRegistry
 
     tools = [
         {
             "name": name,
             "description": SystemToolRegistry.get(name).description if SystemToolRegistry.get(name) else "",
+            "family": _tool_family(name),
             "requires_permission": f"{resource_type}:{action}",
         }
         for name, (resource_type, action) in sorted(SystemToolRegistry.get_parity_map().items())
     ]
-    return ManagementToolResponse(result={"tools": tools, "count": len(tools)})
+    keyword = str((body.tool_args or {}).get("keyword") or "").strip()
+    if keyword:
+        tools = _filter_management_catalogue(tools, keyword)
+    result: dict[str, Any] = {"tools": tools, "count": len(tools)}
+    if keyword:
+        result["keyword"] = keyword
+    return ManagementToolResponse(result=result)
 
 
 @meta_router.post("/search_assistant_knowledge", response_model=ManagementToolResponse)
@@ -776,6 +827,10 @@ async def execute_management_tool(
             detail=f"Unknown or out-of-scope management tool: {tool_name}",
         )
 
+    # Structural fail-closed check BEFORE the permission evaluation: an unknown
+    # verb/resource can never reach (let alone pass) an authorization shortcut.
+    _assert_dispatchable_tool(tool_name)
+
     resource_type, action = tool.parity
     # Defense-in-depth re-authorization against the user's own scope.
     await _authorize(db, body.user_sub, resource_type, action, tenant_ctx.tenant_id)
@@ -817,25 +872,66 @@ async def _dispatch(
 
     Write verbs receive the pending applied marker so they can commit it in the
     same transaction as the write (exactly-once confirmed dispatch).
+
+    Fail-closed ordering: an unknown verb, an unknown resource and a write
+    against a READ-ONLY observation family are refused BEFORE any handler (and
+    therefore before any write-capable code path) runs.  An unknown referenced
+    entity is always rendered as the structured 404, so a parent/child
+    resolution failure can never surface as an unhandled error.
     """
     verb, _, resource = tool_name.partition("_")
     resource = _canonical_resource(resource)
     args = body.tool_args or {}
 
-    # Read verbs share a list/get path.
-    if verb == "list":
-        return await _list_resource(db, resource, args, tenant_id, user_sub=body.user_sub)
-    if verb == "get":
-        return await _get_resource(db, resource, args, tenant_id, user_sub=body.user_sub)
-    if verb == "create":
-        return await _create_resource(
-            db, resource, args, tenant_id, body.user_sub, applied_marker=applied_marker
+    if verb not in ("create", "update", "list", "get", "revoke"):
+        raise HTTPException(status_code=404, detail=f"Unknown management verb: {verb}")
+    if resource not in _KNOWN_MANAGEMENT_PLURALS:
+        raise HTTPException(status_code=404, detail=f"Unknown management resource: {resource}")
+    if verb in ("create", "update", "revoke") and resource in _READ_ONLY_FAMILY_PLURALS:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "read_only_resource",
+                "message": (
+                    f"'{_singular(resource)}' is a read-only observation family — "
+                    "no create, update or revoke operation exists for it."
+                ),
+            },
         )
-    if verb == "update":
-        return await _update_resource(
-            db, resource, args, tenant_id, applied_marker=applied_marker
+
+    try:
+        # Read verbs share a list/get path (aggregate families have dedicated ones).
+        if verb == "list":
+            return await _list_resource(db, resource, args, tenant_id, user_sub=body.user_sub)
+        if verb == "get":
+            return await _get_resource(db, resource, args, tenant_id, user_sub=body.user_sub)
+        if verb == "create":
+            return await _create_resource(
+                db, resource, args, tenant_id, body.user_sub, applied_marker=applied_marker
+            )
+        if verb == "update":
+            return await _update_resource(
+                db,
+                resource,
+                args,
+                tenant_id,
+                user_sub=body.user_sub,
+                applied_marker=applied_marker,
+            )
+        return await _revoke_resource(
+            db,
+            resource,
+            args,
+            tenant_id,
+            user_sub=body.user_sub,
+            applied_marker=applied_marker,
         )
-    raise HTTPException(status_code=404, detail=f"Unknown management verb: {verb}")
+    except ReferenceNotFoundError as exc:
+        # A parent/child reference that does not exist IN THIS TENANT is the
+        # same answer everywhere: a structured 404 with no partial write.
+        raise _reference_error(exc) from exc
+    except ManagementValidationError as exc:
+        raise _validation_error(exc) from exc
 
 
 # ── Serializers (never echo credentials / tokens) ──────────────────────────
@@ -1271,6 +1367,22 @@ _MODELS = {
     "data_types": ("AgentDataType", "name"),
     "mcp_servers": ("McpServer", "slug"),
     "decision_tools": ("DecisionTool", "name"),
+    # ── Integrations / System / Tenant Admin families ──────────────────────
+    "notification_channels": ("NotificationChannel", "name"),
+    "notification_recipient_groups": ("RecipientGroup", "name"),
+    "notification_logs": ("NotificationLog", "id"),
+    "mcp_sessions": ("McpSession", "name"),
+    "mcp_tools": ("McpTool", "name"),
+    "agent_clients": ("AgentClient", "name"),
+    "agent_api_keys": ("AgentApiKey", "name"),
+    "user_roles": ("Role", "name"),
+    "permission_policies": ("PolicyStatement", "id"),
+    "decision_model_providers": ("SystemOneProviderConfig", "display_name"),
+    "decision_model_availabilities": ("DecisionModelAvailability", "model_name"),
+    "tenant_settings": ("TenantSetting", "key"),
+    "tenant_members": ("TenantUserMembership", "id"),
+    "tenant_invitations": ("TenantInvitation", "id"),
+    "tenant_identity_providers": ("IdentityProviderConfig", "display_name"),
 }
 
 #: Singular → plural resource key. The registry registers create/update/get
@@ -1288,12 +1400,47 @@ _SINGULAR_TO_PLURAL = {
     "data_type": "data_types",
     "mcp_server": "mcp_servers",
     "decision_tool": "decision_tools",
+    # ── Integrations / System / Tenant Admin families ──────────────────────
+    "notification_channel": "notification_channels",
+    "notification_recipient_group": "notification_recipient_groups",
+    "notification_log": "notification_logs",
+    "mcp_session": "mcp_sessions",
+    "mcp_tool": "mcp_tools",
+    "agent_client": "agent_clients",
+    "agent_api_key": "agent_api_keys",
+    "user_role": "user_roles",
+    "permission_policy": "permission_policies",
+    "system_configuration": "system_configurations",
+    "dashboard_metrics": "dashboard_metrics",
+    "execution_history": "execution_history",
+    "decision_model_provider": "decision_model_providers",
+    "decision_model_availability": "decision_model_availabilities",
+    "tenant_setting": "tenant_settings",
+    "tenant_member": "tenant_members",
+    "tenant_invitation": "tenant_invitations",
+    "tenant_identity_provider": "tenant_identity_providers",
 }
 
 
 def _canonical_resource(resource: str) -> str:
     """Map a singular resource name to its plural registry key (idempotent)."""
     return _SINGULAR_TO_PLURAL.get(resource, resource)
+
+
+def _assert_dispatchable_tool(tool_name: str) -> None:
+    """Fail closed on an unknown verb / resource BEFORE any permission check.
+
+    Tools are registry-derived, so this can only trip on a registry/dispatch
+    drift — exactly the case that must never fall through to a handler.
+    """
+    verb, _, resource = tool_name.partition("_")
+    if verb not in ("create", "update", "list", "get", "revoke") or (
+        _canonical_resource(resource) not in _KNOWN_MANAGEMENT_PLURALS
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Unknown management tool: {tool_name}",
+        )
 
 
 def _import_model(resource: str) -> tuple[Any, str]:
@@ -1334,6 +1481,66 @@ def _import_model(resource: str) -> tuple[Any, str]:
         from app.db.models.decision_tools import DecisionTool
 
         return DecisionTool, name_field
+    if resource == "notification_channels":
+        from app.db.models.notifications import NotificationChannel
+
+        return NotificationChannel, name_field
+    if resource == "notification_recipient_groups":
+        from app.db.models.notifications import RecipientGroup
+
+        return RecipientGroup, name_field
+    if resource == "notification_logs":
+        from app.db.models.notifications import NotificationLog
+
+        return NotificationLog, name_field
+    if resource == "mcp_sessions":
+        from app.db.models.mcp_hub import McpSession
+
+        return McpSession, name_field
+    if resource == "mcp_tools":
+        from app.db.models.mcp_hub import McpTool
+
+        return McpTool, name_field
+    if resource == "agent_clients":
+        from app.db.models.agent_client import AgentClient
+
+        return AgentClient, name_field
+    if resource == "agent_api_keys":
+        from app.db.models.agent_api_key import AgentApiKey
+
+        return AgentApiKey, name_field
+    if resource == "user_roles":
+        from app.db.models.identity import Role
+
+        return Role, name_field
+    if resource == "permission_policies":
+        from app.db.models.policy_statement import PolicyStatement
+
+        return PolicyStatement, name_field
+    if resource == "decision_model_providers":
+        from app.db.models.system_one_provider_config import SystemOneProviderConfig
+
+        return SystemOneProviderConfig, name_field
+    if resource == "decision_model_availabilities":
+        from app.db.models.decision_model_availability import DecisionModelAvailability
+
+        return DecisionModelAvailability, name_field
+    if resource == "tenant_settings":
+        from app.db.models.tenant_setting import TenantSetting
+
+        return TenantSetting, name_field
+    if resource == "tenant_members":
+        from app.db.models.tenant_membership import TenantUserMembership
+
+        return TenantUserMembership, name_field
+    if resource == "tenant_invitations":
+        from app.db.models.tenant_invitation import TenantInvitation
+
+        return TenantInvitation, name_field
+    if resource == "tenant_identity_providers":
+        from app.db.models.identity_provider_config import IdentityProviderConfig
+
+        return IdentityProviderConfig, name_field
     raise HTTPException(status_code=404, detail=f"Unknown management resource: {resource}")
 
 
@@ -1375,6 +1582,72 @@ def _eager_load_options(resource: str) -> list[Any]:
             selectinload(DecisionTool.output_data_type),
             selectinload(DecisionTool.decision_model_availability),
         ]
+    if resource == "notification_channels":
+        from app.db.models.notifications import NotificationChannel
+
+        return [selectinload(NotificationChannel.properties)]
+    if resource == "notification_recipient_groups":
+        from app.db.models.notifications import GroupChannelMapping, RecipientGroup
+
+        return [
+            selectinload(RecipientGroup.channel_mappings).selectinload(
+                GroupChannelMapping.channel
+            )
+        ]
+    if resource == "notification_logs":
+        from app.db.models.notifications import NotificationLog
+
+        return [
+            selectinload(NotificationLog.channel),
+            selectinload(NotificationLog.group),
+        ]
+    if resource == "mcp_sessions":
+        from app.db.models.mcp_hub import McpSession
+
+        return [selectinload(McpSession.server)]
+    if resource == "mcp_tools":
+        from app.db.models.mcp_hub import McpTool
+
+        return [selectinload(McpTool.server)]
+    if resource == "agent_clients":
+        from app.db.models.agent_client import AgentClient
+
+        return [selectinload(AgentClient.agent_type)]
+    if resource == "agent_api_keys":
+        from app.db.models.agent_api_key import AgentApiKey
+
+        return [
+            selectinload(AgentApiKey.identity),
+            selectinload(AgentApiKey.role),
+        ]
+    if resource == "user_roles":
+        from app.db.models.identity import Role
+        from app.db.models.policy_statement import PolicyStatement
+
+        return [
+            selectinload(Role.policy_statements).selectinload(PolicyStatement.actions),
+            selectinload(Role.policy_statements).selectinload(PolicyStatement.resources),
+        ]
+    if resource == "permission_policies":
+        from app.db.models.policy_statement import PolicyStatement
+
+        return [
+            selectinload(PolicyStatement.actions),
+            selectinload(PolicyStatement.resources),
+            selectinload(PolicyStatement.tag_conditions),
+            selectinload(PolicyStatement.role),
+        ]
+    if resource == "decision_model_providers":
+        # No relationship is declared on the provider model; the model count is
+        # derived in the serializer/post-processor instead.
+        return []
+    if resource == "decision_model_availabilities":
+        # Provider display name is resolved in the post-processor (batched).
+        return []
+    if resource == "tenant_members":
+        from app.db.models.tenant_membership import TenantUserMembership
+
+        return [selectinload(TenantUserMembership.user)]
     return []
 
 
@@ -1389,18 +1662,29 @@ async def _list_resource(
     *,
     user_sub: str = "",
 ) -> dict[str, Any]:
+    if resource in _SPECIAL_READ_HANDLERS:
+        return await _SPECIAL_READ_HANDLERS[resource](
+            db, args, tenant_id, user_sub=user_sub, single=False
+        )
     model, _ = _import_model(resource)
     serializer = _SERIALIZERS[resource]
     limit = int(args.get("limit", 50) or 50)
     offset = int(args.get("offset", 0) or 0)
     limit = max(1, min(limit, 100))
-    stmt = select(model).where(model.tenant_id == tenant_id)
+    stmt = _scoped_select(model, resource, tenant_id)
+    for criterion in await _parent_filter_criteria(db, resource, args, tenant_id):
+        stmt = stmt.where(criterion)
+    stmt = await _apply_family_list_filters(db, resource, model, stmt, args, tenant_id)
     # Soft-deleted schedules are hidden (matches the REST list).
     if resource == "schedules":
         from app.db.models.scheduling import JobStatus
 
         stmt = stmt.where(model.status != JobStatus.deleted)
-    stmt = stmt.order_by(getattr(model, _MODELS[resource][1])).offset(offset).limit(limit)
+    stmt = (
+        stmt.order_by(_list_order_column(resource, model))
+        .offset(offset)
+        .limit(limit)
+    )
     for option in _eager_load_options(resource):
         stmt = stmt.options(option)
     rows = (await db.execute(stmt)).scalars().all()
@@ -1410,6 +1694,7 @@ async def _list_resource(
         if not await _cc_permitted(db, user_sub, tenant_id, "read"):
             rows = [r for r in rows if getattr(r, "slug", None) != "cc"]
     records = [serializer(r) for r in rows]
+    await _post_process_records(db, resource, records, tenant_id)
     if resource == "skills":
         # FIX-20261101-223511: skills list carries its bound tools.
         await _attach_skill_tool_bindings(db, records, tenant_id)
@@ -1450,15 +1735,32 @@ async def _get_resource(
     *,
     user_sub: str = "",
 ) -> dict[str, Any]:
+    if resource in _SPECIAL_READ_HANDLERS:
+        return await _SPECIAL_READ_HANDLERS[resource](
+            db, args, tenant_id, user_sub=user_sub, single=True
+        )
     model, name_field = _import_model(resource)
     serializer = _SERIALIZERS[resource]
     obj_id = _parse_uuid(args.get("id"))
     name = args.get("name")
-    stmt = select(model).where(model.tenant_id == tenant_id)
+    stmt = _scoped_select(model, resource, tenant_id)
+    for criterion in await _parent_filter_criteria(db, resource, args, tenant_id):
+        stmt = stmt.where(criterion)
     if obj_id is not None:
         stmt = stmt.where(model.id == obj_id)
-    elif name:
+    elif name and name_field != "id":
         stmt = stmt.where(getattr(model, name_field) == name)
+    elif name and name_field == "id":
+        parsed_name = _parse_uuid(name)
+        if parsed_name is None:
+            raise _validation_error(
+                structured_error(
+                    "id",
+                    "is required for this family",
+                    "This record has no name — pass its id (use the list tool to find it).",
+                )
+            )
+        stmt = stmt.where(model.id == parsed_name)
     else:
         raise _validation_error(
             structured_error(
@@ -1469,7 +1771,12 @@ async def _get_resource(
         )
     for option in _eager_load_options(resource):
         stmt = stmt.options(option)
-    row = (await db.execute(stmt)).scalar_one_or_none()
+    result = await db.execute(stmt)
+    row = (
+        result.scalars().first()
+        if resource in _NEW_FAMILY_PLURALS
+        else result.scalar_one_or_none()
+    )
     if row is None:
         raise HTTPException(status_code=404, detail=f"{resource[:-1]} not found")
     if resource == "mcp_servers" and getattr(row, "slug", None) == "cc":
@@ -1513,6 +1820,7 @@ async def _get_resource(
     if resource == "skills":
         # FIX-20261101-223511: skills get carries its bound tools.
         await _attach_skill_tool_bindings(db, [record], tenant_id)
+    await _post_process_records(db, resource, [record], tenant_id)
     return {"record": record}
 
 
@@ -1570,7 +1878,7 @@ async def _create_resource(
     serializer = _SERIALIZERS[resource]
     data = args.get("data") if isinstance(args.get("data"), dict) else {}
     name = str(args.get("name") or data.get("name") or data.get("display_name") or "").strip()
-    if not name:
+    if name_field != "id" and not name:
         raise _validation_error(structured_error("name", "is required", "Provide the resource name."))
     PayloadValidator.reject_unknown(
         data, _ALLOWED_CREATE_FIELDS.get(resource, set()), f"create_{_singular(resource)}"
@@ -1578,14 +1886,18 @@ async def _create_resource(
 
     # Tenant-scoped uniqueness check.  Most resources are unique by display
     # name; MCP servers are unique by slug (business identity = (tenant, slug)),
-    # so the duplicate probe uses the slug value there.
-    unique_value = name
-    if resource == "mcp_servers":
-        unique_value = str(data.get("slug") or "").strip() or name
-    await _check_duplicate_name(db, model, name_field, unique_value, tenant_id)
+    # so the duplicate probe uses the slug value there.  The new families run
+    # their own (parent-aware) uniqueness checks inside their builders.
+    if resource not in _NEW_FAMILY_PLURALS:
+        unique_value = name
+        if resource == "mcp_servers":
+            unique_value = str(data.get("slug") or "").strip() or name
+        await _check_duplicate_name(db, model, name_field, unique_value, tenant_id)
 
     try:
-        obj = await _build_create(db, resource, model, name, data, tenant_id, user_sub)
+        obj = await _build_create(
+            db, resource, model, name, data, tenant_id, user_sub, args=args
+        )
     except ManagementValidationError as exc:
         raise _validation_error(exc) from exc
     except ReferenceNotFoundError as exc:
@@ -1677,6 +1989,8 @@ async def _create_resource(
         await _attach_skill_tool_bindings(db, [record], tenant_id)
         if await _count_skill_bindings(db, obj.id) == 0:
             result["warnings"] = [ZERO_BINDING_WARNING]
+    await _post_process_records(db, resource, [record], tenant_id)
+    _attach_new_family_result_extras(resource, obj, record, result)
     return result
 
 
@@ -2305,7 +2619,15 @@ def _sanitize_base_url_field(value: str, field: str) -> str:
 
 
 async def _build_create(
-    db: AsyncSession, resource: str, model: Any, name: str, data: dict[str, Any], tenant_id: Any, user_sub: str
+    db: AsyncSession,
+    resource: str,
+    model: Any,
+    name: str,
+    data: dict[str, Any],
+    tenant_id: Any,
+    user_sub: str,
+    *,
+    args: dict[str, Any] | None = None,
 ) -> Any:
     """Construct the ORM instance for a create (no sensitive fields echoed).
 
@@ -2317,6 +2639,13 @@ async def _build_create(
     PayloadValidator.reject_unknown(
         data, _ALLOWED_CREATE_FIELDS.get(resource, set()), f"create_{_singular(resource)}"
     )
+    if resource in _NEW_FAMILY_PLURALS:
+        # Integrations / System / Tenant Admin families (Phase 3): each has its
+        # own builder so it can resolve parent references and reuse the REST
+        # service (credential encryption, catalogue seeding, OIDC discovery).
+        return await _create_new_family(
+            db, resource, name, data, tenant_id, user_sub, args or {}
+        )
     if resource == "decision_tools":
         return await _create_decision_tool(db, name, data, tenant_id)
     description = data.get("description")
@@ -2621,6 +2950,11 @@ async def _post_create_side_effects(db: AsyncSession, resource: str, obj: Any) -
             db, obj, obj.schema, tenant_id=obj.tenant_id
         )
         return
+    if resource == "tenant_identity_providers":
+        # The OIDC provider registry hot-reloads for the affected slot; the
+        # discovery document was validated BEFORE the row was persisted.
+        await _reload_identity_provider_registry(db, getattr(obj, "provider_scope", ""))
+        return
     if resource != "schedules":
         return
     try:
@@ -2641,22 +2975,20 @@ async def _update_resource(
     args: dict[str, Any],
     tenant_id: Any,
     *,
+    user_sub: str = "",
     applied_marker: _AppliedMarker | None = None,
 ) -> dict[str, Any]:
-    model, name_field = _import_model(resource)
+    if resource in _SPECIAL_UPDATE_HANDLERS:
+        return await _SPECIAL_UPDATE_HANDLERS[resource](
+            db, args, tenant_id, user_sub=user_sub, applied_marker=applied_marker
+        )
+    model, _name_field = _import_model(resource)
     serializer = _SERIALIZERS[resource]
-    obj_id = _parse_uuid(args.get("id"))
-    if obj_id is None:
-        raise _validation_error(structured_error("id", "is required", "Provide the record id (get or list first to find it)."))
-    obj = (
-        await db.execute(select(model).where(model.id == obj_id, model.tenant_id == tenant_id))
-    ).scalar_one_or_none()
-    if obj is None:
-        raise HTTPException(status_code=404, detail=f"{resource[:-1]} not found")
-
     data = args.get("data") if isinstance(args.get("data"), dict) else {}
+    obj = await _resolve_update_row(db, resource, model, args, data, tenant_id)
+
     try:
-        await _apply_update(db, resource, obj, args, data, tenant_id)
+        await _apply_update(db, resource, obj, args, data, tenant_id, user_sub=user_sub)
     except ManagementValidationError as exc:
         raise _validation_error(exc) from exc
     except ReferenceNotFoundError as exc:
@@ -2723,11 +3055,20 @@ async def _update_resource(
             await _count_skill_bindings(db, obj.id) == 0
         ):
             result["warnings"] = [ZERO_BINDING_WARNING]
+    await _post_process_records(db, resource, [record], tenant_id)
+    _attach_new_family_result_extras(resource, obj, record, result)
     return result
 
 
 async def _apply_update(
-    db: AsyncSession, resource: str, obj: Any, args: dict[str, Any], data: dict[str, Any], tenant_id: Any
+    db: AsyncSession,
+    resource: str,
+    obj: Any,
+    args: dict[str, Any],
+    data: dict[str, Any],
+    tenant_id: Any,
+    *,
+    user_sub: str = "",
 ) -> None:
     """Apply allowed update fields (never sensitive fields are echoed).
 
@@ -2739,6 +3080,11 @@ async def _apply_update(
     PayloadValidator.reject_unknown(
         data, _ALLOWED_UPDATE_FIELDS.get(resource, set()), f"update_{_singular(resource)}"
     )
+    if resource in _NEW_FAMILY_PLURALS:
+        await _apply_new_family_update(
+            db, resource, obj, args, data, tenant_id, user_sub=user_sub
+        )
+        return
     if resource == "decision_tools":
         requested_name = args.get("name")
         if (
@@ -2997,7 +3343,8 @@ async def _apply_update(
         name_field = _MODELS[resource][1]
         if resource in _SLUG_PATTERN_RESOURCES and name_field == "name":
             validator.check_slug_pattern(new_name, "name")
-        if resource == "model_configs":
+        if name_field == "display_name":
+            # Providers / identity providers carry a display name, not a name.
             obj.display_name = new_name
         else:
             setattr(obj, "name", new_name)
@@ -3042,6 +3389,9 @@ async def _post_update_side_effects(db: AsyncSession, resource: str, obj: Any) -
             db, obj, obj.schema, tenant_id=obj.tenant_id
         )
         delattr(obj, "_definition_changed")
+        return
+    if resource == "tenant_identity_providers":
+        await _reload_identity_provider_registry(db, getattr(obj, "provider_scope", ""))
         return
     if resource != "schedules":
         return
@@ -3720,3 +4070,3039 @@ async def _bind_skill_tools(
             continue
         db.add(SkillToolBinding(skill_id=skill.id, tool_id=tool_id, order=next_order))
         next_order += 1
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Integrations / System / Tenant Admin families
+# (expand-cc-assistant-tool-coverage — Phase 3)
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# The registry (``system_tool_registry._MANAGEMENT_RESOURCES``) is the single
+# source of truth for the family set, verb subsets and parent scopes.  This
+# section derives its dispatch metadata from that table and adds the handlers
+# for the eighteen families beyond the original Agents-menu set.
+#
+# Invariants enforced here:
+#   * every query is tenant-scoped — children without a direct ``tenant_id``
+#     column (MCP sessions) are constrained through their owning parent row;
+#   * a parent reference resolves id-or-name INSIDE the session tenant BEFORE
+#     anything is written (unknown / foreign → structured 404, no partial write);
+#   * read-only observation families have NO reachable write path;
+#   * serializers emit ids, names, status and configured indicators only —
+#     never a secret, hash, token or ciphertext;
+#   * credential fields are write-only (omitting one on update preserves the
+#     stored value) and credential-minting results state the UI delivery path.
+
+#: The ten ORIGINAL Agents-menu families handled by the legacy per-family
+#: branches above.  Everything else the registry declares is a Phase-3 family
+#: (the registry remains the family source of truth; this is only the boundary
+#: between the legacy handler shape and the new builder shape).
+_LEGACY_FAMILY_SINGULARS: frozenset[str] = frozenset(
+    {
+        "skill",
+        "sop",
+        "agent_type",
+        "agent_role",
+        "agent_identity",
+        "model_config",
+        "schedule",
+        "data_type",
+        "mcp_server",
+        "decision_tool",
+    }
+)
+
+
+def _registry_family_specs() -> tuple[Any, ...]:
+    from app.services.agents.system_tool_registry import _MANAGEMENT_RESOURCES
+
+    return _MANAGEMENT_RESOURCES
+
+
+#: singular → registry family spec (derived, never a second family list).
+_FAMILY_SPECS: dict[str, Any] = {spec.singular: spec for spec in _registry_family_specs()}
+
+_NEW_FAMILY_SINGULARS: frozenset[str] = frozenset(_FAMILY_SPECS) - _LEGACY_FAMILY_SINGULARS
+_NEW_FAMILY_PLURALS: frozenset[str] = frozenset(
+    _FAMILY_SPECS[singular].plural for singular in _NEW_FAMILY_SINGULARS
+)
+
+#: Every plural key the registry can dispatch (used to fail closed on unknown
+#: resources before any handler — and therefore any permission shortcut — runs).
+_KNOWN_MANAGEMENT_PLURALS: frozenset[str] = frozenset(
+    spec.plural for spec in _registry_family_specs()
+)
+
+#: Read-only observation families: no create/update/revoke handler exists.
+_READ_ONLY_FAMILY_PLURALS: frozenset[str] = frozenset(
+    spec.plural for spec in _registry_family_specs() if spec.read_only
+)
+
+#: Children scoped through their owning parent row (no direct ``tenant_id``).
+_TENANT_SCOPE_VIA_PARENT: frozenset[str] = frozenset({"mcp_sessions"})
+
+#: Default ordering column name for families whose identity is not a name.
+_LIST_ORDER_FIELDS: dict[str, str] = {
+    "notification_logs": "created_at",
+    "permission_policies": "created_at",
+    "tenant_members": "created_at",
+    "tenant_invitations": "created_at",
+    "tenant_settings": "key",
+}
+
+
+def _enum_value(value: Any) -> Any:
+    """Enum → its wire value (plain values pass through)."""
+    if value is None:
+        return None
+    return value.value if hasattr(value, "value") else value
+
+
+def _iso(value: Any) -> Any:
+    """Datetime → ISO-8601 string (anything else passes through)."""
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def _loaded_attr(obj: Any, attr: str) -> Any:
+    """Read a relationship ONLY when it is eagerly loaded (async-safe)."""
+    try:
+        if attr in sa_inspect(obj).unloaded:
+            return None
+    except Exception:  # noqa: BLE001 — inspection is best-effort
+        return getattr(obj, attr, None)
+    return getattr(obj, attr, None)
+
+
+def _loaded_list(obj: Any, attr: str) -> list[Any]:
+    value = _loaded_attr(obj, attr)
+    return list(value) if value else []
+
+
+def _scoped_select(model: Any, resource: str, tenant_id: Any) -> Any:
+    """Tenant-scoped SELECT for one family (children via their parent row).
+
+    Mirrors the REST reads: a session is addressable only through a server of
+    the calling tenant, so a foreign ``(server_id, session_id)`` pair is
+    indistinguishable from a missing row.
+    """
+    stmt = select(model)
+    if resource in _TENANT_SCOPE_VIA_PARENT:
+        from app.db.models.mcp_hub import McpServer
+
+        return stmt.join(McpServer, McpServer.id == model.server_id).where(
+            McpServer.tenant_id == tenant_id
+        )
+    return stmt.where(model.tenant_id == tenant_id)
+
+
+def _list_order_column(resource: str, model: Any) -> Any:
+    field = _LIST_ORDER_FIELDS.get(resource) or _MODELS[resource][1]
+    column = getattr(model, field, None)
+    return column if column is not None else model.id
+
+
+async def _guard_tenant_manager(
+    db: AsyncSession, user_sub: str, tenant_id: Any
+) -> None:
+    """Mirror REST's ``require_tenant_manager`` for member/invitation writes.
+
+    The exact permission pair is already enforced by ``_authorize`` (which also
+    requires an ACTIVE membership).  REST additionally requires the caller's
+    membership to hold a manager role; mirror that here.  Identity-plane
+    resolution is best-effort: when the caller cannot be resolved the permission
+    gate above is the authority (never a weaker answer for a real user).
+    """
+    if not user_sub:
+        return
+    from app.db.models.platform_user import PlatformUser
+    from app.db.models.tenant import TenantRole
+    from app.db.models.tenant_membership import (
+        TenantUserMembership,
+        TenantUserMembershipStatus,
+    )
+    from app.db.tenant_scoping import execute_unscoped
+
+    try:
+        user = (
+            await execute_unscoped(
+                db, select(PlatformUser).where(PlatformUser.sub == user_sub)
+            )
+        ).scalars().first()
+    except Exception:  # noqa: BLE001 — resolution is best-effort
+        logger.debug("Tenant-manager guard: could not resolve sub %s", user_sub)
+        return
+    if user is None:
+        return
+    membership = (
+        await db.execute(
+            select(TenantUserMembership).where(
+                TenantUserMembership.tenant_id == tenant_id,
+                TenantUserMembership.user_id == user.id,
+                TenantUserMembership.status == TenantUserMembershipStatus.active,
+            )
+        )
+    ).scalars().first()
+    if membership is None:
+        return  # ``_authorize`` owns the no-membership 403
+    if membership.is_root:
+        return  # the immutable owner always manages the workspace
+    if membership.tenant_role not in {TenantRole.tenant_admin, TenantRole.platform_admin}:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "tenant_manager_required",
+                "message": "Tenant admin access is required for member and invitation changes.",
+            },
+        )
+
+
+async def _is_permitted(
+    db: AsyncSession, user_sub: str, resource_type: str, action: str, tenant_id: Any
+) -> bool:
+    """Best-effort ``(resource_type, action)`` check for a per-child indicator."""
+    if not user_sub:
+        return False
+    try:
+        await _authorize(db, user_sub, resource_type, action, tenant_id)
+        return True
+    except HTTPException:
+        return False
+
+
+# ── Parent-scope resolution ────────────────────────────────────────────────
+
+
+#: parent family → (model module, class, name fields) used to resolve a parent
+#: reference id-or-name INSIDE the session tenant.
+_PARENT_LOOKUPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "mcp_server": ("app.db.models.mcp_hub", "McpServer", ("slug", "name")),
+    "decision_model_provider": (
+        "app.db.models.system_one_provider_config",
+        "SystemOneProviderConfig",
+        ("display_name",),
+    ),
+    "user_role": ("app.db.models.identity", "Role", ("name",)),
+}
+
+
+async def _resolve_parent_row_id(
+    db: AsyncSession,
+    parent_family: str,
+    raw: Any,
+    field: str,
+    tenant_id: Any,
+) -> uuid.UUID:
+    """Resolve a parent reference (id or exact name) within the tenant."""
+    import importlib
+
+    lookup = _PARENT_LOOKUPS.get(parent_family)
+    if lookup is None:  # pragma: no cover — registry declares known parents
+        raise ReferenceNotFoundError(
+            f"Unsupported parent family '{parent_family}' for field '{field}'."
+        )
+    module_name, class_name, name_fields = lookup
+    model = getattr(importlib.import_module(module_name), class_name)
+    text = str(raw).strip()
+    parsed = _parse_uuid(text)
+    stmt = select(model).where(model.tenant_id == tenant_id)
+    if parsed is not None:
+        stmt = stmt.where(model.id == parsed)
+    else:
+        stmt = stmt.where(
+            or_(*[getattr(model, f) == text for f in name_fields])
+        )
+    row = (await db.execute(stmt)).scalars().first()
+    if row is None:
+        parent_display = parent_family.replace("_", " ")
+        raise ReferenceNotFoundError(
+            f"{parent_display} not found in this workspace: '{text}'. "
+            f"Use the exact id or name (list {parent_display}s first)."
+        )
+    return row.id
+
+
+async def _resolve_parent_reference(
+    db: AsyncSession,
+    resource: str,
+    args: dict[str, Any],
+    data: dict[str, Any],
+    tenant_id: Any,
+    *,
+    required: bool = False,
+) -> uuid.UUID | None:
+    """Resolve a child family's parent reference BEFORE any write.
+
+    The reference may arrive as a top-level argument (read filters) or inside
+    ``data`` (write payloads).  Tenant-scoped families are self-addressed and
+    declare no reference fields, so this returns ``None`` for them.
+    """
+    spec = _FAMILY_SPECS.get(_singular(resource))
+    if spec is None or spec.parent is None:
+        return None
+    fields: tuple[str, ...] = spec.parent.reference_fields
+    if not fields:
+        return None
+    raw: Any = None
+    used_field = fields[0]
+    for field in fields:
+        value = args.get(field)
+        if value in (None, "") and isinstance(data, dict):
+            value = data.get(field)
+        if value not in (None, ""):
+            raw = value
+            used_field = field
+            break
+    if raw is None:
+        if required:
+            raise structured_error(
+                used_field,
+                "is required",
+                f"Provide the parent {spec.parent.display} id or exact name "
+                f"(one of: {', '.join(fields)}).",
+            )
+        return None
+    return await _resolve_parent_row_id(
+        db, spec.parent.family, raw, used_field, tenant_id
+    )
+
+
+async def _parent_filter_criteria(
+    db: AsyncSession,
+    resource: str,
+    args: dict[str, Any],
+    tenant_id: Any,
+) -> list[Any]:
+    """SQL criteria applying a supplied parent reference to a read."""
+    parent_id = await _resolve_parent_reference(
+        db, resource, args, args.get("data") or {}, tenant_id
+    )
+    if parent_id is None:
+        return []
+    if resource == "mcp_sessions":
+        from app.db.models.mcp_hub import McpSession
+
+        return [McpSession.server_id == parent_id]
+    if resource == "decision_model_availabilities":
+        from app.db.models.decision_model_availability import DecisionModelAvailability
+
+        return [DecisionModelAvailability.decision_model_provider_id == parent_id]
+    if resource == "permission_policies":
+        from app.db.models.policy_statement import PolicyStatement
+
+        return [PolicyStatement.role_id == parent_id]
+    return []
+
+
+# ── Read filters ───────────────────────────────────────────────────────────
+
+
+def _parse_iso_datetime(raw: Any, field: str) -> datetime:
+    """Parse an ISO-8601 bound, raising a structured error on bad input."""
+    try:
+        parsed = datetime.fromisoformat(str(raw).strip())
+    except (TypeError, ValueError) as exc:
+        raise structured_error(
+            field,
+            f"invalid datetime '{raw}'",
+            "Use an ISO-8601 timestamp (e.g. 2026-01-31T09:00:00Z).",
+        ) from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+async def _apply_family_list_filters(
+    db: AsyncSession,
+    resource: str,
+    model: Any,
+    stmt: Any,
+    args: dict[str, Any],
+    tenant_id: Any,
+) -> Any:
+    """Apply the family's declared list filters (all tenant-scoped)."""
+    validator = PayloadValidator(db, tenant_id)
+    if resource == "notification_logs":
+        from app.db.models.notifications import DeliveryStatus
+
+        if args.get("status"):
+            status = validator.coerce_enum(
+                DeliveryStatus, args["status"], "status"
+            )
+            stmt = stmt.where(model.status == status)
+        if args.get("channel_id"):
+            channel_id = await _resolve_channel_row(
+                db, args["channel_id"], "channel_id", tenant_id
+            )
+            stmt = stmt.where(model.channel_id == channel_id)
+        if args.get("group_id"):
+            from app.db.models.notifications import RecipientGroup
+
+            group_id = await _resolve_reference_id(
+                db,
+                RecipientGroup,
+                args["group_id"],
+                "group_id",
+                "recipient group",
+                tenant_id,
+                name_fields=("slug", "name"),
+            )
+            stmt = stmt.where(model.group_id == group_id)
+        if args.get("date_from"):
+            stmt = stmt.where(
+                model.created_at >= _parse_iso_datetime(args["date_from"], "date_from")
+            )
+        if args.get("date_to"):
+            stmt = stmt.where(
+                model.created_at <= _parse_iso_datetime(args["date_to"], "date_to")
+            )
+        return stmt
+    if resource == "mcp_tools":
+        if args.get("server_id"):
+            server_id = await _resolve_parent_row_id(
+                db, "mcp_server", args["server_id"], "server_id", tenant_id
+            )
+            stmt = stmt.where(model.server_id == server_id)
+        return stmt
+    if resource == "decision_model_availabilities":
+        if args.get("model_name"):
+            stmt = stmt.where(model.model_name == str(args["model_name"]).strip())
+        if args.get("is_disabled") is not None:
+            disabled = validator.coerce_bool(args["is_disabled"], "is_disabled")
+            stmt = stmt.where(model.is_disabled.is_(bool(disabled)))
+        return stmt
+    if resource == "tenant_invitations":
+        from app.db.models.tenant_invitation import TenantInvitationStatus
+
+        if args.get("email"):
+            stmt = stmt.where(model.email == str(args["email"]).strip().lower())
+        if args.get("status"):
+            status = validator.coerce_enum(
+                TenantInvitationStatus, args["status"], "status"
+            )
+            stmt = stmt.where(model.status == status)
+        return stmt
+    if resource == "tenant_members":
+        from app.db.models.tenant import TenantRole
+
+        if args.get("tenant_role"):
+            role = validator.coerce_enum(
+                TenantRole, args["tenant_role"], "tenant_role"
+            )
+            stmt = stmt.where(model.tenant_role == role)
+        if args.get("status"):
+            from app.db.models.tenant_membership import TenantUserMembershipStatus
+
+            status = validator.coerce_enum(
+                TenantUserMembershipStatus, args["status"], "status"
+            )
+            stmt = stmt.where(model.status == status)
+        return stmt
+    return stmt
+
+
+async def _resolve_channel_row(
+    db: AsyncSession, raw: Any, field: str, tenant_id: Any
+) -> uuid.UUID:
+    """Resolve a notification channel reference (id or exact name)."""
+    from app.db.models.notifications import NotificationChannel
+
+    return await _resolve_reference_id(
+        db, NotificationChannel, raw, field, "notification channel", tenant_id
+    )
+
+
+async def _resolve_reference_id(
+    db: AsyncSession,
+    model: Any,
+    raw: Any,
+    field: str,
+    label: str,
+    tenant_id: Any,
+    *,
+    name_fields: tuple[str, ...] = ("name",),
+) -> uuid.UUID:
+    """Resolve an id-or-name reference inside the tenant (resolve-before-write)."""
+    text = str(raw).strip()
+    parsed = _parse_uuid(text)
+    stmt = select(model).where(model.tenant_id == tenant_id)
+    if parsed is not None:
+        stmt = stmt.where(model.id == parsed)
+    else:
+        stmt = stmt.where(or_(*[getattr(model, f) == text for f in name_fields]))
+    row = (await db.execute(stmt)).scalars().first()
+    if row is None:
+        raise ReferenceNotFoundError(
+            f"{label} not found in this workspace: '{text}'. Use the exact id or name."
+        )
+    return row.id
+
+
+# ── Post-processing (read-model enrichment) ────────────────────────────────
+
+
+async def _post_process_records(
+    db: AsyncSession, resource: str, records: list[dict[str, Any]], tenant_id: Any
+) -> None:
+    """Batch-enrich records with the counts/relations the screens show.
+
+    Runs one extra query per family (never per row) and never touches secret
+    material.  No-op for families that need no enrichment.
+    """
+    if not records:
+        return
+    if resource == "user_roles":
+        from app.db.models.group_role import GroupRole
+        from app.db.models.user_role import UserRole
+
+        ids = [uid for uid in (_parse_uuid(r.get("id")) for r in records) if uid]
+        if not ids:
+            return
+        user_counts = dict(
+            (
+                await db.execute(
+                    select(UserRole.role_id, func.count()).where(
+                        UserRole.role_id.in_(ids)
+                    ).group_by(UserRole.role_id)
+                )
+            ).all()
+        )
+        group_counts = dict(
+            (
+                await db.execute(
+                    select(GroupRole.role_id, func.count()).where(
+                        GroupRole.role_id.in_(ids)
+                    ).group_by(GroupRole.role_id)
+                )
+            ).all()
+        )
+        for record in records:
+            role_id = _parse_uuid(record.get("id"))
+            record["user_assignment_count"] = int(user_counts.get(role_id, 0))
+            record["group_assignment_count"] = int(group_counts.get(role_id, 0))
+        return
+    if resource == "decision_model_providers":
+        from app.db.models.decision_model_availability import DecisionModelAvailability
+
+        ids = [uid for uid in (_parse_uuid(r.get("id")) for r in records) if uid]
+        if not ids:
+            return
+        counts = dict(
+            (
+                await db.execute(
+                    select(
+                        DecisionModelAvailability.decision_model_provider_id,
+                        func.count(),
+                    )
+                    .where(
+                        DecisionModelAvailability.decision_model_provider_id.in_(ids)
+                    )
+                    .group_by(DecisionModelAvailability.decision_model_provider_id)
+                )
+            ).all()
+        )
+        for record in records:
+            provider_id = _parse_uuid(record.get("id"))
+            record["model_count"] = int(counts.get(provider_id, 0))
+        return
+    if resource == "decision_model_availabilities":
+        from app.db.models.system_one_provider_config import SystemOneProviderConfig
+
+        provider_ids = {
+            pid
+            for pid in (_parse_uuid(r.get("decision_model_provider_id")) for r in records)
+            if pid
+        }
+        if not provider_ids:
+            return
+        providers = {
+            p.id: p
+            for p in (
+                await db.execute(
+                    select(SystemOneProviderConfig).where(
+                        SystemOneProviderConfig.tenant_id == tenant_id,
+                        SystemOneProviderConfig.id.in_(provider_ids),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        }
+        for record in records:
+            provider = providers.get(_parse_uuid(record.get("decision_model_provider_id")))
+            record["provider_display_name"] = getattr(provider, "display_name", None)
+            vendor_disabled = provider is not None and not bool(provider.enabled)
+            record["effective_is_disabled"] = bool(record.get("is_disabled")) or vendor_disabled
+            if vendor_disabled:
+                record["effective_disabled_reason"] = "vendor_cascaded"
+            else:
+                record["effective_disabled_reason"] = record.get("disabled_reason")
+
+
+
+# ── Serializers (ids, names, status and configured indicators ONLY) ────────
+
+
+def _policy_statement_payload(statement: Any) -> dict[str, Any]:
+    """One policy statement (effect/module/actions/resources) — never a secret."""
+    return {
+        "id": str(statement.id),
+        "effect": _enum_value(statement.effect),
+        "module": statement.module,
+        "actions": [a.action for a in _loaded_list(statement, "actions")],
+        "resources": [
+            {"resource_type": r.resource_type, "resource_id": r.resource_id}
+            for r in _loaded_list(statement, "resources")
+        ],
+        "tag_conditions": [
+            {"tag_key": c.tag_key, "tag_value": c.tag_value}
+            for c in _loaded_list(statement, "tag_conditions")
+        ],
+        "created_at": _iso(statement.created_at),
+    }
+
+
+def _serialize_notification_channel(channel: Any) -> dict[str, Any]:
+    """Channel reflection: property KEYS + configured indicators, never values."""
+    from app.core.api_masking import configured_indicator
+
+    indicators = [
+        {
+            "key": prop.key,
+            "is_secret": bool(prop.is_secret),
+            "configured": configured_indicator(prop.encrypted_value),
+        }
+        for prop in sorted(_loaded_list(channel, "properties"), key=lambda p: p.key)
+    ]
+    return _row_dict(
+        id=channel.id,
+        name=channel.name,
+        channel_type=_enum_value(channel.channel_type),
+        description=channel.description,
+        is_active=channel.is_active,
+        property_indicators=indicators,
+        has_secret_properties=any(
+            i["is_secret"] and i["configured"] for i in indicators
+        ),
+        created_at=_iso(channel.created_at),
+        updated_at=_iso(channel.updated_at),
+    )
+
+
+def _serialize_notification_recipient_group(group: Any) -> dict[str, Any]:
+    channels = []
+    for mapping in _loaded_list(group, "channel_mappings"):
+        channel = getattr(mapping, "channel", None)
+        channels.append(
+            {
+                "channel_id": str(mapping.channel_id),
+                "name": getattr(channel, "name", None),
+                "channel_type": _enum_value(getattr(channel, "channel_type", None)),
+                "has_recipient_properties": bool(mapping.recipient_properties),
+            }
+        )
+    return _row_dict(
+        id=group.id,
+        name=group.name,
+        slug=group.slug,
+        description=group.description,
+        is_active=group.is_active,
+        channels=channels,
+        channel_count=len(channels),
+        created_at=_iso(group.created_at),
+    )
+
+
+def _serialize_notification_log(log: Any) -> dict[str, Any]:
+    channel = _loaded_attr(log, "channel")
+    group = _loaded_attr(log, "group")
+    return _row_dict(
+        id=log.id,
+        status=_enum_value(log.status),
+        source_type=_enum_value(log.source_type),
+        subject=log.subject,
+        recipient=log.recipient,
+        channel_id=str(log.channel_id),
+        channel_name=getattr(channel, "name", None),
+        group_id=str(log.group_id) if log.group_id else None,
+        group_name=getattr(group, "name", None),
+        error=log.error,
+        created_at=_iso(log.created_at),
+        delivered_at=_iso(log.delivered_at),
+    )
+
+
+def _serialize_mcp_session(session: Any) -> dict[str, Any]:
+    server = _loaded_attr(session, "server")
+    return _row_dict(
+        id=session.id,
+        server_id=str(session.server_id),
+        server_slug=getattr(server, "slug", None),
+        server_name=getattr(server, "name", None),
+        name=session.name,
+        description=session.description,
+        auth_type=_enum_value(session.auth_type),
+        credential_requirement=_enum_value(session.credential_requirement),
+        identity_subject=session.identity_subject,
+        identity_binding=session.identity_binding,
+        credential_config=session.credential_config,
+        is_active=session.is_active,
+        is_default=session.is_default,
+        has_credentials=bool(getattr(session, "encrypted_credentials", None)),
+        requires_reauth=bool(session.requires_reauth),
+        last_refresh_error=session.last_refresh_error,
+        oauth_expires_at=_iso(session.oauth_expires_at),
+        created_at=_iso(session.created_at),
+        updated_at=_iso(session.updated_at),
+    )
+
+
+def _serialize_mcp_tool(tool: Any) -> dict[str, Any]:
+    server = _loaded_attr(tool, "server")
+    return _row_dict(
+        id=tool.id,
+        server_id=str(tool.server_id),
+        server_slug=getattr(server, "slug", None),
+        server_name=getattr(server, "name", None),
+        name=tool.name,
+        original_name=tool.original_name,
+        description=tool.description,
+        is_active=tool.is_active,
+        requires_per_identity_credentials=tool.requires_per_identity_credentials,
+        created_at=_iso(tool.created_at),
+    )
+
+
+def _serialize_agent_client(client: Any) -> dict[str, Any]:
+    agent_type = _loaded_attr(client, "agent_type")
+    return _row_dict(
+        id=client.id,
+        name=client.name,
+        slug=client.slug,
+        agent_type_id=str(client.agent_type_id),
+        agent_type_name=getattr(agent_type, "name", None),
+        key_type=_enum_value(client.key_type),
+        # The non-secret display prefix only — never the hash or the key.
+        key_prefix=client.key_prefix,
+        status=_enum_value(client.status),
+        allowed_origins=client.allowed_origins,
+        rate_limit=client.rate_limit,
+        rate_limit_window=_enum_value(client.rate_limit_window),
+        white_label_theme=client.white_label_theme,
+        created_at=_iso(client.created_at),
+        last_used_at=_iso(client.last_used_at),
+        expires_at=_iso(client.expires_at),
+    )
+
+
+def _serialize_agent_api_key(api_key: Any) -> dict[str, Any]:
+    from app.services.api_key_service import is_key_expired
+
+    identity = _loaded_attr(api_key, "identity")
+    role = _loaded_attr(api_key, "role")
+    return _row_dict(
+        id=api_key.id,
+        name=api_key.name,
+        key_prefix=api_key.key_prefix,
+        status=_enum_value(api_key.status),
+        agent_identity_id=str(api_key.agent_identity_id),
+        agent_identity_name=getattr(identity, "name", None),
+        agent_role_id=str(api_key.agent_role_id),
+        agent_role_name=getattr(role, "name", None),
+        expired=bool(is_key_expired(api_key)),
+        created_at=_iso(api_key.created_at),
+        last_used_at=_iso(api_key.last_used_at),
+        expires_at=_iso(api_key.expires_at),
+    )
+
+
+def _serialize_user_role(role: Any) -> dict[str, Any]:
+    statements = [
+        _policy_statement_payload(statement)
+        for statement in sorted(
+            _loaded_list(role, "policy_statements"), key=lambda s: s.module
+        )
+    ]
+    return _row_dict(
+        id=role.id,
+        name=role.name,
+        description=role.description,
+        role_type=_enum_value(role.role_type),
+        is_system=role.is_system,
+        is_active=role.is_active,
+        policy_count=len(statements),
+        policy_statements=statements,
+        user_assignment_count=0,
+        group_assignment_count=0,
+        created_at=_iso(role.created_at),
+    )
+
+
+def _serialize_permission_policy(statement: Any) -> dict[str, Any]:
+    payload = _policy_statement_payload(statement)
+    role = _loaded_attr(statement, "role")
+    payload["role_id"] = str(statement.role_id)
+    payload["role_name"] = getattr(role, "name", None)
+    return payload
+
+
+def _serialize_decision_model_provider(provider: Any) -> dict[str, Any]:
+    return _row_dict(
+        id=provider.id,
+        display_name=provider.display_name,
+        provider_type=_enum_value(provider.provider_type),
+        base_url=provider.base_url,
+        default_model=provider.default_model,
+        enabled=bool(provider.enabled),
+        enabled_models=provider.enabled_models,
+        model_count=0,
+        # Configured indicator only — the encrypted key is never echoed.
+        has_api_key=bool(provider.encrypted_api_key),
+        created_at=_iso(provider.created_at),
+        updated_at=_iso(provider.updated_at),
+    )
+
+
+def _serialize_decision_model_availability(availability: Any) -> dict[str, Any]:
+    return _row_dict(
+        id=availability.id,
+        decision_model_provider_id=str(availability.decision_model_provider_id),
+        provider_display_name=None,
+        model_name=availability.model_name,
+        is_disabled=availability.is_disabled,
+        disabled_reason=_enum_value(availability.disabled_reason),
+        effective_is_disabled=availability.is_disabled,
+        effective_disabled_reason=_enum_value(availability.disabled_reason),
+        updated_at=_iso(availability.updated_at),
+    )
+
+
+def _serialize_tenant_setting(setting: Any) -> dict[str, Any]:
+    return _row_dict(
+        id=setting.id,
+        key=setting.key,
+        value=setting.value,
+        created_at=_iso(setting.created_at),
+        updated_at=_iso(setting.updated_at),
+    )
+
+
+def _serialize_tenant_member(member: Any) -> dict[str, Any]:
+    user = _loaded_attr(member, "user")
+    return _row_dict(
+        id=member.id,
+        membership_id=str(member.id),
+        user_id=str(member.user_id),
+        display_name=getattr(user, "display_name", None),
+        email=getattr(user, "email", None),
+        tenant_role=_enum_value(member.tenant_role),
+        status=_enum_value(member.status),
+        is_default=bool(member.is_default),
+        is_root=bool(member.is_root),
+        created_at=_iso(member.created_at),
+        updated_at=_iso(member.updated_at),
+    )
+
+
+def _serialize_tenant_invitation(invitation: Any) -> dict[str, Any]:
+    """Invitation reflection — the acceptance token / hash is NEVER emitted."""
+    return _row_dict(
+        id=invitation.id,
+        invitation_id=str(invitation.id),
+        email=invitation.email,
+        tenant_role=_enum_value(invitation.tenant_role),
+        status=_enum_value(invitation.status),
+        is_single_use=bool(invitation.is_single_use),
+        invited_by_id=(
+            str(invitation.invited_by_id) if invitation.invited_by_id else None
+        ),
+        expires_at=_iso(invitation.expires_at),
+        created_at=_iso(invitation.created_at),
+    )
+
+
+def _serialize_tenant_identity_provider(config: Any) -> dict[str, Any]:
+    """Provider config reflection — the client secret is NEVER emitted."""
+    return _row_dict(
+        id=config.id,
+        provider_scope=config.provider_scope,
+        provider_type=config.provider_type,
+        display_name=config.display_name,
+        issuer_url=config.issuer_url,
+        client_id=config.client_id,
+        public_client_id=config.ui_client_id,
+        scopes=config.scopes,
+        default_tenant_role=_enum_value(config.default_tenant_role),
+        is_enabled=bool(config.is_enabled),
+        has_client_secret=bool(config.encrypted_client_secret),
+        created_at=_iso(config.created_at),
+        updated_at=_iso(config.updated_at),
+    )
+
+
+def _serialize_execution_history(job: Any) -> dict[str, Any]:
+    agent_type = _loaded_attr(job, "agent_type")
+    duration = None
+    if job.started_at and job.completed_at:
+        duration = (job.completed_at - job.started_at).total_seconds()
+    return _row_dict(
+        id=job.id,
+        session_id=str(job.id),
+        agent_type_id=str(job.agent_type_id),
+        agent_type_name=getattr(agent_type, "name", None),
+        status=_enum_value(job.status),
+        created_at=_iso(job.created_at),
+        started_at=_iso(job.started_at),
+        completed_at=_iso(job.completed_at),
+        duration_seconds=duration,
+        error_message=job.error_message,
+        stop_category=_enum_value(job.stop_category),
+        stop_reason=_enum_value(job.stop_reason),
+        is_optimization=bool(getattr(job, "is_optimization", False)),
+    )
+
+
+_SERIALIZERS.update(
+    {
+        "notification_channels": _serialize_notification_channel,
+        "notification_recipient_groups": _serialize_notification_recipient_group,
+        "notification_logs": _serialize_notification_log,
+        "mcp_sessions": _serialize_mcp_session,
+        "mcp_tools": _serialize_mcp_tool,
+        "agent_clients": _serialize_agent_client,
+        "agent_api_keys": _serialize_agent_api_key,
+        "user_roles": _serialize_user_role,
+        "permission_policies": _serialize_permission_policy,
+        "decision_model_providers": _serialize_decision_model_provider,
+        "decision_model_availabilities": _serialize_decision_model_availability,
+        "tenant_settings": _serialize_tenant_setting,
+        "tenant_members": _serialize_tenant_member,
+        "tenant_invitations": _serialize_tenant_invitation,
+        "tenant_identity_providers": _serialize_tenant_identity_provider,
+        "execution_history": _serialize_execution_history,
+    }
+)
+
+
+# ── Allowed create/update fields (derived from the typed declarations) ─────
+
+
+def _declared_data_fields(singular: str, verb: str) -> set[str]:
+    """The writable ``data`` field set for one family/verb.
+
+    Derived from the registry's typed field declaration (the same table that
+    builds the tool schema), so an unknown-field rejection can never drift from
+    what the assistant was told it may send.  Parent reference fields are
+    accepted in ``data`` for nested families.
+    """
+    from app.services.agents.system_tool_registry import _MANAGEMENT_DATA_FIELDS
+
+    decl = _MANAGEMENT_DATA_FIELDS.get(singular) or {}
+    fields = set(decl.get("fields") or {})
+    excluded = set(
+        decl.get("update_only" if verb == "create" else "create_only") or ()
+    )
+    spec = _FAMILY_SPECS.get(singular)
+    parent_fields = set(spec.parent.reference_fields) if spec and spec.parent else set()
+    return (fields - excluded) | parent_fields
+
+
+for _family_singular in sorted(_NEW_FAMILY_SINGULARS):
+    _family_plural = _FAMILY_SPECS[_family_singular].plural
+    _ALLOWED_CREATE_FIELDS.setdefault(
+        _family_plural, _declared_data_fields(_family_singular, "create")
+    )
+    _ALLOWED_UPDATE_FIELDS.setdefault(
+        _family_plural, _declared_data_fields(_family_singular, "update")
+    )
+
+
+# ── Shared write helpers ───────────────────────────────────────────────────
+
+
+def _coerce_datetime(raw: Any, field: str) -> datetime | None:
+    """Parse an optional ISO-8601 datetime field (structured 400 on bad input)."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    return _parse_iso_datetime(raw, field)
+
+
+def _coerce_str_list(raw: Any, field: str) -> list[str] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise structured_error(
+            field, "must be a list of strings", "Provide a JSON array of strings."
+        )
+    values = [str(item).strip() for item in raw if str(item).strip()]
+    return values
+
+
+def _coerce_json_object(raw: Any, field: str) -> dict | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise structured_error(
+            field, "must be a JSON object", "Provide a JSON object or omit it."
+        )
+    return raw
+
+
+def _require_enabled_model_id(
+    raw: Any, field: str, allowed_ids: set[str]
+) -> str | None:
+    """Validate a model selection against this tenant's enabled catalogue."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    model_id = str(raw).strip()
+    if model_id not in allowed_ids:
+        raise structured_error(
+            field,
+            f"'{model_id}' is not an enabled model of this workspace",
+            "Use a model_id from the 'model_options' list (get_system_configuration).",
+        )
+    return model_id
+
+
+async def _available_model_options(
+    db: AsyncSession, tenant_id: Any
+) -> list[dict[str, Any]]:
+    """This tenant's selectable models (enabled, non-disabled configs only)."""
+    from app.db.models.agents import ModelConfig
+
+    rows = (
+        await db.execute(
+            select(ModelConfig)
+            .where(
+                ModelConfig.tenant_id == tenant_id,
+                ModelConfig.is_disabled.is_(False),
+            )
+            .order_by(ModelConfig.display_name)
+        )
+    ).scalars().all()
+    return [
+        {
+            "model_id": model_id,
+            "config_id": str(config.id),
+            "config_display_name": config.display_name,
+            "provider_type": _enum_value(config.provider_type),
+        }
+        for config in rows
+        for model_id in (config.enabled_models or [])
+    ]
+
+
+async def _reload_identity_provider_registry(db: AsyncSession, scope: str) -> None:
+    """Hot-reload the OIDC provider registry for one provider slot.
+
+    Reuses the System Config implementation; the reload is best-effort (it logs
+    and never raises), while an INVALID discovery document already failed the
+    write before anything was persisted.
+    """
+    if not scope:
+        return
+    from app.api.v1.system_config import _reload_registry
+
+    await _reload_registry(db, scope)
+
+
+# ── Aggregate read handlers ────────────────────────────────────────────────
+
+
+async def _system_configuration_payload(
+    db: AsyncSession, tenant_id: Any, user_sub: str
+) -> dict[str, Any]:
+    """Aggregate read of the tenant-scoped System Configuration children.
+
+    The three model children mirror the REST gates (bare ``agent`` read); the
+    conversation-turn TTL child is READ-ONLY here (it is tenant policy written
+    through the ``tenant_setting`` family).
+    """
+    from app.core.resource_types import RT_AGENT, RT_TENANT_SETTINGS
+    from app.db.models.agents import AgentType
+    from app.services.agents.assistant_seeder import ASSISTANT_AGENT_TYPE_NAME
+    from app.services.agents.optimizer_model_settings import OPTIMIZER_MODEL_KEY
+    from app.services.agents.workflow_generation_settings import (
+        WORKFLOW_GENERATION_MODEL_KEY,
+    )
+    from app.services.conversations.turn_resume_settings import (
+        RESUME_TTL_SETTING_KEY,
+        resolve_resume_ttl_seconds,
+    )
+    from app.services.tenancy.tenant_settings_service import get_value
+
+    tid = _coerce_tenant_uuid(tenant_id)
+    assistant = (
+        await db.execute(
+            select(AgentType).where(
+                AgentType.tenant_id == tenant_id,
+                AgentType.name == ASSISTANT_AGENT_TYPE_NAME,
+            )
+        )
+    ).scalars().first()
+    authoring = await get_value(db, tid, WORKFLOW_GENERATION_MODEL_KEY) if tid else None
+    optimizer = await get_value(db, tid, OPTIMIZER_MODEL_KEY) if tid else None
+    ttl = await resolve_resume_ttl_seconds(db, tid)
+    options = await _available_model_options(db, tenant_id)
+
+    agent_read = await _is_permitted(db, user_sub, RT_AGENT, "read", tenant_id)
+    agent_update = await _is_permitted(db, user_sub, RT_AGENT, "update", tenant_id)
+    ttl_read = await _is_permitted(db, user_sub, RT_TENANT_SETTINGS, "read", tenant_id)
+    ttl_manage = await _is_permitted(
+        db, user_sub, RT_TENANT_SETTINGS, "manage", tenant_id
+    )
+
+    return {
+        "id": "system_configuration",
+        "name": "system configuration",
+        "assistant_model_id": getattr(assistant, "model_id", None),
+        "workspace_authoring_model_id": (
+            authoring if isinstance(authoring, str) else None
+        ),
+        "optimizer_model_id": optimizer if isinstance(optimizer, str) else None,
+        "conversation_turn_resume_ttl_seconds": ttl,
+        "model_options": options,
+        "child_permissions": {
+            "assistant_model": {"read": agent_read, "write": agent_update},
+            "workspace_authoring_model": {
+                "read": agent_read,
+                "write": agent_update,
+            },
+            "optimizer_model": {"read": agent_read, "write": agent_update},
+            "conversation_turn_resume_ttl_seconds": {
+                "read": ttl_read,
+                "write": False,
+                "manage": ttl_manage,
+                "write_via": "update_tenant_setting",
+                "key": RESUME_TTL_SETTING_KEY,
+            },
+        },
+        "read_only_children": ["conversation_turn_resume_ttl_seconds"],
+    }
+
+
+async def _handle_system_configuration(
+    db: AsyncSession,
+    args: dict[str, Any],
+    tenant_id: Any,
+    *,
+    user_sub: str = "",
+    single: bool = False,
+) -> dict[str, Any]:
+    record = await _system_configuration_payload(db, tenant_id, user_sub)
+    if single:
+        return {"record": record}
+    return {"records": [record], "count": 1}
+
+
+async def _handle_dashboard_metrics(
+    db: AsyncSession,
+    args: dict[str, Any],
+    tenant_id: Any,
+    *,
+    user_sub: str = "",
+    single: bool = False,
+) -> dict[str, Any]:
+    """Read-only dashboard indicators with PER-CARD permission outcomes.
+
+    Entry parity (``system::observability:read``) is enforced by the dispatch
+    re-authorization; the service then applies the same per-domain checks the
+    dashboard screen uses, so a card the caller may not read is reported as
+    ``denied`` instead of failing the whole call.
+    """
+    from app.services.dashboard_metrics_service import DashboardMetricsService
+
+    now = datetime.now(tz=timezone.utc)
+    start = (
+        _parse_iso_datetime(args["date_from"], "date_from")
+        if args.get("date_from")
+        else now - timedelta(hours=24)
+    )
+    end = (
+        _parse_iso_datetime(args["date_to"], "date_to")
+        if args.get("date_to")
+        else now
+    )
+    if start > end:
+        raise structured_error(
+            "date_from", "must be before date_to", "Provide an earlier start time."
+        )
+    summary = await DashboardMetricsService(
+        db=db, claims={"sub": user_sub}
+    ).aggregate_metrics(start_time=start, end_time=end)
+    payload = summary.model_dump(mode="json")
+    denied = sorted(
+        card for card, is_denied in payload["permission_flags"].items() if is_denied
+    )
+    record = {
+        "id": "dashboard_metrics",
+        "name": "dashboard metrics",
+        "window": {"start_time": start.isoformat(), "end_time": end.isoformat()},
+        "snapshot_counts": payload["snapshot_counts"],
+        "time_sensitive": payload["time_sensitive"],
+        # ``True`` means the caller may NOT read that card — the value stays
+        # zero and the answer says so instead of failing.
+        "denied_cards": denied,
+        "permission_flags": payload["permission_flags"],
+    }
+    if single:
+        return {"record": record}
+    return {"records": [record], "count": 1}
+
+
+async def _handle_execution_history(
+    db: AsyncSession,
+    args: dict[str, Any],
+    tenant_id: Any,
+    *,
+    user_sub: str = "",
+    single: bool = False,
+) -> dict[str, Any]:
+    """Read-only execution/session history (``agent::trails:read``)."""
+    from app.db.models.agents import AgentJob, AgentJobStatus, AgentType
+
+    def _filters(stmt: Any) -> Any:
+        if args.get("status"):
+            status = PayloadValidator(None, None).coerce_enum(
+                AgentJobStatus, args["status"], "status"
+            )
+            stmt = stmt.where(AgentJob.status == status)
+        if args.get("agent_type_id"):
+            agent_type_id = _parse_uuid(args["agent_type_id"])
+            if agent_type_id is None:
+                raise structured_error(
+                    "agent_type_id",
+                    "must be a UUID",
+                    "Use the agent type id from list_agent_types, or list_execution_history without the filter.",
+                )
+            stmt = stmt.where(AgentJob.agent_type_id == agent_type_id)
+        if args.get("session_id"):
+            session_id = _parse_uuid(args["session_id"])
+            if session_id is None:
+                raise structured_error(
+                    "session_id", "must be a UUID", "Use the execution session id."
+                )
+            stmt = stmt.where(AgentJob.id == session_id)
+        if args.get("date_from"):
+            stmt = stmt.where(
+                AgentJob.created_at >= _parse_iso_datetime(args["date_from"], "date_from")
+            )
+        if args.get("date_to"):
+            stmt = stmt.where(
+                AgentJob.created_at <= _parse_iso_datetime(args["date_to"], "date_to")
+            )
+        return stmt
+
+    if single:
+        if not (args.get("id") or args.get("session_id")):
+            raise _validation_error(
+                structured_error(
+                    "id",
+                    "or session_id is required",
+                    "Provide the execution session id (use the list tool to find it).",
+                )
+            )
+        stmt = select(AgentJob).options(selectinload(AgentJob.agent_type))
+        stmt = stmt.where(AgentJob.tenant_id == tenant_id)
+        if args.get("id"):
+            job_id = _parse_uuid(args["id"])
+            if job_id is None:
+                raise structured_error(
+                    "id", "must be a UUID", "Use the execution session id."
+                )
+            stmt = stmt.where(AgentJob.id == job_id)
+        stmt = _filters(stmt)
+        row = (await db.execute(stmt)).scalars().first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="execution history not found")
+        return {"record": _serialize_execution_history(row)}
+
+    limit = max(1, min(int(args.get("limit", 50) or 50), 100))
+    offset = max(0, int(args.get("offset", 0) or 0))
+    stmt = (
+        select(AgentJob)
+        .options(selectinload(AgentJob.agent_type))
+        .where(AgentJob.tenant_id == tenant_id)
+    )
+    stmt = _filters(stmt)
+    stmt = stmt.order_by(AgentJob.created_at.desc()).offset(offset).limit(limit)
+    rows = (await db.execute(stmt)).scalars().all()
+    records = [_serialize_execution_history(row) for row in rows]
+    return {"records": records, "count": len(records)}
+
+
+_SPECIAL_READ_HANDLERS: dict[str, Any] = {
+    "system_configurations": _handle_system_configuration,
+    "dashboard_metrics": _handle_dashboard_metrics,
+    "execution_history": _handle_execution_history,
+}
+
+
+# ── Credential-delivery statements (never the value itself) ────────────────
+
+CLIENT_CREDENTIAL_DELIVERY = (
+    "The client credential is minted as a one-time value and is NEVER returned "
+    "to this conversation. Open the client in Integrations → Agent Clients and "
+    "use Rotate credential to reveal a new value."
+)
+
+API_KEY_CREDENTIAL_DELIVERY = (
+    "The API key value is minted as a one-time value and is NEVER returned to "
+    "this conversation. Open API Keys in the UI to reveal it once at creation "
+    "— if it is lost, create a new key."
+)
+
+INVITATION_TOKEN_DELIVERY = (
+    "The invitation's acceptance token is shown ONCE in the Tenant Admin UI and "
+    "is never returned here. Re-invite the address if the token is lost."
+)
+
+PROVIDER_SECRET_STATEMENT = (
+    "Credential material is encrypted at rest and never echoed; omitting it on "
+    "update preserves the stored value."
+)
+
+
+def _validate_channel_name(name: str) -> str:
+    """Validate a notification-channel name against the REST pattern."""
+    import re as _re
+
+    if not _re.match(r"^[a-z0-9\-]+$", name or ""):
+        raise structured_error(
+            "name",
+            f"'{name}' is not a valid channel name",
+            "Use lowercase letters, digits and hyphens only (e.g. ops-alerts).",
+        )
+    return name
+
+
+def _validate_channel_properties(raw: Any, *, creating: bool) -> list[tuple[str, Any]]:
+    """Validate NON-SECRET channel properties ({key, value} pairs).
+
+    Secret channel properties are UI-only: they are identified by an
+    ``is_secret`` flag in the REST model and therefore rejected here so a
+    credential can never be dictated into a transcript.
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise structured_error(
+            "properties",
+            "must be a list of {key, value} objects",
+            "Provide a JSON array of non-secret channel properties.",
+        )
+    pairs: list[tuple[str, Any]] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise structured_error(
+                f"properties[{index}]",
+                "must be an object",
+                "Provide {key, value}.",
+            )
+        unknown = sorted(set(item) - {"key", "value"})
+        if unknown:
+            raise structured_error(
+                f"properties[{index}].{unknown[0]}",
+                "is not accepted here",
+                "Secret channel properties (passwords, API tokens, webhook "
+                "secrets) are configured in the Integrations UI — this toolset "
+                "accepts non-secret {key, value} properties only.",
+            )
+        key = str(item.get("key") or "").strip()
+        if not key:
+            raise structured_error(
+                f"properties[{index}].key", "is required", "Provide the property key."
+            )
+        value = item.get("value")
+        if value is None or (isinstance(value, str) and not value.strip()):
+            if creating:
+                # Nothing to store yet — the property is simply not created.
+                continue
+            # Update: "omitted value" preserves the stored property.
+            pairs.append((key, None))
+            continue
+        pairs.append((key, value))
+    return pairs
+
+
+async def _resolve_channel_additions(
+    db: AsyncSession, tenant_id: Any, raw: Any
+) -> list[tuple[uuid.UUID, dict | None]]:
+    """Resolve group→channel additions id-or-name BEFORE any write."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise structured_error(
+            "channel_additions",
+            "must be a list of {channel, recipient_properties} objects",
+            "Provide a JSON array of channel additions.",
+        )
+    resolved: list[tuple[uuid.UUID, dict | None]] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise structured_error(
+                f"channel_additions[{index}]",
+                "must be an object",
+                "Provide {channel, recipient_properties}.",
+            )
+        unknown = sorted(set(item) - {"channel", "recipient_properties"})
+        if unknown:
+            raise structured_error(
+                f"channel_additions[{index}].{unknown[0]}",
+                "is not an accepted field",
+                "channel_additions accepts: channel, recipient_properties.",
+            )
+        channel_raw = item.get("channel")
+        if channel_raw in (None, ""):
+            raise structured_error(
+                f"channel_additions[{index}].channel",
+                "is required",
+                "Provide the channel id or exact name.",
+            )
+        channel_id = await _resolve_channel_row(
+            db, channel_raw, f"channel_additions[{index}].channel", tenant_id
+        )
+        props = _coerce_json_object(
+            item.get("recipient_properties"),
+            f"channel_additions[{index}].recipient_properties",
+        )
+        resolved.append((channel_id, props))
+    return resolved
+
+
+async def _add_policy_statements(
+    db: AsyncSession,
+    role_id: uuid.UUID,
+    tenant_id: Any,
+    statements: Any,
+) -> list[Any]:
+    """Validate + create policy statements (additive; never a removal)."""
+    if statements is None:
+        return []
+    if not isinstance(statements, list):
+        raise structured_error(
+            "policy_statements",
+            "must be a list of statements",
+            "Provide a JSON array of {module, effect, actions, resources}.",
+        )
+    created: list[Any] = []
+    # Resolve/validate EVERY statement before adding any row (no partial write).
+    normalized = [_validate_policy_statement(s, i) for i, s in enumerate(statements)]
+    for payload in normalized:
+        created.append(await _create_policy_statement(db, role_id, tenant_id, payload))
+    return created
+
+
+def _validate_policy_statement(
+    raw: Any, index: int, *, prefix: str = "policy_statements"
+) -> dict[str, Any]:
+    """Validate one statement (module/effect/actions/resources) against the manifest."""
+    from app.core.resource_types import ResourceTypeManifest, is_valid_wildcard
+    from app.db.models.policy_statement import PolicyEffect
+
+    field_prefix = f"{prefix}[{index}]"
+    if not isinstance(raw, dict):
+        raise structured_error(
+            field_prefix, "must be an object", "Provide {module, effect, actions, resources}."
+        )
+    unknown = sorted(set(raw) - {"module", "effect", "actions", "resources", "tag_conditions", "id"})
+    if unknown:
+        raise structured_error(
+            f"{field_prefix}.{unknown[0]}",
+            "is not an accepted field",
+            "A statement accepts: module, effect, actions, resources.",
+        )
+    module = str(raw.get("module") or "").strip()
+    if not module:
+        raise structured_error(
+            f"{field_prefix}.module",
+            "is required",
+            "Provide the resource type the statement applies to (e.g. agent::skills).",
+        )
+    if module != "*" and module not in ResourceTypeManifest and not is_valid_wildcard(module):
+        raise structured_error(
+            f"{field_prefix}.module",
+            f"'{module}' is not a manifest resource type",
+            "Use a declared resource type (e.g. agent::skills) or a wildcard "
+            "(agent::*, *::*).",
+        )
+    effect = PayloadValidator(None, None).coerce_enum(
+        PolicyEffect, raw.get("effect") or "allow", f"{field_prefix}.effect"
+    )
+    actions_raw = raw.get("actions")
+    if not isinstance(actions_raw, list) or not actions_raw:
+        raise structured_error(
+            f"{field_prefix}.actions",
+            "must be a non-empty list",
+            "Provide at least one manifest action (e.g. [\"read\"]).",
+        )
+    manifest_actions = {
+        action
+        for entry in ResourceTypeManifest.values()
+        for action in entry["actions"]
+    }
+    actions: list[str] = []
+    for position, item in enumerate(actions_raw):
+        action = str(item.get("action") if isinstance(item, dict) else item).strip()
+        if not action:
+            raise structured_error(
+                f"{field_prefix}.actions[{position}]", "must not be empty", "Provide a manifest action."
+            )
+        if action != "*" and action not in manifest_actions:
+            raise structured_error(
+                f"{field_prefix}.actions[{position}]",
+                f"'{action}' is not a manifest action",
+                f"Use one of: {', '.join(sorted(manifest_actions))}.",
+            )
+        actions.append(action)
+    resources_raw = raw.get("resources")
+    if not isinstance(resources_raw, list) or not resources_raw:
+        raise structured_error(
+            f"{field_prefix}.resources",
+            "must be a non-empty list",
+            "Provide at least one {resource_type} entry (agent::skills, agent::*, *::*).",
+        )
+    resources: list[dict[str, Any]] = []
+    for position, item in enumerate(resources_raw):
+        if not isinstance(item, dict):
+            raise structured_error(
+                f"{field_prefix}.resources[{position}]",
+                "must be an object",
+                "Provide {resource_type, resource_id}.",
+            )
+        resource_type = str(item.get("resource_type") or "").strip()
+        if resource_type not in ResourceTypeManifest and not is_valid_wildcard(resource_type):
+            raise structured_error(
+                f"{field_prefix}.resources[{position}].resource_type",
+                f"'{resource_type}' is not a manifest resource type",
+                "Use a declared resource type (e.g. agent::skills) or a wildcard (agent::*, *::*).",
+            )
+        resources.append(
+            {
+                "resource_type": resource_type,
+                "resource_id": (
+                    str(item.get("resource_id")).strip()
+                    if item.get("resource_id")
+                    else None
+                ),
+            }
+        )
+    return {
+        "module": module,
+        "effect": effect,
+        "actions": actions,
+        "resources": resources,
+    }
+
+
+async def _create_policy_statement(
+    db: AsyncSession, role_id: uuid.UUID, tenant_id: Any, payload: dict[str, Any]
+) -> Any:
+    """Create one statement + its action/resource children."""
+    from app.db.models.policy_action import PolicyAction
+    from app.db.models.policy_resource import PolicyResource
+    from app.db.models.policy_statement import PolicyStatement
+
+    statement = PolicyStatement(
+        tenant_id=tenant_id,
+        role_id=role_id,
+        effect=payload["effect"],
+        module=payload["module"],
+    )
+    db.add(statement)
+    await db.flush()
+    for action in payload["actions"]:
+        db.add(PolicyAction(policy_statement_id=statement.id, action=action))
+    for resource in payload["resources"]:
+        db.add(
+            PolicyResource(
+                policy_statement_id=statement.id,
+                resource_type=resource["resource_type"],
+                resource_id=resource["resource_id"],
+            )
+        )
+    await db.flush()
+    return statement
+
+
+def _system_one_http_error(exc: Exception) -> HTTPException:
+    """Map a decision-provider service error onto the structured error shape."""
+    from app.services.system_one.provider_config_service import (
+        SystemOneProviderDuplicateError,
+        SystemOneProviderError,
+        SystemOneProviderInUseError,
+        SystemOneProviderValidationError,
+    )
+
+    if isinstance(exc, SystemOneProviderDuplicateError):
+        return HTTPException(
+            status_code=409,
+            detail={"error": "conflict", "message": str(exc)},
+        )
+    if isinstance(exc, SystemOneProviderInUseError):
+        return HTTPException(
+            status_code=409,
+            detail={"error": "conflict", "message": str(exc)},
+        )
+    if isinstance(exc, SystemOneProviderValidationError):
+        return _validation_error(
+            structured_error(
+                "decision_model_provider",
+                str(exc),
+                "Correct the provider fields (base_url, api_key, enabled_models) and retry.",
+            )
+        )
+    if isinstance(exc, SystemOneProviderError):
+        return HTTPException(status_code=404, detail=str(exc))
+    raise exc
+
+
+async def _create_new_family(
+    db: AsyncSession,
+    resource: str,
+    name: str,
+    data: dict[str, Any],
+    tenant_id: Any,
+    user_sub: str,
+    args: dict[str, Any],
+) -> Any:
+    """Build the ORM row for one Phase-3 family (resolve-before-write)."""
+    validator = PayloadValidator(db, tenant_id)
+
+    if resource == "notification_channels":
+        from app.api.v1.notifications import _property_context
+        from app.core.credential_vault import get_vault
+        from app.db.models.notifications import ChannelType, NotificationChannel
+        from app.services.notifications.repository import NotificationRepository
+
+        _validate_channel_name(name)
+        channel_type = validator.coerce_enum(
+            ChannelType, data.get("channel_type"), "channel_type", required=True
+        )
+        is_active = validator.coerce_bool(data.get("is_active", True), "is_active")
+        properties = _validate_channel_properties(data.get("properties"), creating=True)
+        channel = NotificationChannel(
+            tenant_id=tenant_id,
+            name=name,
+            channel_type=channel_type,
+            description=data.get("description"),
+            is_active=True if is_active is None else is_active,
+        )
+        db.add(channel)
+        await db.flush()
+        if properties:
+            vault = get_vault()
+            repo = NotificationRepository(db)
+            for key, value in properties:
+                prop_id = uuid.uuid4()
+                encrypted = await vault.encrypt_scoped(
+                    str(value), _property_context(channel, prop_id), db
+                )
+                await repo.set_channel_property(
+                    channel.id, key, encrypted, False, property_id=prop_id
+                )
+        return channel
+
+    if resource == "notification_recipient_groups":
+        from app.api.v1.notifications import _slugify
+        from app.db.models.notifications import RecipientGroup
+        from app.services.notifications.repository import NotificationRepository
+
+        slug = str(data.get("slug") or "").strip() or _slugify(name)
+        validator.check_slug_pattern(slug, "slug")
+        duplicate = (
+            await db.execute(
+                select(RecipientGroup.id).where(
+                    RecipientGroup.tenant_id == tenant_id,
+                    RecipientGroup.slug == slug,
+                )
+            )
+        ).first()
+        if duplicate is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A recipient group with slug '{slug}' already exists.",
+            )
+        additions = await _resolve_channel_additions(
+            db, tenant_id, data.get("channel_additions")
+        )
+        is_active = validator.coerce_bool(data.get("is_active", True), "is_active")
+        group = RecipientGroup(
+            tenant_id=tenant_id,
+            name=name,
+            slug=slug,
+            description=data.get("description"),
+            is_active=True if is_active is None else is_active,
+        )
+        db.add(group)
+        await db.flush()
+        repo = NotificationRepository(db)
+        for channel_id, props in additions:
+            await repo.assign_channel_to_group(group.id, channel_id, props)
+        return group
+
+    if resource == "mcp_sessions":
+        from app.api.v1.mcp_hub import (
+            _clear_other_defaults,
+            _reject_cc_mutation,
+            _resolve_session_credential_requirement,
+        )
+        from app.db.models.mcp_hub import (
+            CredentialRequirement,
+            McpServer,
+            McpSession,
+            McpSessionAuthType,
+        )
+        from app.services.mcp_session_test import test_mcp_session_connection
+
+        server_id = await _resolve_parent_reference(
+            db, resource, args, data, tenant_id, required=True
+        )
+        server = (
+            await db.execute(
+                select(McpServer).where(
+                    McpServer.id == server_id, McpServer.tenant_id == tenant_id
+                )
+            )
+        ).scalars().first()
+        if server is None:
+            raise ReferenceNotFoundError(
+                f"mcp server not found in this workspace: '{server_id}'."
+            )
+        _reject_cc_mutation(server, sessions=True)
+        duplicate = (
+            await db.execute(
+                select(McpSession.id).where(
+                    McpSession.server_id == server_id, McpSession.name == name
+                )
+            )
+        ).first()
+        if duplicate is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"A session named '{name}' already exists on this server "
+                    "(session names are unique per server)."
+                ),
+            )
+        auth_type = validator.coerce_enum(
+            McpSessionAuthType,
+            data.get("auth_type", "api_key"),
+            "auth_type",
+            default=McpSessionAuthType.api_key,
+        )
+        requested_requirement = validator.coerce_enum(
+            CredentialRequirement,
+            data.get("credential_requirement"),
+            "credential_requirement",
+        )
+        try:
+            requirement = _resolve_session_credential_requirement(
+                auth_type, requested_requirement
+            )
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+            raise structured_error(
+                "credential_requirement",
+                detail,
+                "A passthrough session declares per_identity credentials; a "
+                "stored-credential session is platform_held.",
+            ) from exc
+        existing_count = (
+            await db.execute(
+                select(func.count())
+                .select_from(McpSession)
+                .where(McpSession.server_id == server_id)
+            )
+        ).scalar_one()
+        is_default = bool(validator.coerce_bool(data.get("is_default"), "is_default"))
+        session = McpSession(
+            server_id=server_id,
+            name=name,
+            description=data.get("description"),
+            auth_type=auth_type,
+            credential_requirement=requirement,
+            identity_subject=data.get("identity_subject"),
+            identity_binding=_coerce_json_object(
+                data.get("identity_binding"), "identity_binding"
+            ),
+            # Credential material is UI-only: never accepted through the toolset.
+            encrypted_credentials=None,
+            is_active=True,
+            requires_reauth=False,
+            is_default=(existing_count == 0) or is_default,
+        )
+        db.add(session)
+        await db.flush()
+        if session.is_default:
+            await _clear_other_defaults(server_id, session.id, db)
+        test_result = await test_mcp_session_connection(server, session, db)
+        session._connection_test = test_result.to_dict()
+        return session
+
+    if resource == "agent_clients":
+        from app.db.models.agent_client import (
+            AgentClient,
+            AgentClientKeyType,
+            AgentClientRateLimitWindow,
+            AgentClientStatus,
+        )
+        from app.db.models.agents import AgentType
+        from app.services.agent_client_service import (
+            check_duplicate_name as _client_duplicate_name,
+            check_duplicate_slug as _client_duplicate_slug,
+            generate_client_key,
+            slugify,
+        )
+
+        agent_type_id = await validator.resolve_fk(
+            AgentType, data.get("agent_type_id"), "agent_type_id", "agent type", required=True
+        )
+        key_type = validator.coerce_enum(
+            AgentClientKeyType, data.get("key_type"), "key_type", required=True
+        )
+        origins = _coerce_str_list(data.get("allowed_origins"), "allowed_origins")
+        if key_type == AgentClientKeyType.publishable and not origins:
+            raise structured_error(
+                "allowed_origins",
+                "is required for a publishable client",
+                "A browser-safe (publishable) client must allow at least one origin.",
+            )
+        window = validator.coerce_enum(
+            AgentClientRateLimitWindow,
+            data.get("rate_limit_window"),
+            "rate_limit_window",
+        )
+        rate_limit = validator.coerce_int(data.get("rate_limit"), "rate_limit")
+        expires_at = _coerce_datetime(data.get("expires_at"), "expires_at")
+        if await _client_duplicate_name(name, db, tenant_id=tenant_id):
+            raise HTTPException(
+                status_code=409,
+                detail="A client with this name already exists. Choose a different name.",
+            )
+        slug = str(data.get("slug") or "").strip() or slugify(name)
+        if await _client_duplicate_slug(slug, db, tenant_id=tenant_id):
+            raise HTTPException(
+                status_code=409,
+                detail="A client with this slug already exists. Choose a different slug.",
+            )
+        raw_key, key_hash, key_prefix = generate_client_key(key_type)
+        del raw_key  # the one-time credential never enters a tool result
+        client = AgentClient(
+            tenant_id=tenant_id,
+            name=name,
+            slug=slug,
+            agent_type_id=agent_type_id,
+            key_type=key_type,
+            key_hash=key_hash,
+            key_prefix=key_prefix,
+            status=AgentClientStatus.active,
+            allowed_origins=origins,
+            rate_limit=rate_limit,
+            rate_limit_window=window,
+            expires_at=expires_at,
+        )
+        db.add(client)
+        await db.flush()
+        client._credential_delivery = CLIENT_CREDENTIAL_DELIVERY
+        return client
+
+    if resource == "agent_api_keys":
+        from app.db.models.agent_api_key import AgentApiKey, ApiKeyStatus
+        from app.db.models.agents import (
+            AgentIdentity,
+            AgentIdentityStatus,
+            AgentRole,
+            AgentRoleIdentity,
+        )
+        from app.services.api_key_service import (
+            check_duplicate_name as _key_duplicate_name,
+            generate_api_key,
+        )
+
+        identity_id = await validator.resolve_fk(
+            AgentIdentity,
+            data.get("agent_identity_id"),
+            "agent_identity_id",
+            "agent identity",
+            required=True,
+        )
+        role_id = await validator.resolve_fk(
+            AgentRole, data.get("agent_role_id"), "agent_role_id", "agent role", required=True
+        )
+        identity = (
+            await db.execute(
+                select(AgentIdentity).where(
+                    AgentIdentity.id == identity_id,
+                    AgentIdentity.tenant_id == tenant_id,
+                )
+            )
+        ).scalars().first()
+        if identity is None or identity.status != AgentIdentityStatus.active:
+            raise ReferenceNotFoundError(
+                "agent identity not found or not active in this workspace."
+            )
+        assigned = (
+            await db.execute(
+                select(AgentRoleIdentity).where(
+                    AgentRoleIdentity.identity_id == identity_id,
+                    AgentRoleIdentity.role_id == role_id,
+                )
+            )
+        ).first()
+        if assigned is None:
+            raise structured_error(
+                "agent_role_id",
+                "is not assigned to the selected agent identity",
+                "Assign the identity to the role first (update_agent_identity role_ids), then retry.",
+            )
+        if await _key_duplicate_name(name, db, tenant_id=tenant_id):
+            raise HTTPException(
+                status_code=409,
+                detail="An API key with this name already exists. Choose a different name.",
+            )
+        expires_at = _coerce_datetime(data.get("expires_at"), "expires_at")
+        raw_key, key_hash, key_prefix = generate_api_key()
+        del raw_key  # the one-time credential never enters a tool result
+        api_key = AgentApiKey(
+            tenant_id=tenant_id,
+            name=name,
+            key_hash=key_hash,
+            key_prefix=key_prefix,
+            agent_identity_id=identity_id,
+            agent_role_id=role_id,
+            status=ApiKeyStatus.active,
+            expires_at=expires_at,
+        )
+        db.add(api_key)
+        await db.flush()
+        api_key._credential_delivery = API_KEY_CREDENTIAL_DELIVERY
+        return api_key
+
+    if resource == "user_roles":
+        from app.db.models.identity import Role
+
+        duplicate = (
+            await db.execute(
+                select(Role.id).where(
+                    Role.tenant_id == tenant_id, Role.name == name
+                )
+            )
+        ).first()
+        if duplicate is not None:
+            raise HTTPException(
+                status_code=409, detail=f"Role '{name}' already exists."
+            )
+        role = Role(
+            tenant_id=tenant_id,
+            name=name,
+            description=data.get("description"),
+        )
+        db.add(role)
+        await db.flush()
+        await _add_policy_statements(
+            db, role.id, tenant_id, data.get("policy_statements")
+        )
+        return role
+
+    if resource == "permission_policies":
+        role_id = await _resolve_parent_reference(
+            db, resource, args, data, tenant_id, required=True
+        )
+        spec = _FAMILY_SPECS[_singular(resource)]
+        parent_fields = set(spec.parent.reference_fields) if spec.parent else set()
+        payload = _validate_policy_statement(
+            {k: v for k, v in data.items() if k not in parent_fields},
+            0,
+            prefix="policy",
+        )
+        return await _create_policy_statement(db, role_id, tenant_id, payload)
+
+    if resource == "decision_model_providers":
+        from app.schemas.system_one import SystemOneProviderCreate
+        from app.services.system_one.provider_config_service import (
+            SystemOneProviderConfigService,
+            SystemOneProviderError,
+        )
+
+        provider_type = str(data.get("provider_type") or "").strip()
+        if not provider_type:
+            raise structured_error(
+                "provider_type", "is required", "Provide the vendor/provider type."
+            )
+        base_url = validator.require(
+            data.get("base_url"), "base_url", "Provide the vendor base URL."
+        )
+        api_key = validator.require(
+            data.get("api_key"),
+            "api_key",
+            "Provide the vendor credential (write-only — it is never echoed).",
+        )
+        enabled = validator.coerce_bool(data.get("enabled", True), "enabled")
+        enabled_models = _coerce_str_list(data.get("enabled_models"), "enabled_models")
+        # The vendor service requires ``default_model`` to belong to the
+        # provider's catalogue; derive it from the seeded model list.
+        catalogue = [m for m in (enabled_models or []) if m]
+        try:
+            payload = SystemOneProviderCreate(
+                provider_type=provider_type,
+                display_name=name,
+                base_url=base_url,
+                default_model=(catalogue[0] if catalogue else "jev-latest"),
+                api_key=api_key,
+                enabled=True if enabled is None else enabled,
+                enabled_models=enabled_models,
+            )
+        except Exception as exc:  # pydantic.ValidationError
+            raise _decision_payload_error(exc) from exc
+        try:
+            config = await SystemOneProviderConfigService().create(
+                db, payload, _coerce_tenant_uuid(tenant_id)
+            )
+        except SystemOneProviderError as exc:
+            raise _system_one_http_error(exc) from exc
+        config._credential_delivery = PROVIDER_SECRET_STATEMENT
+        return config
+
+    if resource == "tenant_invitations":
+        from app.db.models.tenant import TenantRole
+        from app.db.models.tenant_invitation import (
+            TenantInvitation,
+            TenantInvitationStatus,
+        )
+        from app.services.tenancy.quota_service import get_tenant_quota_service
+
+        email = validator.require(
+            data.get("email"), "email", "Provide the invitee email address."
+        ).lower()
+        tenant_role = validator.coerce_enum(
+            TenantRole, data.get("tenant_role") or "member", "tenant_role"
+        )
+        if tenant_role == TenantRole.platform_admin:
+            raise structured_error(
+                "tenant_role",
+                "cannot grant the platform-admin role",
+                "Invite with tenant_admin or member.",
+            )
+        days = validator.coerce_int(data.get("expires_in_days"), "expires_in_days")
+        days = 7 if days is None else days
+        if not 1 <= days <= 30:
+            raise structured_error(
+                "expires_in_days",
+                "must be between 1 and 30",
+                "Provide a whole number of days between 1 and 30.",
+            )
+        tid = _coerce_tenant_uuid(tenant_id)
+        # REST requires a MANAGER membership in addition to the permission pair.
+        await _guard_tenant_manager(db, user_sub, tenant_id)
+        if tid is not None:
+            # Users quota gate — same structured tier/limit/usage refusal as REST.
+            await get_tenant_quota_service().ensure_users(db, tid)
+        raw_token = secrets.token_urlsafe(32)
+        invitation = TenantInvitation(
+            tenant_id=tid,
+            invited_by_id=None,
+            email=email,
+            token_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
+            tenant_role=tenant_role,
+            status=TenantInvitationStatus.pending,
+            is_single_use=True,
+            expires_at=datetime.now(timezone.utc) + timedelta(days=days),
+        )
+        db.add(invitation)
+        await db.flush()
+        invitation._credential_delivery = INVITATION_TOKEN_DELIVERY
+        return invitation
+
+    if resource == "tenant_identity_providers":
+        from app.schemas.system_config import IdentityProviderConfigCreate
+        from app.services.oidc_config_service import OIDCConfigError, OIDCConfigService
+
+        provider_scope = validator.require(
+            data.get("provider_scope"), "provider_scope", "Provide the provider scope (user or agent)."
+        )
+        provider_type = validator.require(
+            data.get("provider_type"), "provider_type", "Provide the OIDC provider type."
+        )
+        issuer_url = validator.require(
+            data.get("issuer_url"),
+            "issuer_url",
+            "Provide the OIDC issuer URL (discovery is validated before saving).",
+        )
+        client_id = validator.require(
+            data.get("client_id"), "client_id", "Provide the OIDC client id."
+        )
+        is_enabled = validator.coerce_bool(data.get("is_enabled", True), "is_enabled")
+        try:
+            payload = IdentityProviderConfigCreate(
+                provider_scope=provider_scope,
+                provider_type=provider_type,
+                display_name=name,
+                issuer_url=issuer_url,
+                client_id=client_id,
+                client_secret=data.get("client_secret"),
+                public_client_id=data.get("public_client_id"),
+                scopes=data.get("scopes") or "openid profile email",
+                is_enabled=True if is_enabled is None else is_enabled,
+                default_tenant_role=data.get("default_tenant_role") or None,
+            )
+        except Exception as exc:  # pydantic.ValidationError
+            raise _decision_payload_error(exc) from exc
+        try:
+            config = await OIDCConfigService().create_provider(
+                db,
+                provider_scope=payload.provider_scope,
+                provider_type=payload.provider_type,
+                display_name=payload.display_name,
+                issuer_url=payload.issuer_url,
+                client_id=payload.client_id,
+                client_secret=payload.client_secret,
+                public_client_id=payload.public_client_id,
+                scopes=payload.scopes,
+                claim_mappings=payload.claim_mappings,
+                is_enabled=payload.is_enabled,
+                default_tenant_role=payload.default_tenant_role,
+                changed_by=user_sub,
+                tenant_id=_coerce_tenant_uuid(tenant_id),
+            )
+        except OIDCConfigError as exc:
+            raise _validation_error(
+                structured_error(
+                    "tenant_identity_provider",
+                    str(exc),
+                    "Correct the OIDC configuration (issuer_url/client_id/scope) and retry.",
+                )
+            ) from exc
+        config._credential_delivery = PROVIDER_SECRET_STATEMENT
+        return config
+
+    raise HTTPException(status_code=404, detail=f"Unknown management resource: {resource}")
+
+
+async def _resolve_update_row(
+    db: AsyncSession,
+    resource: str,
+    model: Any,
+    args: dict[str, Any],
+    data: dict[str, Any],
+    tenant_id: Any,
+) -> Any:
+    """Resolve the row an update addresses (tenant-scoped, no partial write)."""
+    obj_id = _parse_uuid(args.get("id"))
+    if obj_id is not None:
+        obj = (
+            await db.execute(
+                _scoped_select(model, resource, tenant_id).where(model.id == obj_id)
+            )
+        ).scalars().first()
+        if obj is None:
+            raise HTTPException(status_code=404, detail=f"{resource[:-1]} not found")
+        return obj
+    if resource == "decision_model_availabilities":
+        provider_id = await _resolve_parent_reference(
+            db, resource, args, data, tenant_id, required=True
+        )
+        model_name = str(args.get("name") or data.get("model_name") or "").strip()
+        if not model_name:
+            raise _validation_error(
+                structured_error(
+                    "id",
+                    "or name is required",
+                    "Provide the availability id, or the provider plus the model name.",
+                )
+            )
+        obj = (
+            await db.execute(
+                select(model).where(
+                    model.tenant_id == tenant_id,
+                    model.decision_model_provider_id == provider_id,
+                    model.model_name == model_name,
+                )
+            )
+        ).scalars().first()
+        if obj is not None:
+            return obj
+        raise HTTPException(status_code=404, detail=f"{resource[:-1]} not found")
+    if resource == "tenant_identity_providers":
+        name = str(args.get("name") or "").strip()
+        if name:
+            obj = (
+                await db.execute(
+                    select(model).where(
+                        model.tenant_id == tenant_id, model.display_name == name
+                    )
+                )
+            ).scalars().first()
+            if obj is None:
+                raise HTTPException(
+                    status_code=404, detail=f"{resource[:-1]} not found"
+                )
+            return obj
+    raise _validation_error(
+        structured_error(
+            "id",
+            "is required",
+            "Provide the record id (get or list first to find it).",
+        )
+    )
+
+
+async def _apply_new_family_update(
+    db: AsyncSession,
+    resource: str,
+    obj: Any,
+    args: dict[str, Any],
+    data: dict[str, Any],
+    tenant_id: Any,
+    *,
+    user_sub: str = "",
+) -> None:
+    """Apply the allowed update fields of one Phase-3 family.
+
+    Every rejection happens before the caller flushes/commits, so a refused
+    update leaves no partial write behind.
+    """
+    validator = PayloadValidator(db, tenant_id)
+    requested_name = str(args.get("name") or "").strip()
+
+    if resource == "notification_channels":
+        from app.api.v1.notifications import _property_context
+        from app.core.credential_vault import get_vault
+        from app.services.notifications.repository import NotificationRepository
+
+        if "description" in data:
+            obj.description = data["description"]
+        if "is_active" in data:
+            obj.is_active = bool(validator.coerce_bool(data["is_active"], "is_active"))
+        if "properties" in data:
+            repo = NotificationRepository(db)
+            vault = get_vault()
+            existing = {p.key: p for p in await repo.get_channel_properties(obj.id)}
+            for key, value in _validate_channel_properties(
+                data["properties"], creating=False
+            ):
+                if value is None:
+                    # Omit-means-unchanged: never blank an existing property.
+                    continue
+                prop = existing.get(key)
+                prop_id = prop.id if prop is not None else uuid.uuid4()
+                encrypted = await vault.encrypt_scoped(
+                    str(value), _property_context(obj, prop_id), db
+                )
+                await repo.set_channel_property(
+                    obj.id, key, encrypted, False, property_id=prop_id
+                )
+            # NOTE: properties are never removed by an update (no destructive verb).
+        if requested_name:
+            _validate_channel_name(requested_name)
+            duplicate = (
+                await db.execute(
+                    select(type(obj).id).where(
+                        type(obj).tenant_id == tenant_id,
+                        type(obj).name == requested_name,
+                        type(obj).id != obj.id,
+                    )
+                )
+            ).first()
+            if duplicate is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"A notification channel named '{requested_name}' already exists.",
+                )
+            obj.name = requested_name
+        return
+
+    if resource == "notification_recipient_groups":
+        from app.services.notifications.repository import NotificationRepository
+
+        if "description" in data:
+            obj.description = data["description"]
+        if "is_active" in data:
+            obj.is_active = bool(validator.coerce_bool(data["is_active"], "is_active"))
+        repo = NotificationRepository(db)
+        for channel_id, props in await _resolve_channel_additions(
+            db, tenant_id, data.get("channel_additions")
+        ):
+            await repo.assign_channel_to_group(obj.id, channel_id, props)
+        if requested_name:
+            duplicate = (
+                await db.execute(
+                    select(type(obj).id).where(
+                        type(obj).tenant_id == tenant_id,
+                        type(obj).name == requested_name,
+                        type(obj).id != obj.id,
+                    )
+                )
+            ).first()
+            if duplicate is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"A recipient group named '{requested_name}' already exists.",
+                )
+            obj.name = requested_name
+        return
+
+    if resource == "mcp_sessions":
+        from app.api.v1.mcp_hub import (
+            _clear_other_defaults,
+            _reject_cc_mutation,
+            _resolve_session_credential_requirement,
+        )
+        from app.db.models.mcp_hub import (
+            CredentialRequirement,
+            McpServer,
+            McpSessionAuthType,
+        )
+        from app.db.models.mcp_hub import McpSession as _McpSession
+        from app.schemas.mcp_hub import derive_credential_requirement
+        from app.services.mcp_session_test import test_mcp_session_connection
+
+        server = (
+            await db.execute(
+                select(McpServer).where(
+                    McpServer.id == obj.server_id, McpServer.tenant_id == tenant_id
+                )
+            )
+        ).scalars().first()
+        if server is None:
+            raise HTTPException(status_code=404, detail="MCP server not found")
+        _reject_cc_mutation(server, sessions=True)
+        credential_touched = False
+        if "description" in data:
+            obj.description = data["description"]
+        if "identity_subject" in data:
+            obj.identity_subject = data["identity_subject"]
+        if "identity_binding" in data:
+            obj.identity_binding = _coerce_json_object(
+                data["identity_binding"], "identity_binding"
+            )
+        if "auth_type" in data:
+            obj.auth_type = validator.coerce_enum(
+                McpSessionAuthType, data["auth_type"], "auth_type"
+            )
+            credential_touched = True
+        requested_requirement = validator.coerce_enum(
+            CredentialRequirement,
+            data.get("credential_requirement"),
+            "credential_requirement",
+        )
+        if requested_requirement is not None:
+            credential_touched = True
+        if credential_touched:
+            effective_auth_type = obj.auth_type
+            try:
+                if requested_requirement is not None:
+                    obj.credential_requirement = _resolve_session_credential_requirement(
+                        effective_auth_type, requested_requirement
+                    )
+                elif "auth_type" in data:
+                    obj.credential_requirement = derive_credential_requirement(
+                        effective_auth_type
+                    )
+            except HTTPException as exc:
+                detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+                raise structured_error(
+                    "credential_requirement",
+                    detail,
+                    "A passthrough session declares per_identity credentials; a "
+                    "stored-credential session is platform_held.",
+                ) from exc
+        if "is_default" in data:
+            obj.is_default = bool(validator.coerce_bool(data["is_default"], "is_default"))
+        if "is_active" in data:
+            obj.is_active = bool(validator.coerce_bool(data["is_active"], "is_active"))
+        await db.flush()
+        if obj.is_default:
+            await _clear_other_defaults(obj.server_id, obj.id, db)
+        if credential_touched:
+            # Informational parity with the REST create path: a credential-shape
+            # change is re-tested (never blocks the write).
+            test_result = await test_mcp_session_connection(server, obj, db)
+            obj._connection_test = test_result.to_dict()
+        if requested_name and requested_name != obj.name:
+            duplicate = (
+                await db.execute(
+                    select(_McpSession.id).where(
+                        _McpSession.server_id == obj.server_id,
+                        _McpSession.name == requested_name,
+                        _McpSession.id != obj.id,
+                    )
+                )
+            ).first()
+            if duplicate is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"A session named '{requested_name}' already exists on this server."
+                    ),
+                )
+            obj.name = requested_name
+        return
+
+    if resource == "agent_clients":
+        from app.db.models.agent_client import (
+            AgentClientKeyType,
+            AgentClientRateLimitWindow,
+            AgentClientStatus,
+        )
+
+        if "allowed_origins" in data:
+            origins = _coerce_str_list(data["allowed_origins"], "allowed_origins")
+            if obj.key_type == AgentClientKeyType.publishable and not origins:
+                raise structured_error(
+                    "allowed_origins",
+                    "is required for a publishable client",
+                    "Keep at least one allowed origin on a browser-safe client.",
+                )
+            obj.allowed_origins = origins
+        if "rate_limit" in data:
+            obj.rate_limit = validator.coerce_int(data["rate_limit"], "rate_limit")
+        if "rate_limit_window" in data:
+            obj.rate_limit_window = validator.coerce_enum(
+                AgentClientRateLimitWindow,
+                data["rate_limit_window"],
+                "rate_limit_window",
+            )
+        if "status" in data:
+            if obj.status == AgentClientStatus.revoked:
+                raise structured_error(
+                    "status",
+                    "cannot change the status of a revoked client",
+                    "Create a new client instead — revocation is permanent.",
+                )
+            status = validator.coerce_enum(
+                AgentClientStatus, data["status"], "status"
+            )
+            if status == AgentClientStatus.revoked:
+                raise structured_error(
+                    "status",
+                    "is not an accepted value here",
+                    "Use revoke_agent_client to revoke a client (active/inactive are the updateable states).",
+                )
+            obj.status = status
+        return
+
+    if resource == "user_roles":
+        if obj.is_system and (requested_name or "description" in data):
+            raise HTTPException(
+                status_code=403, detail="System roles cannot be modified."
+            )
+        if "description" in data:
+            obj.description = data["description"]
+        statements = data.get("policy_statements")
+        if statements is not None:
+            await _add_policy_statements(db, obj.id, tenant_id, statements)
+        if requested_name and requested_name != obj.name:
+            duplicate = (
+                await db.execute(
+                    select(type(obj).id).where(
+                        type(obj).tenant_id == tenant_id,
+                        type(obj).name == requested_name,
+                        type(obj).id != obj.id,
+                    )
+                )
+            ).first()
+            if duplicate is not None:
+                raise HTTPException(
+                    status_code=409, detail=f"Role '{requested_name}' already exists."
+                )
+            obj.name = requested_name
+        return
+
+    if resource == "permission_policies":
+        spec = _FAMILY_SPECS[_singular(resource)]
+        parent_fields = set(spec.parent.reference_fields) if spec.parent else set()
+        payload = _validate_policy_statement(
+            {k: v for k, v in data.items() if k not in parent_fields},
+            0,
+            prefix="policy",
+        )
+        from app.db.models.policy_action import PolicyAction
+        from app.db.models.policy_resource import PolicyResource
+
+        obj.effect = payload["effect"]
+        obj.module = payload["module"]
+        await db.flush()
+        # Replace the statement's children (the statement row itself persists —
+        # this is not a destructive operation).
+        for action in (
+            await db.execute(
+                select(PolicyAction).where(PolicyAction.policy_statement_id == obj.id)
+            )
+        ).scalars().all():
+            await db.delete(action)
+        for resource_row in (
+            await db.execute(
+                select(PolicyResource).where(
+                    PolicyResource.policy_statement_id == obj.id
+                )
+            )
+        ).scalars().all():
+            await db.delete(resource_row)
+        await db.flush()
+        for action in payload["actions"]:
+            db.add(PolicyAction(policy_statement_id=obj.id, action=action))
+        for resource_row in payload["resources"]:
+            db.add(
+                PolicyResource(
+                    policy_statement_id=obj.id,
+                    resource_type=resource_row["resource_type"],
+                    resource_id=resource_row["resource_id"],
+                )
+            )
+        await db.flush()
+        return
+
+    if resource == "decision_model_providers":
+        from app.schemas.system_one import SystemOneProviderUpdate
+        from app.services.system_one.provider_config_service import (
+            SystemOneProviderConfigService,
+            SystemOneProviderError,
+        )
+
+        updates: dict[str, Any] = {}
+        if requested_name:
+            updates["display_name"] = requested_name
+        for field in ("base_url", "enabled", "enabled_models"):
+            if field in data:
+                updates[field] = data[field]
+        if "enabled" in updates:
+            updates["enabled"] = bool(
+                validator.coerce_bool(updates["enabled"], "enabled")
+            )
+        if "enabled_models" in updates:
+            updates["enabled_models"] = _coerce_str_list(
+                updates["enabled_models"], "enabled_models"
+            )
+        if "base_url" in updates:
+            updates["base_url"] = validator.require(
+                updates["base_url"], "base_url", "Provide the vendor base URL."
+            )
+        # api_key is WRITE-ONLY: omit ⇒ the stored credential is preserved.
+        if data.get("api_key"):
+            updates["api_key"] = str(data["api_key"])
+        if not updates:
+            return
+        try:
+            payload = SystemOneProviderUpdate.model_validate(updates)
+        except Exception as exc:  # pydantic.ValidationError
+            raise _decision_payload_error(exc) from exc
+        try:
+            await SystemOneProviderConfigService().update(
+                db, obj.id, payload, _coerce_tenant_uuid(tenant_id)
+            )
+        except SystemOneProviderError as exc:
+            raise _system_one_http_error(exc) from exc
+        return
+
+    if resource == "decision_model_availabilities":
+        from app.db.models.decision_model_availability import (
+            DecisionModelAvailabilityDisabledReason,
+        )
+        from app.services.system_one.decision_model_availability_service import (
+            DecisionModelCatalogueError,
+            DecisionModelCatalogueService,
+        )
+
+        if "disabled_reason" in data:
+            reason = validator.coerce_enum(
+                DecisionModelAvailabilityDisabledReason,
+                data["disabled_reason"],
+                "disabled_reason",
+            )
+            if reason == DecisionModelAvailabilityDisabledReason.vendor_cascaded:
+                raise structured_error(
+                    "disabled_reason",
+                    "'vendor_cascaded' is derived, not set",
+                    "Disable/enable the parent provider (update_decision_model_provider "
+                    "enabled) to cascade; use 'manual' for a single model.",
+                )
+        if "is_disabled" not in data:
+            return
+        is_disabled = bool(
+            validator.coerce_bool(data["is_disabled"], "is_disabled")
+        )
+        try:
+            await DecisionModelCatalogueService().set_model_disabled(
+                db,
+                obj.decision_model_provider_id,
+                obj.model_name,
+                is_disabled,
+                _coerce_tenant_uuid(tenant_id),
+            )
+        except DecisionModelCatalogueError as exc:
+            raise _validation_error(
+                structured_error(
+                    "decision_model_availability",
+                    str(exc),
+                    "Check the parent provider still exists, then retry.",
+                )
+            ) from exc
+        return
+
+    if resource == "tenant_members":
+        from app.api.deps import guard_non_root_membership
+        from app.db.models.tenant import TenantRole
+        from app.db.models.tenant_membership import TenantUserMembershipStatus
+
+        member = obj
+        if getattr(member, "tenant_id", None) != tenant_id:
+            # Self-addressed family: a foreign / unknown membership is not-found.
+            raise HTTPException(status_code=404, detail="member not found")
+        if "tenant_role" not in data and "status" not in data:
+            return
+        # REST requires a MANAGER membership in addition to the permission pair.
+        await _guard_tenant_manager(db, user_sub, tenant_id)
+        await guard_non_root_membership(
+            db,
+            member,
+            action="role_change" if "tenant_role" in data else "status_change",
+        )
+        if member.tenant_role == TenantRole.platform_admin:
+            raise HTTPException(
+                status_code=403,
+                detail="Platform-admin memberships cannot be changed here",
+            )
+        if "tenant_role" in data:
+            member.tenant_role = validator.coerce_enum(
+                TenantRole, data["tenant_role"], "tenant_role"
+            )
+        if "status" in data:
+            member.status = validator.coerce_enum(
+                TenantUserMembershipStatus, data["status"], "status"
+            )
+        return
+
+    if resource == "tenant_identity_providers":
+        from app.services.oidc_config_service import OIDCConfigError, OIDCConfigService
+
+        if getattr(obj, "tenant_id", None) != tenant_id:
+            raise HTTPException(
+                status_code=404, detail="tenant identity provider not found"
+            )
+        try:
+            payload = _identity_provider_update_payload(data, requested_name)
+        except structured_error as exc:  # single-problem validation error
+            raise _validation_error(exc) from exc
+        if payload is None:
+            return
+        try:
+            await OIDCConfigService().update_provider(
+                db,
+                obj.provider_scope,
+                provider_type=payload.get("provider_type"),
+                display_name=payload.get("display_name"),
+                issuer_url=payload.get("issuer_url"),
+                client_id=payload.get("client_id"),
+                # Write-only: omitted ⇒ the stored secret is preserved.
+                client_secret=payload.get("client_secret"),
+                public_client_id=payload.get("public_client_id"),
+                scopes=payload.get("scopes"),
+                claim_mappings=None,
+                is_enabled=payload.get("is_enabled"),
+                default_tenant_role=payload.get("default_tenant_role"),
+                changed_by="management-tool",
+                tenant_id=_coerce_tenant_uuid(tenant_id),
+            )
+        except OIDCConfigError as exc:
+            raise _validation_error(
+                structured_error(
+                    "tenant_identity_provider",
+                    str(exc),
+                    "Correct the OIDC configuration and retry; nothing was written.",
+                )
+            ) from exc
+        return
+
+    return
+
+
+def _identity_provider_update_payload(
+    data: dict[str, Any], requested_name: str
+) -> dict[str, Any] | None:
+    """Validate the IdP update fields (OIDCConfigService does discovery/audit)."""
+    from app.schemas.system_config import IdentityProviderConfigUpdate
+
+    updates: dict[str, Any] = {}
+    if requested_name:
+        updates["display_name"] = requested_name
+    for field in (
+        "provider_type",
+        "issuer_url",
+        "client_id",
+        "public_client_id",
+        "scopes",
+        "is_enabled",
+        "default_tenant_role",
+    ):
+        if field in data:
+            updates[field] = data[field]
+    if "default_tenant_role" in updates and not updates["default_tenant_role"]:
+        updates["default_tenant_role"] = None
+    # Write-only credential: an omitted (or empty) value preserves the stored one.
+    if data.get("client_secret"):
+        updates["client_secret"] = str(data["client_secret"])
+    if not updates:
+        return None
+    try:
+        IdentityProviderConfigUpdate.model_validate(updates)
+    except Exception as exc:  # pydantic.ValidationError
+        raise _decision_payload_error(exc) from exc
+    return updates
+
+
+# ── Aggregate update handlers ──────────────────────────────────────────────
+
+
+async def _update_system_configuration(
+    db: AsyncSession,
+    args: dict[str, Any],
+    tenant_id: Any,
+    *,
+    user_sub: str = "",
+    applied_marker: _AppliedMarker | None = None,
+) -> dict[str, Any]:
+    """Per-child UPDATE of the tenant-scoped System Configuration children."""
+    from app.db.models.agents import AgentInputType, AgentOutputType, AgentType
+    from app.services.agents.assistant_seeder import (
+        ASSISTANT_AGENT_TYPE_NAME,
+        ASSISTANT_SYSTEM_INSTRUCTION,
+    )
+    from app.services.agents.optimizer_model_settings import OPTIMIZER_MODEL_KEY
+    from app.services.agents.workflow_generation_settings import (
+        WORKFLOW_GENERATION_MODEL_KEY,
+    )
+    from app.services.tenancy.tenant_settings_service import set_value
+
+    data = args.get("data") if isinstance(args.get("data"), dict) else {}
+    if "conversation_turn_resume_ttl_seconds" in data:
+        raise _validation_error(
+            structured_error(
+                "conversation_turn_resume_ttl_seconds",
+                "is read-only in this family",
+                "Update the answerable window with update_tenant_setting "
+                "(key 'conversation_turn_resume_ttl_seconds').",
+            )
+        )
+    PayloadValidator.reject_unknown(
+        data,
+        _ALLOWED_UPDATE_FIELDS["system_configurations"],
+        "update_system_configuration",
+    )
+    writable = {
+        "assistant_model_id",
+        "workflow_generation_model_id",
+        "optimizer_model_id",
+    }
+    if not (writable & set(data)):
+        raise _validation_error(
+            structured_error(
+                "data",
+                "contains no writable child",
+                "Provide assistant_model_id, workflow_generation_model_id or optimizer_model_id.",
+            )
+        )
+    tid = _coerce_tenant_uuid(tenant_id)
+    if tid is None:
+        raise HTTPException(
+            status_code=400,
+            detail="No tenant context is bound to this request.",
+        )
+    allowed_ids = {option["model_id"] for option in await _available_model_options(db, tenant_id)}
+
+    if "assistant_model_id" in data:
+        model_id = _require_enabled_model_id(
+            data.get("assistant_model_id"), "assistant_model_id", allowed_ids
+        )
+        assistant = (
+            await db.execute(
+                select(AgentType).where(
+                    AgentType.tenant_id == tenant_id,
+                    AgentType.name == ASSISTANT_AGENT_TYPE_NAME,
+                )
+            )
+        ).scalars().first()
+        if assistant is None:
+            assistant = AgentType(
+                tenant_id=tid,
+                name=ASSISTANT_AGENT_TYPE_NAME,
+                description=(
+                    "System-provided conversational assistant for Control Center "
+                    "management."
+                ),
+                system_instruction=ASSISTANT_SYSTEM_INSTRUCTION,
+                input_type=AgentInputType.conversation,
+                output_type=AgentOutputType.text,
+                is_active=True,
+                is_system=True,
+            )
+            db.add(assistant)
+            await db.flush()
+        assistant.model_id = model_id
+        await db.flush()
+    if "workflow_generation_model_id" in data:
+        model_id = _require_enabled_model_id(
+            data.get("workflow_generation_model_id"),
+            "workflow_generation_model_id",
+            allowed_ids,
+        )
+        await set_value(db, tid, WORKFLOW_GENERATION_MODEL_KEY, model_id)
+    if "optimizer_model_id" in data:
+        model_id = _require_enabled_model_id(
+            data.get("optimizer_model_id"), "optimizer_model_id", allowed_ids
+        )
+        await set_value(db, tid, OPTIMIZER_MODEL_KEY, model_id)
+
+    record = await _system_configuration_payload(db, tenant_id, user_sub)
+    marker_record = _SimpleNamespace(id=None, name="system_configuration")
+    await _commit_with_applied_marker(
+        db,
+        applied_marker,
+        verb="update",
+        resource="system_configurations",
+        record=marker_record,
+    )
+    return {"record": record}
+
+
+async def _update_tenant_setting(
+    db: AsyncSession,
+    args: dict[str, Any],
+    tenant_id: Any,
+    *,
+    user_sub: str = "",
+    applied_marker: _AppliedMarker | None = None,
+) -> dict[str, Any]:
+    """SINGLE-ROW per (tenant, key) store: update/upsert by key, no create verb."""
+    from app.db.models.tenant_setting import TenantSetting
+    from app.services.conversations.turn_resume_settings import (
+        RESUME_TTL_SETTING_KEY,
+        set_resume_ttl_seconds,
+    )
+    from app.services.tenancy.tenant_settings_service import set_value
+
+    data = args.get("data") if isinstance(args.get("data"), dict) else {}
+    PayloadValidator.reject_unknown(
+        data, _ALLOWED_UPDATE_FIELDS["tenant_settings"], "update_tenant_setting"
+    )
+    tid = _coerce_tenant_uuid(tenant_id)
+    if tid is None:
+        raise HTTPException(
+            status_code=400, detail="No tenant context is bound to this request."
+        )
+    key = str(args.get("key") or data.get("key") or "").strip()
+    row: Any = None
+    obj_id = _parse_uuid(args.get("id"))
+    if obj_id is not None:
+        row = (
+            await db.execute(
+                select(TenantSetting).where(
+                    TenantSetting.id == obj_id, TenantSetting.tenant_id == tid
+                )
+            )
+        ).scalars().first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="tenant setting not found")
+        key = key or row.key
+    ttl_provided = "conversation_turn_resume_ttl_seconds" in data
+    if ttl_provided:
+        # Property-style convenience: this child always addresses its own key.
+        key = key or RESUME_TTL_SETTING_KEY
+    if not key:
+        raise _validation_error(
+            structured_error(
+                "key",
+                "is required",
+                "Provide the setting key (e.g. 'conversation_turn_resume_ttl_seconds').",
+            )
+        )
+    if ttl_provided:
+        seconds = PayloadValidator(None, None).coerce_int(
+            data["conversation_turn_resume_ttl_seconds"],
+            "conversation_turn_resume_ttl_seconds",
+        )
+        if seconds is None:
+            raise _validation_error(
+                structured_error(
+                    "conversation_turn_resume_ttl_seconds",
+                    "is required",
+                    "Provide a whole number of seconds.",
+                )
+            )
+        if not 30 <= seconds <= 31_536_000:
+            raise _validation_error(
+                structured_error(
+                    "conversation_turn_resume_ttl_seconds",
+                    "must be between 30 and 31536000 seconds",
+                    "Provide a window of at least 30 seconds (default 86400).",
+                )
+            )
+        # Writes the well-known TTL key (clamped to the 30s floor).
+        await set_resume_ttl_seconds(db, tid, seconds)
+        key = RESUME_TTL_SETTING_KEY
+    elif "value" in data:
+        await set_value(db, tid, key, data["value"])
+    else:
+        raise _validation_error(
+            structured_error(
+                "value",
+                "is required",
+                "Provide the JSON value to store for this key.",
+            )
+        )
+    row = (
+        await db.execute(
+            select(TenantSetting).where(
+                TenantSetting.tenant_id == tid, TenantSetting.key == key
+            )
+        )
+    ).scalars().first()
+    record = (
+        _serialize_tenant_setting(row)
+        if row is not None
+        else {"id": None, "key": key, "value": data.get("value")}
+    )
+    marker_record = _SimpleNamespace(
+        id=getattr(row, "id", None), name=key
+    )
+    await _commit_with_applied_marker(
+        db,
+        applied_marker,
+        verb="update",
+        resource="tenant_settings",
+        record=marker_record,
+    )
+    return {"record": record}
+
+
+_SPECIAL_UPDATE_HANDLERS: dict[str, Any] = {
+    "system_configurations": _update_system_configuration,
+    "tenant_settings": _update_tenant_setting,
+}
+
+
+# ── Revoke verb (non-destructive state transitions) ────────────────────────
+
+
+async def _revoke_agent_api_key(db: AsyncSession, obj: Any, args: dict[str, Any]) -> bool:
+    """Revoke an API key (idempotent).  Returns True when already revoked."""
+    from app.db.models.agent_api_key import ApiKeyStatus
+
+    if obj.status == ApiKeyStatus.revoked:
+        return True
+    obj.status = ApiKeyStatus.revoked
+    await db.flush()
+    return False
+
+
+async def _revoke_agent_client(db: AsyncSession, obj: Any, args: dict[str, Any]) -> bool:
+    """Permanently invalidate a client (idempotent; the row is kept for audit)."""
+    from app.db.models.agent_client import AgentClientStatus
+
+    if obj.status == AgentClientStatus.revoked:
+        return True
+    obj.status = AgentClientStatus.revoked
+    await db.flush()
+    return False
+
+
+async def _revoke_tenant_invitation(
+    db: AsyncSession, obj: Any, args: dict[str, Any]
+) -> bool:
+    """Revoke a pending invitation (idempotent no-op when not pending)."""
+    from app.db.models.tenant_invitation import TenantInvitationStatus
+
+    if obj.status != TenantInvitationStatus.pending:
+        return True
+    obj.status = TenantInvitationStatus.revoked
+    obj.token_hash = None
+    await db.flush()
+    return False
+
+
+#: resource key → revoke implementation.  Exactly the three revoking surfaces.
+_REVOKE_HANDLERS: dict[str, Any] = {
+    "agent_api_keys": _revoke_agent_api_key,
+    "agent_clients": _revoke_agent_client,
+    "tenant_invitations": _revoke_tenant_invitation,
+}
+
+
+async def _revoke_resource(
+    db: AsyncSession,
+    resource: str,
+    args: dict[str, Any],
+    tenant_id: Any,
+    *,
+    user_sub: str = "",
+    applied_marker: _AppliedMarker | None = None,
+) -> dict[str, Any]:
+    """Route ``revoke_<singular>`` to an idempotent state transition.
+
+    No revoke path deletes a row; the transition commits through the same
+    applied-marker path as every other write (exactly-once on replay).
+    """
+    handler = _REVOKE_HANDLERS.get(resource)
+    if handler is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "unknown_revoke",
+                "message": (
+                    f"'{_singular(resource)}' has no revoke operation."
+                ),
+            },
+        )
+    model, name_field = _import_model(resource)
+    obj_id = _parse_uuid(args.get("id"))
+    name = str(args.get("name") or "").strip()
+    stmt = _scoped_select(model, resource, tenant_id)
+    if obj_id is not None:
+        stmt = stmt.where(model.id == obj_id)
+    elif name and name_field != "id":
+        stmt = stmt.where(getattr(model, name_field) == name)
+    else:
+        raise _validation_error(
+            structured_error(
+                "id",
+                "or name is required",
+                "Provide the record id (get or list first to find it).",
+            )
+        )
+    obj = (await db.execute(stmt)).scalars().first()
+    if obj is None:
+        raise HTTPException(status_code=404, detail=f"{resource[:-1]} not found")
+    if resource == "tenant_invitations":
+        # REST also requires a MANAGER membership for invitation writes.
+        await _guard_tenant_manager(db, user_sub, tenant_id)
+    already_applied = await handler(db, obj, args)
+    await _commit_with_applied_marker(
+        db, applied_marker, verb="revoke", resource=resource, record=obj
+    )
+    return {
+        "record": _SERIALIZERS[resource](obj),
+        "already_applied": already_applied,
+        "status": _enum_value(getattr(obj, "status", None)),
+    }
+
+
+# ── Result extras (delivery path + connection test; never a secret) ────────
+
+
+def _attach_new_family_result_extras(
+    resource: str, obj: Any, record: dict[str, Any], result: dict[str, Any]
+) -> None:
+    """Attach the delivery-path statement / connection test to a write result."""
+    if resource not in _NEW_FAMILY_PLURALS:
+        return
+    connection_test = getattr(obj, "_connection_test", None)
+    if connection_test is not None:
+        result["connection_test"] = connection_test
+    delivery = getattr(obj, "_credential_delivery", None)
+    if delivery:
+        result["credential_delivery"] = delivery
+    if resource == "agent_clients" and record.get("key_prefix"):
+        result["key_prefix"] = record["key_prefix"]
+    if resource == "agent_api_keys" and record.get("key_prefix"):
+        result["key_prefix"] = record["key_prefix"]
+    if resource == "mcp_sessions":
+        result["has_credentials"] = record.get("has_credentials", False)

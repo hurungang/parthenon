@@ -29,11 +29,7 @@ The service exits with a non-zero code and will not proceed to operational state
 **Resolution**:
 1. Verify the `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` values (or `DATABASE_URL`) match the actual database deployment
 2. Verify PostgreSQL is running and accepting connections
-3. Verify network connectivity from the CC container to the PostgreSQL host:
-   ```bash
-   ping <POSTGRES_HOST>
-   telnet <POSTGRES_HOST> <POSTGRES_PORT>
-   ```
+3. Verify network connectivity from the CC container to the PostgreSQL host with a connectivity probe (a host reachability check and a TCP port check against `POSTGRES_HOST` / `POSTGRES_PORT`)
 4. Check the startup log for `config.database.resolved` to confirm which configuration source was used and whether it matches expectations
 5. After fixing, restart the Control Center — the startup log should show `startup.validation.database_ok`
 
@@ -50,10 +46,7 @@ The service exits with a non-zero code and will not proceed to operational state
 
 **Resolution for external OIDC provider**:
 1. Verify `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` are set correctly on the CC service
-2. Verify the OIDC discovery document is reachable from the CC container's network:
-   ```bash
-   curl <OIDC_ISSUER_URL>/.well-known/openid-configuration
-   ```
+2. Verify the OIDC discovery document is reachable from the CC container's network by requesting the issuer's standard well-known discovery path (`<OIDC_ISSUER_URL>/.well-known/openid-configuration`)
 3. Verify the registered client in the external identity provider has the correct redirect URI and grant types
 4. Restart the Control Center
 
@@ -63,10 +56,7 @@ The service exits with a non-zero code and will not proceed to operational state
 
 **Resolution**:
 1. Verify the `REDIS_HOST`, `REDIS_PORT`, and `REDIS_PASSWORD` values (or `REDIS_URL`) match the actual Redis deployment
-2. Verify Redis is running:
-   ```bash
-   redis-cli -h <REDIS_HOST> -p <REDIS_PORT> PING
-   ```
+2. Verify Redis is running by issuing a PING against `REDIS_HOST` and `REDIS_PORT` with the redis command-line client (authenticating with `REDIS_PASSWORD` when set)
 3. Verify network connectivity from the affected service container to the Redis host
 4. Check the startup log for `config.redis.resolved` to confirm which configuration source was used
 5. After fixing, restart the affected service — the startup log should show `startup.validation.redis_ok`
@@ -76,10 +66,7 @@ The service exits with a non-zero code and will not proceed to operational state
 **Affected services**: Agent Runtime, Communication Hub
 
 **Resolution**:
-1. Verify the Control Center is healthy:
-   ```bash
-   curl <CONTROL_CENTER_URL>/health
-   ```
+1. Verify the Control Center is healthy by requesting its health endpoint (`<CONTROL_CENTER_URL>/health`)
 2. Verify `CONTROL_CENTER_URL` is set correctly on the AR/CH service
 3. Verify network connectivity between the AR/CH container and the Control Center
 4. If the Control Center started but then failed, check CC logs for its own validation failures — the CC must be fully healthy before AR and CH can validate against it

@@ -36,14 +36,16 @@
 - Attempting to sync a server with zero sessions returns HTTP 422 with actionable detail message
 
 ### Default Session
-- `is_default` BOOLEAN column exists on `mcp_sessions` table, NOT NULL, default `false`
-- Pydantic schemas: `McpSessionCreate`/`McpSessionUpdate` accept optional `is_default`; `McpSessionRead` includes `is_default` (but never `encrypted_credentials`)
-- **Single Session**: First session on a server auto-defaults to `is_default = true`; sole session is visibly marked as default regardless of flag
-- **Multiple Sessions**: Admin can set exactly one session as default per server; setting a new default auto-unsets the previous; at most one default per server
-- **Delete Default**: Deleting the default session with other sessions remaining prompts admin to select a new default (or delete is rejected)
-- **Sync/Tool Routing**: Sync and tool calls use the default session when no specific session is specified; if no default and multiple sessions exist, sync fails with clear error
-- **Passthrough Compat**: Passthrough sessions are eligible as default and function correctly for sync and tool calls
-- **Backward Compat**: Existing sessions without `is_default` display as `false` and function without errors; migration defaults all existing sessions to `false`
+- Every session carries a default indicator; at most one session per server is the default
+- **Single Session**: the first session on a server is the default automatically; a sole session is marked as default regardless of the stored flag
+- **Multiple Sessions**: an admin can move the default; the previously default session is unset in the same action
+- **Delete Default**: deleting the default with other sessions remaining prompts for a replacement (or is refused)
+- **Sync/Tool Routing**: sync and tool calls with no explicit session use the default; multiple sessions with no default fails with a clear message
+- **Passthrough Compat**: passthrough sessions are eligible as default and work for sync and tool calls
+- **Backward Compat**: sessions created before this capability behave as non-default and work without errors
+
+> Column nullability, default value and the request/response field set are defined in
+> `docs/master/technology/modules/mcp-hub/tech-spec.md`; this plan asserts the observable behaviour only.
 
 ### Parent Table Refresh (Cross-cutting)
 - After creating a session via dialog → server row in parent table updates without page reload
@@ -144,6 +146,23 @@
 - Authenticated user POSTs to tool test endpoint with passthrough session → proxy receives caller's JWT; tool result returned
 - Unauthenticated caller POSTs to tool test endpoint with passthrough session → HTTP 400 with descriptive error
 - `request.state.raw_token` populated when valid JWT present; absent when no `Authorization` header
+
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the inventory above.
+
+| WHEN | THEN |
+|---|---|
+| An admin registers an MCP server and syncs it | The server row and its discovered tools appear without a page reload; each tool is addressed under the server's slug |
+| An admin registers a second server with a slug already used in the same workspace | Registration is rejected with a clear duplicate-slug error and no row is created |
+| An admin creates, edits and deletes a session in the session dialog | The session list and the parent server row (session count, sync action state) update without a manual reload |
+| A session is saved without re-entering its credential | The existing credential is retained and the response still shows only a configured indicator |
+| A server has no sessions | The sync action is unavailable and an attempted sync is refused with an actionable reason |
+| The first session is created on a server | That session is the default and later sync or tool calls with no explicit session use it |
+| An admin attempts to delete the default session while others exist | The delete prompts for a replacement or is refused; the remaining sessions keep working |
+| A passthrough session is created with credentials in the request | Creation is rejected and no session is persisted |
+| An admin opens the Control Center server row | It is labelled system-managed, offers no edit/delete/sync actions, and is visible only with the Control Center integration permission |
+| A user without MCP server read permission opens the hub | A structured permission denial is shown and the server list is not leaked |
 
 ## Edge Cases
 - Duplicate slug registration

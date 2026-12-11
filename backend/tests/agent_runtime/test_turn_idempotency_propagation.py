@@ -159,7 +159,7 @@ async def test_ch_tool_route_forwards_the_key_as_a_header_to_cc() -> None:
         idempotency_key="turn-key-3",
     )
 
-    async def _user_sub(_jwt):  # noqa: ANN001
+    async def _user_sub(*_args, **_kwargs):  # noqa: ANN001, ANN002, ANN003
         return "user-1"
 
     with patch.object(

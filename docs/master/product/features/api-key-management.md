@@ -20,6 +20,7 @@ API Key Management enables Platform Administrators to create, view, and revoke A
 - Retains revoked keys in the list with a "revoked" status indicator for audit trail purposes
 - Records API key creation and revocation events in the platform audit log
 - Logs API key usage events (authentication) with the key identifier and bound identity — never the key value itself
+- Lets administrators create, list and revoke keys conversationally through the [Control Center Assistant](control-center-assistant.md); the clear-text key remains a one-time reveal on the secure UI surface and never appears in a conversation, and the assistant states this before the change is approved
 - Automatically refreshes the key list after create or revoke operations without requiring a manual page reload
 
 ## Key Concepts
@@ -58,6 +59,7 @@ API Key Management enables Platform Administrators to create, view, and revoke A
 - API key creation and revocation events are recorded in the audit log
 - API key usage (authentication events) is logged with the key identifier and bound identity, not the key value
 - Failed authentication attempts with invalid or revoked keys are logged for security monitoring
+- Keys can be created, listed and revoked conversationally at parity with this page, and the clear-text key is delivered only through the one-time UI reveal — never in the conversation, and the assistant says so before the change is approved
 
 ## Out of Scope
 - API key scoping beyond role-based permissions — keys inherit the full permission set of the bound role

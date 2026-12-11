@@ -79,6 +79,7 @@ test.describe('OIDC Callback Flow', () => {
     // Navigate to any page first to set sessionStorage
     await page.goto(`${BASE}/login`)
     await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Set the PKCE code verifier in sessionStorage (required by OidcCallback page)
     await page.evaluate(() => {
@@ -96,7 +97,7 @@ test.describe('OIDC Callback Flow', () => {
     await mockInfra(page)
 
     await page.goto(`${BASE}/callback`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page).toHaveURL(/\/login/, { timeout: 5000 })
   })
@@ -110,7 +111,7 @@ test.describe('OIDC Callback Flow', () => {
     )
 
     await page.goto(`${BASE}/callback?code=bad-code`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page).toHaveURL(/\/login/, { timeout: 5000 })
   })
@@ -126,7 +127,8 @@ test.describe('OIDC Callback Flow', () => {
     }).catch(() => null) // may be blocked by route abort — that's ok
 
     await page.goto(`${BASE}/login`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     const loginBtn = page.getByRole('button').first()
     await expect(loginBtn).toBeVisible()

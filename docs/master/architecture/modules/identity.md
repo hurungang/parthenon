@@ -7,15 +7,17 @@ Identity is a foundational concern that controls authentication for all users an
 - **mTLS Certificates** — Used by internal Agent Runtime instances. Certificates are issued by the Control Center CA.
 - **API Keys** — Used by external third-party AI agents connecting to the Communication Hub MCP endpoint. Keys are provisioned by platform administrators and validated via mTLS-secured internal calls from CH to CC.
 
-The platform ships with a bundled Keycloak instance that is provisioned automatically on first run. Operators may configure any external OIDC-compliant provider (Keycloak, Azure Entra ID, or any standards-compliant IdP) via the System Config UI or Setup Wizard. All OIDC configuration is stored in the database as the source of truth; a one-time migration from the legacy `config/identity.yaml` file runs on startup when upgrading from an earlier version.
+The platform ships with a bundled Keycloak for self-hosted deployments, but **provisioning is an operator action, never a startup side effect**. The operator runs the setup tool (which invokes the public identity provisioning endpoint) before the runtime services start, creating the realm, clients, and admin user; runtime containers hold no Keycloak admin credentials and only validate that the provider is reachable. For external providers (Keycloak, Azure Entra ID, or any standards-compliant IdP), an administrator configures the provider **after signing in**, via System Config / Tenant Settings — there is no pre-sign-in setup screen. All OIDC configuration is stored in the database as the source of truth; the legacy `config/identity.yaml` file is not read at runtime and remains only as a historical artifact for releases that shipped file-based configuration.
 
-Multiple OIDC providers can be configured concurrently — one for human users and one for agent identities — each with its own issuer URL, client credentials, and claims mapping. Provider configuration is stored **per tenant**: the registry is keyed by tenant, and a credential issued by tenant A's provider cannot authenticate to tenant B. Resolution is **strict per-tenant**: a tenant's token is validated against its **own provider slot only** — there is no shared/root fallback chain, so a credential from another tenant's (or the root tenant's) provider can never authenticate into a tenant. With the tenancy switch off, all providers resolve from the **root slot**. Runtime token validation uses per-provider JWKS keys cached in memory by the Per-Tenant OIDC Provider Registry for hot-reload without service restart, and binds the JWT tenant claim to the resolved tenant. A separate, OIDC-independent credential path exists for self-serve: the **owner platform account** (email + password issued by the platform itself), valid only in its own tenant. Sign-in uses a single unified topology — the workspace address routes to the tenant's OIDC provider or the platform-issued password path; super-admin break-glass remains at the root workspace sign-in.
+Multiple OIDC providers can be configured concurrently — one for human users and one for agent identities — each with its own issuer URL, client credentials, and claims mapping. Provider configuration is stored **per tenant**: the registry is keyed by tenant, and a credential issued by tenant A's provider cannot authenticate to tenant B. Resolution is **strict per-tenant**: a tenant's token is validated against its **own provider slot only** — there is no shared/root fallback chain, so a credential from another tenant's (or the root tenant's) provider can never authenticate into a tenant. With the tenancy switch off, all providers resolve from the **root slot**. Runtime token validation uses per-provider JWKS keys cached in memory by the Per-Tenant OIDC Provider Registry for hot-reload without service restart, and binds the JWT tenant claim to the resolved tenant. A separate, OIDC-independent credential path exists for self-serve: the **owner platform account** (email + password issued by the platform itself). A platform account is **tenant-independent** — it carries memberships rather than belonging to one workspace. Email verification is a **hard gate**, not an advisory state: registration returns a verification-required result with no token and no session, and sign-in refuses an unverified account with a distinct `email_not_verified` outcome plus a resend affordance. Sign-in uses a single unified topology: a workspace address routes to that tenant's challenge or the platform-issued password path, and super-admin break-glass remains at the root workspace sign-in. Password sign-in targets **any active membership** — one membership (or an explicitly addressed workspace) yields a tenant-bound session immediately, several memberships yield a chooser backed by a short-lived, single-purpose selection credential, and the chosen workspace is re-checked before a session is bound. Federated users receive no platform verification or credential mail and are directed to their provider, which owns their address and password.
 
 Regardless of which authentication path is used (mTLS cert, API key, or OIDC JWT), the **identity → role → permission resolution chain is unchanged**. Each path adds a new entry point but does not alter the underlying permission model.
 
 An agent identity itself is not unconditionally provider-dependent: it comes in two kinds — **provider-backed** (an OIDC principal with tokens) and **built-in** (owned entirely by Parthenon, token-free). See [Agent Identity Kinds](#agent-identity-kinds).
 
 ## Authentication Pipeline
+
+Four authentication concerns coexist: super-admin break-glass, OIDC JWT, public fallback, and the **platform-account path** — sign-in admission, workspace selection, and the password lifecycle — which sits outside the per-tenant OIDC provider registry by design, because a platform account is tenant-independent.
 
 ```mermaid
 flowchart TD
@@ -33,7 +35,7 @@ flowchart TD
     OPR -->|JWKS validation| ID
 
     OIDC -->|no| PUB{Public Path?}
-    PUB -->|yes| ANON[Anonymous Access]
+    PUB -->|yes| ANON[Anonymous access<br/>registration · verification · reset · sign-in]
     PUB -->|no| DENY[403 Forbidden]
 ```
 
@@ -53,24 +55,64 @@ flowchart TD
 
 ### Tier 3: Public Fallback
 
-- Routes marked public (setup wizard, OIDC callback, health checks) skip authentication entirely
+- Routes marked public (identity provisioning endpoint, OIDC callback, health checks) skip authentication entirely. The provisioning endpoint is operator/setup-tool invoked and is never reached by a first-run UI. The public account surfaces — registration, verification, resend, password reset request and redemption, sign-in — are public and throttled but still tenant-context-free by design.
+
+### Tier 4: Platform Account Sign-In & Lifecycle
+
+The platform-account path handles email + password credentials issued by the platform itself, for accounts that are **tenant-independent and carry memberships**. It is deliberately **not** part of the per-tenant OIDC provider registry: no provider slot is consulted, and a tenant's provider is neither required nor reachable from it. Two properties make it a distinct concern rather than a variant of the public fallback — an **admission gate** on sign-in and a **credential lifecycle** (reset, change) that invalidates sessions platform-wide.
+
+```mermaid
+flowchart TB
+    UI["Web UI<br/>workspace sign-in route · global sign-in"]
+    LP["Platform password sign-in<br/>credential verified in Control Center"]
+    GATE{"Email verified?"}
+    MEM{"Active memberships?"}
+    SEL["Chooser + selection credential<br/>short-lived · single purpose<br/>subject + permitted workspaces only"]
+    TK["Tenant-bound session"]
+    PL["Password lifecycle<br/>reset · change · account-wide"]
+    GEN["Session validity generation<br/>invalidation effective on next validation"]
+    MAIL["Platform email integration<br/>verification · reset · changed notice"]
+    OIDC["Per-tenant OIDC registry<br/>not in the password path"]
+    VER["Verifying services<br/>Agent Runtime · Communication Hub"]
+
+    UI --> LP
+    UI -.->|"federated"| OIDC
+    LP --> GATE
+    GATE -->|"unverified · no session"| MAIL
+    GATE -->|"verified"| MEM
+    MEM -->|"one · or workspace addressed"| TK
+    MEM -->|"several"| SEL
+    SEL -->|"membership re-checked"| TK
+    PL -->|"replaces credential"| LP
+    PL --> GEN
+    PL --> MAIL
+    GEN --> VER
+```
+
+- **Sign-in admission** — after the password is verified the account must be verified; an unverified account is refused with a distinct `email_not_verified` outcome and a resend affordance rather than a generic failure. A wrong password stays generic, so the gate widens no authentication oracle, and federated accounts never reach it.
+- **Workspace sign-in and selection** — the workspace sign-in route resolves an address to a tenant for branding and continues into the same password sign-in; an unresolved address fails safe to recovery. Sign-in targets any **active membership**: one membership (or a matching addressed workspace) yields a tenant-bound session immediately, several yield a chooser backed by a **selection credential** that names only the authenticated subject and the permitted workspace ids, carries no tenant-bound claims, and is **rejected by the normal authentication path**. Membership is re-checked at selection, so the credential alone never authorizes a workspace. There is no workspace switching — one session is one tenant.
+- **Credential lifecycle** — reset and change replace the stored credential and advance a **session validity generation**, so every previously issued token stops validating on its next validation; a reset ends **all** sessions including the requester's, and a change is account-wide even though the surrounding UX carries workspace context. Agent Runtime and Communication Hub gain no new path — they keep verifying Control Center-issued tokens and simply honour the invalidation.
+- **Email dependency** — verification, reset and changed notices are carried by the **platform email integration** through Control Center, never a tenant channel, recipient group or tenant delivery log. When the integration cannot send, the affected steps degrade honestly and visibly; reset never bypasses the sign-in gate, so completing a reset on an unverified account still leaves sign-in blocked.
 
 ## Component Architecture
 
 ```mermaid
 flowchart TB
-    subgraph Setup["Setup & Config"]
-        WZ[Setup Wizard UI]
-        SW[Setup Wizard API]
-        SCAPI[System Config API]
+    subgraph Provisioning["Provisioning & Config"]
+        SETUP[Setup tool<br/>operator-invoked · idempotent]
+        PROV[Identity provisioning endpoint<br/>operator-invoked · no first-run UI]
+        SCAPI[System Config API<br/>post-sign-in administration]
         OCR[OIDC Config Service]
-        BS[Bootstrap Service]
+        BS[Bootstrap Service<br/>migration · seeding · validation]
+        PLT[Platform email integration<br/>singleton · platform scope]
     end
 
     subgraph Runtime["Runtime Auth"]
         AM[Auth Middleware]
         SAR[Super Admin Auth Service]
         OPR[OIDC Provider Registry]
+        SEL[Workspace sign-in & selection<br/>chooser · selection credential]
+        PWD[Platform password lifecycle<br/>admission · reset · change]
     end
 
     subgraph External
@@ -83,15 +125,20 @@ flowchart TB
         SAC[(super_admin_credentials)]
     end
 
-    WZ -->|setup| SW
-    SW -->|write config| OCR
+    SETUP -->|"provision realm, clients, admin user"| KC
+    SETUP -->|invoke| PROV
+    PROV -->|write config| OCR
     SCAPI -->|manage providers| OCR
     OCR -->|CRUD| IPC
     BS -->|one-time migrate| IPC
     BS -->|seed super admin| SAC
+    SCAPI -->|configure + test send| PLT
 
     AM -->|1. super admin| SAR
     AM -->|2. OIDC JWT| OPR
+    AM -->|3. platform account| SEL
+    SEL --> PWD
+    PWD -->|"verification · credential mail"| PLT
     SAR -->|read creds| SAC
     OPR -->|hot-reload| IPC
     OPR -->|OIDC discovery + JWKS| KC
@@ -102,22 +149,25 @@ flowchart TB
 
 | Component | Responsibility |
 |---|---|
-| **Setup Wizard UI** | React multi-step wizard shown on first run; guides admin through provider selection and credentials entry |
-| **Setup Wizard API** | Unauthenticated REST endpoints for first-run identity configuration; delegates persistence to OIDC Config Service |
+| **Setup Tool** | Operator-invoked, idempotent bootstrap that provisions the bundled provider's realm, clients, and admin user before runtime services start; it holds the only Keycloak admin credentials, which never live on a runtime container |
+| **Identity Provisioning Endpoint** | Public endpoint invoked by the setup tool to record the provisioned provider's configuration; never triggered by a first-run UI |
 | **System Config API** | JWT-protected REST endpoints for CRUD on identity providers, super admin enable/disable, OIDC connectivity test, and test-login validation |
 | **OIDC Config Service** | Full CRUD for identity provider configurations in the database (replacing static `identity.yaml`); validates OIDC Discovery endpoints; stores client secrets as tenant-bound protected envelopes (decrypted only inside Control Center, returned as a configured indicator) |
-| **Bootstrap Service** | Startup initialisation: one-time migration from `identity.yaml` to database, super admin credential seeding from environment variables, OIDC Provider Registry initialisation |
-| **Auth Middleware** | Three-tier pipeline: super admin local auth → OIDC JWT validation → public fallback; per-request provider resolution |
+| **Bootstrap Service** | Startup initialisation: one-time migration from `identity.yaml` to database, super admin credential seeding from environment variables, OIDC Provider Registry initialisation, and dependency reachability validation — it validates, it never provisions |
+| **Auth Middleware** | Tiered pipeline: super admin local auth → OIDC JWT validation → public fallback, plus the platform-account path (sign-in admission, workspace selection, password lifecycle); per-request provider resolution |
 | **Super Admin Auth Service** | Local credential validation against stored hashes; short-lived JWT issuance; enable/disable toggle |
 | **OIDC Provider Registry** | Registry keyed by tenant; in-memory cache of provider configs from database; per-provider JWKS key cache with TTL refresh; hot-reload without restart; multi-provider resolution for Auth Middleware; JWT tenant claim bound to the resolved tenant; strict per-tenant resolution (own slot only; root slot when tenancy off; no shared/root fallback) |
 | **Tenant Resolution Middleware** | Establishes the tenant context once per request from a verified source (address subdomain or tenant header); fail-closed in multi-tenant mode; bypassed (root tenant) when the tenancy switch is off |
-| **Owner Platform Account** | Platform-issued email + password credential for self-serve tenants; independent of the per-tenant OIDC registry; valid only in its own tenant |
+| **Owner Platform Account** | Platform-issued email + password credential for self-serve accounts; tenant-independent with memberships; independent of the per-tenant OIDC registry; blocked at sign-in until the address is verified |
+| **Workspace Sign-In & Selection** | Workspace-address sign-in route, active-membership resolution, the post-credential chooser, and the short-lived single-purpose selection credential that a tenant-bound session is only issued after re-checking membership |
+| **Platform Password Lifecycle** | Reset and change for platform accounts: throttled and non-enumerable reset requests, hashed single-use expiring tokens, existing password rules, account-wide session invalidation through a session validity generation, and the changed-notice |
+| **Platform Email Integration (platform scope)** | The single authoritative platform sender for verification and credential mail — its own platform-settings entity, platform-scoped credential envelope, derived availability, and per-attempt delivery record; never a tenant channel |
 
 ## Provider Modes
 
 | Mode | Description |
 |---|---|
-| **Bundled Keycloak** | Keycloak runs as a Docker Compose service; provisioned automatically on first run |
+| **Bundled Keycloak** | Keycloak runs as a Docker Compose service; the operator provisions its realm, clients, and admin user with the setup tool before the runtime services start, and runtime services only validate reachability |
 | **External OIDC** | Operator configures any OIDC-compliant provider via System Config UI; no Keycloak container required |
 | **Multi-Provider** | Separate user and agent OIDC providers can be active concurrently, each with independent issuer, credentials, and claims mapping |
 

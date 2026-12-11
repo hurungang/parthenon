@@ -202,11 +202,17 @@ async def test_assistant_context_definitions_include_human_intervene(
 
     # FIX-20261101-000319: definitions carry category-aware sanitised
     # canonical names (cc__… / system__…).
-    # Phase 9 (lazy tool loading): inherent tools are NOT preloaded — the two
-    # always-available dispatcher tools are instead.
+    # Phase 9 (lazy tool loading): the always-available ``load_skill``
+    # dispatcher is preloaded; inherent (self-context + execute_script)
+    # tools are bound on a normal run too but advertised BARE (no schema).
+    from app.services.agents.builtin_skills import get_inherent_tool_names_for
+
     expected_defs = {canonical_def(m) for m in meta_names} | {
         "system__load_skill",
         "system__use_skill_tool",
+    }
+    expected_defs |= {
+        f"system__{bare}" for bare in get_inherent_tool_names_for(False)
     }
     assert set(def_names) == expected_defs
     assert "system__human_intervene" in def_names
@@ -457,7 +463,7 @@ class TestHumanInterveneRouting:
         with patch.object(routing_settings.httpx, "AsyncClient", factory), patch.object(
             routing_settings, "_extract_user_sub"
         ) as _extract:
-            async def _fake_sub(_jwt):
+            async def _fake_sub(*_args, **_kwargs):
                 return "user-123"
 
             _extract.side_effect = _fake_sub

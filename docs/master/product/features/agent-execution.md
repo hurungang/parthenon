@@ -105,7 +105,7 @@ The execution log Result tab renders every result from its envelope and declared
 - **HTML detection**: If the result content contains HTML tags, it renders directly as rich HTML — bypassing the markdown-to-HTML pipeline that previously corrupted pre-formatted HTML responses.
 - **Markdown and plain-text fallback**: Content without HTML tags continues through the standard markdown rendering path unchanged.
 - **Typed results unaffected**: Typed results follow the structured field-by-field layout derived from their data type and are not subject to HTML detection.
-- **Maximize button**: Every rendered result area (for typed and text results alike) now includes a maximize button. Operators can expand any result into a full-content focus mode, showing only the rendered output at full viewport size — useful for reviewing large HTML reports, tables, or complex structured results. A close action restores the normal inline view.
+- **Maximize button**: Every rendered result area (for typed and text results alike) includes a maximize button. Operators can expand any result into a full-content focus mode, showing only the rendered output at full viewport size — useful for reviewing large HTML reports, tables, or complex structured results. A close action restores the normal inline view.
 
 ## query_result System Tool
 

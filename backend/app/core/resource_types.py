@@ -24,6 +24,9 @@ RT_AGENT_DATA_TYPES: Final[str] = "agent::data_types"
 RT_AGENT_DATA: Final[str] = "agent::data"
 RT_AGENT_OUTPUTS: Final[str] = "agent::outputs"
 RT_AGENT_SCRIPTS: Final[str] = "agent::scripts"
+# Third-party agent clients (``AgentClient`` access grants).  Gates the
+# agent-client router; a client is an input-interface grant, NOT an identity.
+RT_AGENT_CLIENTS: Final[str] = "agent::clients"
 
 # Integrations module
 RT_INTEGRATION_MCP_HUB: Final[str] = "integration::mcp_hub"
@@ -53,6 +56,8 @@ RT_PLATFORM_AUDIT: Final[str] = "platform::audit"
 # Tenant module — tenant workspace self-service (tenant admins).
 RT_TENANT_SETTINGS: Final[str] = "tenant::settings"
 RT_TENANT_MEMBERS: Final[str] = "tenant::members"
+# The tenant's OWN OIDC identity-provider slot configuration.
+RT_TENANT_IDENTITY_PROVIDERS: Final[str] = "tenant::identity_providers"
 
 # ── Manifest ──────────────────────────────────────────────────────────────────
 
@@ -109,6 +114,9 @@ ResourceTypeManifest: Final[dict[str, dict[str, list[str]]]] = {
     RT_AGENT_SCRIPTS: {
         "actions": ["read", "manage"],
     },
+    RT_AGENT_CLIENTS: {
+        "actions": ["read", "manage"],
+    },
     RT_INTEGRATION_MCP_HUB: {
         "actions": ["create", "read", "update", "delete", "execute", "manage"],
     },
@@ -148,6 +156,9 @@ ResourceTypeManifest: Final[dict[str, dict[str, list[str]]]] = {
     RT_TENANT_MEMBERS: {
         "actions": ["create", "read", "update", "delete", "manage"],
     },
+    RT_TENANT_IDENTITY_PROVIDERS: {
+        "actions": ["read", "manage"],
+    },
 }
 
 # ── Module groups ─────────────────────────────────────────────────────────────
@@ -155,6 +166,7 @@ ResourceTypeManifest: Final[dict[str, dict[str, list[str]]]] = {
 MODULE_GROUPS: Final[dict[str, list[str]]] = {
     "agent": [
         RT_API_KEYS,
+        RT_AGENT_CLIENTS,
         RT_AGENT_ROLES,
         RT_AGENT_IDENTITIES,
         RT_AGENT_MANAGEMENT,
@@ -190,6 +202,7 @@ MODULE_GROUPS: Final[dict[str, list[str]]] = {
     "tenant": [
         RT_TENANT_SETTINGS,
         RT_TENANT_MEMBERS,
+        RT_TENANT_IDENTITY_PROVIDERS,
     ],
 }
 

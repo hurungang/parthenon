@@ -314,3 +314,124 @@ async def test_seeder_one_tenant_failure_does_not_abort_the_rest(
     assisted = {a.tenant_id for a in assistant_rows}
     assert tenant_a.id in assisted
     assert tenant_b.id not in assisted
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — wider remit, mirror/binding growth
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.asyncio
+async def test_instruction_digest_names_the_wider_remit_and_credential_rule(
+    db_session,
+) -> None:
+    """S34 — a refreshed instruction names the remit, read-only families, rule."""
+    from app.services.agents.assistant_seeder import (
+        ASSISTANT_GUARDRAIL_MAX_ITERATIONS,
+        ASSISTANT_SYSTEM_INSTRUCTION,
+        MANAGEMENT_SKILL_INSTRUCTIONS,
+    )
+
+    seeder = AssistantSeeder()
+    await seeder.run(db_session)
+    await db_session.commit()
+
+    agent_types = (
+        await db_session.execute(
+            select(AgentType).where(AgentType.name == ASSISTANT_AGENT_TYPE_NAME)
+        )
+    ).scalars().all()
+    skills = (
+        await db_session.execute(
+            select(Skill).where(Skill.name == MANAGEMENT_SKILL_NAME)
+        )
+    ).scalars().all()
+    assert agent_types and skills
+    agent_type = agent_types[0]
+    skill = skills[0]
+
+    combined = f"{agent_type.system_instruction}\n{skill.instructions}".lower()
+    # Wider remit across the four module groups.
+    for term in ("integrations", "system", "tenant admin"):
+        assert term in combined, term
+    # Read-only families are named as informational.
+    for term in ("read-only", "dashboard", "delivery log", "execution"):
+        assert term in combined, term
+    # The credential statement.
+    assert "never" in combined and ("secret" in combined or "credential" in combined)
+    assert "ui" in combined
+    # The guardrail iteration budget is unchanged by the digest refresh.
+    assert agent_type.guardrail_max_iterations == ASSISTANT_GUARDRAIL_MAX_ITERATIONS
+
+
+@pytest.mark.asyncio
+async def test_seeder_mirrors_and_binds_every_registry_tool_once(db_session) -> None:
+    """S35 — one cc tool row + one skill binding per registry tool; re-run no-op."""
+    from sqlalchemy import func
+
+    from app.db.models.mcp_hub import McpTool
+    from app.db.models.skills import SkillToolBinding
+    from app.services.agents.system_tool_registry import SystemToolRegistry
+
+    tenant = await _create_tenant(db_session, f"mirror-{uuid.uuid4().hex[:6]}")
+    await db_session.flush()
+
+    seeded_names = (
+        SystemToolRegistry.get_management_tool_names()
+        | SystemToolRegistry.get_meta_tool_names()
+    )
+    expected = len(seeded_names)  # 101 execution + 5 meta tools
+
+    seeder = AssistantSeeder()
+    await seeder.run(db_session)
+    await db_session.commit()
+
+    async def _counts() -> tuple[int, int, int]:
+        tool_count = (
+            await db_session.execute(
+                select(func.count())
+                .select_from(McpTool)
+                .where(
+                    McpTool.tenant_id == tenant.id,
+                    McpTool.original_name.in_(seeded_names),
+                )
+            )
+        ).scalar_one()
+        skill = (
+            await db_session.execute(
+                select(Skill).where(
+                    Skill.tenant_id == tenant.id, Skill.name == MANAGEMENT_SKILL_NAME
+                )
+            )
+        ).scalar_one()
+        binding_count = (
+            await db_session.execute(
+                select(func.count())
+                .select_from(SkillToolBinding)
+                .where(SkillToolBinding.skill_id == skill.id)
+            )
+        ).scalar_one()
+        legacy_count = (
+            await db_session.execute(
+                select(func.count())
+                .select_from(McpTool)
+                .where(
+                    McpTool.tenant_id == tenant.id,
+                    McpTool.original_name.in_(
+                        SystemToolRegistry.get_management_tool_names()
+                    ),
+                    McpTool.name.like("system____%"),
+                )
+            )
+        ).scalar_one()
+        return tool_count, binding_count, legacy_count
+
+    tool_count, binding_count, legacy = await _counts()
+    assert tool_count == expected, tool_count
+    assert binding_count == expected, binding_count
+    assert legacy == 0, "legacy system____ management rows must be retired"
+
+    # Re-running adds nothing (idempotent mirror/binding growth).
+    await seeder.run(db_session)
+    await db_session.commit()
+    assert await _counts() == (tool_count, binding_count, 0)

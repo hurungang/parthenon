@@ -203,11 +203,19 @@ async def test_t1_assistant_context_includes_management_tool_definitions(
         return f"{prefix}____{meta}".replace("____", "__")
 
     expected_defs = {canonical_def(m) for m in meta_names}
-    # Phase 9 (skill-scoped lazy tool loading): inherent tools are NOT
-    # preloaded — the two always-available dispatcher tools are.
+    # Phase 9 (skill-scoped lazy tool loading): the always-available
+    # ``load_skill`` dispatcher is preloaded. Inherent (self-context +
+    # execute_script) tools are bound on a normal run too, but advertised
+    # BARE — name only, no schema (verified below), so no schema leaks.
+    from app.services.agents.builtin_skills import get_inherent_tool_names_for
+
     expected_defs |= {"system__load_skill", "system__use_skill_tool"}
+    expected_defs |= {
+        f"system__{bare}" for bare in get_inherent_tool_names_for(False)
+    }
     assert set(def_names) == expected_defs, (
-        f"tool_definitions must contain exactly the meta tools {sorted(expected_defs)}; "
+        f"tool_definitions must contain exactly the meta tools plus the "
+        f"always-bound dispatchers/inherent tools {sorted(expected_defs)}; "
         f"got {sorted(def_names)}"
     )
     # Progressive disclosure contract: no execution schema leaks into context.

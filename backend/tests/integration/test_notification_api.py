@@ -786,3 +786,57 @@ async def test_api_duplicate_group_slug_returns_409(authed_client: AsyncClient):
     # Same name produces same auto-slug → 409
     resp2 = await authed_client.post("/api/v1/notifications/recipient-groups", json=payload)
     assert resp2.status_code == 409
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — dispatch read path reuses REST semantics
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.asyncio
+async def test_management_serializer_reads_rest_created_channel_secret_safely(
+    authed_client: AsyncClient, db_session: AsyncSession
+):
+    """A REST-created secret property is reported as configured-only by the
+    management serializer — same storage, no value leak."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+
+    from app.api.v1.internal.management_tools import (
+        _serialize_notification_channel,
+    )
+    from app.db.models.notifications import NotificationChannel
+
+    name = f"rest-secret-{uuid.uuid4().hex[:6]}"
+    resp = await authed_client.post(
+        "/api/v1/notifications/channels",
+        json={
+            "name": name,
+            "channel_type": "SENDGRID",
+            "properties": [
+                {"key": "api_key", "value": "sk-super-secret-value", "is_secret": True},
+                {"key": "from_address", "value": "ops@example.com", "is_secret": False},
+            ],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+
+    db_session.expire_all()
+    channel = (
+        await db_session.execute(
+            select(NotificationChannel)
+            .options(selectinload(NotificationChannel.properties))
+            .where(NotificationChannel.name == name)
+        )
+    ).scalars().first()
+    assert channel is not None
+
+    record = _serialize_notification_channel(channel)
+    blob = str(record)
+    assert "sk-super-secret-value" not in blob
+    assert "encrypted_value" not in blob
+    indicators = {i["key"]: i for i in record["property_indicators"]}
+    assert indicators["api_key"]["is_secret"] is True
+    assert indicators["api_key"]["configured"] is True
+    assert indicators["from_address"]["is_secret"] is False
+    assert record["has_secret_properties"] is True

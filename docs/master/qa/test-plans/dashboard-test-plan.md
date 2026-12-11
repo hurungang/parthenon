@@ -164,6 +164,25 @@ Covers the Dashboard operational metrics feature: 10 permission-aware stat cards
 
 ---
 
+### 9. MCP Server Count — Built-in Exclusion (dashboard-metric-and-skill-tool-help)
+
+**What is tested:**
+- The Agent Types / MCP Servers snapshot count excludes system-managed built-in hub entities (`system`, `decision`, `cc`) so a workspace that registered no server of its own reads `0`.
+- A workspace with one user-registered server plus the built-ins reads `1` (the correction must not over-zero the count).
+- A user server whose slug collides with a reserved built-in slug is blocked at registration, so the filter never has to disambiguate by name.
+- The card renders the filtered value through the existing `StatCard` path (no new card, no response-shape change).
+
+**Acceptance criteria:**
+- Built-ins are never counted as MCP servers on the dashboard.
+- User-registered servers are counted exactly once.
+- Count is integer `0` (not null) when only built-ins exist, and the endpoint still returns 200 with the same response shape.
+
+**Test files:**
+- [backend/tests/test_dashboard_metrics_service.py](../../../../backend/tests/test_dashboard_metrics_service.py) — built-ins-only workspace returns 0; one user server plus built-ins returns 1; zero-value stays integer
+- [e2e/tests/dashboard.spec.ts](../../../../e2e/tests/dashboard.spec.ts) — operational metric cards render (mocked summary)
+
+---
+
 ## E2E Test Coverage
 
 | Test File | Coverage |
@@ -171,6 +190,24 @@ Covers the Dashboard operational metrics feature: 10 permission-aware stat cards
 | [e2e/tests/dashboard.spec.ts](../../../../e2e/tests/dashboard.spec.ts) | Dashboard renders without console errors; page has content; app shell layout; navigation sidebar; operational metric cards; time-sensitive metrics section; IdP status section; date range picker preset buttons. Uses `page.route()` mocks for `/api/v1/dashboard/summary` with full `DashboardSummary` shape. |
 
 ---
+
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the coverage areas above.
+
+| WHEN | THEN |
+|---|---|
+| An authenticated user opens the dashboard | All snapshot and time-sensitive cards render with counts and the identity-provider section stays below them |
+| A user holds permission for some domains only | Permitted cards show real values and the others show a permission-denied placeholder; the page still loads |
+| The operator switches the date range | Only the time-sensitive cards refetch and show the new window; snapshot cards stay unchanged |
+| The date range reaches a record on the window boundary | That record is included in the count |
+| An invalid date range is submitted | The request is rejected with a clear validation error |
+| Every underlying table is empty | All cards show "0" rather than blank or an error |
+| One domain query fails | That card degrades on its own and the remaining cards still show their counts |
+| The full summary fetch fails | An error banner with a retry action appears and retrying reloads the dashboard |
+| A user opens the dashboard with no permissions at all | The page still loads and every card shows the permission-denied state |
+| A workspace has registered no MCP server of its own | The MCP Servers card reads 0 even though the system, decision and `cc` built-in entities exist |
+| A workspace registers one MCP server | The MCP Servers card reads exactly 1, not 4 (built-ins are excluded) |
 
 ## Critical Edge Cases & Risks
 
@@ -184,6 +221,8 @@ Covers the Dashboard operational metrics feature: 10 permission-aware stat cards
 | Loading state flicker during date range change (uses `isLoading` not `isFetching`) | Frontend test verifies snapshot cards remain static during re-fetch |
 | Existing E2E tests break due to response shape change | E2E mocks updated to match new `DashboardSummary` structure |
 | i18n keys missing for new labels | Verify all new labels resolve via `t()` in all locale files |
+| MCP count over-correction (filter drops user servers) | Count test with one user server plus built-ins asserts `1` |
+| Built-in entity leaked into the count after a new built-in is added | Filter is driven by the system-managed flag/reserved slugs, asserted with the built-ins-only case |
 
 ---
 
@@ -191,6 +230,15 @@ Covers the Dashboard operational metrics feature: 10 permission-aware stat cards
 
 | Layer | Files | Tests | Status |
 |-------|-------|-------|--------|
-| Backend (pytest) | `test_dashboard_metrics_service.py`, `test_dashboard_api.py` | 14 | ✅ ALL PASS |
+| Backend (pytest) | `test_dashboard_metrics_service.py`, `test_dashboard_api.py` | 14 + MCP-count cases | ✅ ALL PASS |
 | Frontend (Vitest) | `StatCard.test.tsx`, `TimeSensitiveCard.test.tsx`, `DateRangePicker.test.tsx`, `DashboardPage.test.tsx` | 24 | ✅ ALL PASS |
 | E2E (Playwright) | `dashboard.spec.ts` | 11 | ✅ ALL PASS |
+
+---
+
+## Change History
+
+| Change | Description | Added |
+|--------|-------------|-------|
+| implement-dashboard-metrics | 10 permission-aware cards (7 snapshot + 3 time-sensitive), summary service, date-range picker, IdP section retained | 2026-11 |
+| dashboard-metric-and-skill-tool-help | MCP Servers snapshot count excludes system-managed built-in hub entities (`system`, `decision`, `cc`); user servers still counted | 2026-12 |

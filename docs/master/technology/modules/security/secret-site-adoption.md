@@ -18,6 +18,7 @@ Two plaintext gaps were closed structurally: the confidential MCP **server** OAu
 | Model configs | Configured indicator and no key; sanitised `api_base_url` |
 | Decision providers | Configured indicator and no key; sanitised `base_url` |
 | Notification channels | Secret properties return a configured indicator, never a `null`/value ambiguity; non-secret values unchanged |
+| Platform email integration | Every property value is protected under the **platform** scope; responses expose non-secret values plus a per-key configured indicator, never the credential, ciphertext or its length |
 
 ## MCP proxy, sync, and OAuth refresh
 
@@ -40,11 +41,13 @@ Each configuration service encrypts on create/update and decrypts only for the o
 | `SystemOneProviderConfig` | model | Encrypted decision-provider API key stored as a scoped envelope | `backend/app/db/models/system_one_provider_config.py` |
 | `IdentityProviderConfig` | model | Client secret stored as a scoped envelope | `backend/app/db/models/identity_provider_config.py` |
 | `ChannelProperty` | model | Property value stored as a scoped envelope | `backend/app/db/models/notifications.py` |
+| `PlatformEmailIntegrationProperty` | model | Every property value stored as a **platform-scope** envelope (tenant id `None`), including non-secret keys; `is_secret` governs disclosure only | `backend/app/db/models/platform_email_integration.py` |
 | `Tenant` | model | Gains data-key and rotation-run relationships | `backend/app/db/models/tenant.py` |
 | `PlatformUser` | model | Password credential remains one-way hashed and unchanged | `backend/app/db/models/platform_user.py` |
 | `AgentApiKey` | model | Key hash remains one-way and unchanged | `backend/app/db/models/agent_api_key.py` |
 | `AgentClient` | model | Client key hash remains one-way and unchanged | `backend/app/db/models/agent_client.py` |
 | `TenantInvitation` | model | Invitation token hash remains one-way and unchanged | `backend/app/db/models/tenant_invitation.py` |
+| `EmailVerificationRequest` / `PasswordResetRequest` | models | Verification/reset token digests are keyed one-way hashes — never encrypted, never readable, and the raw token is never persisted | `backend/app/db/models/email_verification_request.py`, `backend/app/db/models/password_reset_request.py` |
 
 ### MCP services and OAuth secret handling
 
@@ -93,6 +96,8 @@ Each configuration service encrypts on create/update and decrypts only for the o
 | `resolve_permissions` / `resolve_permissions_from_api_key` | functions | Resolve permissions and decrypt the agent access token | `backend/app/services/permission_resolution.py` |
 | `resolve_identity_token` | function | Resolves and decrypts an identity access token for an API key | `backend/app/services/api_key_service.py` |
 | `get_ca_certificate` | function | Loads the CA, including a vault-encrypted private key | `backend/app/services/certificate_authority.py` |
+| `encrypt_integration_property` / `decrypt_integration_property` / `integration_property_context` | functions | Platform-scope property protection (no tenant, no tenant parent); decryption happens only inside the dispatcher for one send | `backend/app/services/email/platform_email_secrets.py` |
+| `PlatformMailDispatcher.send` | method | The only platform-mail decryptor: resolves the singleton, decrypts for that call and records a metadata-only attempt | `backend/app/services/email/platform_mail_dispatcher.py` |
 
 ### API read/write adoption
 

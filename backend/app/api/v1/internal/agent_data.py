@@ -605,6 +605,27 @@ async def get_agent_context(
             # Agent-type-scoped resolution: visibility from the agent type's
             # own bindings, permission gated by the role grants.
             allowed_tools = await _pm.calculate_agent_allowed_tools(agent_type.id, db)
+            # Phase 9 (skill-scoped lazy tool loading): skill-bound MCP tools
+            # are NOT preloaded. They are reached through ``load_skill`` (full
+            # instructions + schemas) and invoked through ``use_skill_tool``
+            # (structural re-validation per call). Management/category tools
+            # (``cc____``/``system____``) and decision tools keep their
+            # progressive-disclosure surface; the dispatcher tools are added
+            # below.
+            lazy_hidden = {
+                tool_name
+                for tool_name in allowed_tools
+                if _is_lazy_skill_bound_tool(tool_name)
+            }
+            if lazy_hidden:
+                allowed_tools = allowed_tools - lazy_hidden
+                logger.info(
+                    "Agent type %s: %d skill-bound MCP tool(s) deferred to "
+                    "load_skill/use_skill_tool: %s",
+                    agent_type.id,
+                    len(lazy_hidden),
+                    sorted(lazy_hidden),
+                )
             allowed_agent_types_set = await _pm.calculate_agent_allowed_agent_types(
                 agent_type.id, db
             )
@@ -777,8 +798,13 @@ async def get_agent_context(
                 )
             )
             for (tool_name,) in tool_rows.fetchall():
+                canonical = _canonicalize_tool_identifier(tool_name)
+                # Phase 9: skill-bound MCP tools are lazy — loaded/used through
+                # ``load_skill`` / ``use_skill_tool``, never preloaded.
+                if _is_lazy_skill_bound_tool(canonical):
+                    continue
                 resolved_tool_names_raw.add(tool_name)
-                allowed_tools.add(_canonicalize_tool_identifier(tool_name))
+                allowed_tools.add(canonical)
 
         # ── Progressive tool disclosure (O(1) context) ───────────────────
         # The conversational assistant context carries ONLY the constant
@@ -930,16 +956,15 @@ async def get_agent_context(
     for dispatcher_bare in SKILL_DISPATCHER_TOOL_NAMES:
         allowed_tools.add(build_tool_name("system", dispatcher_bare))
 
-    # ── Skill-bound tools: BOUND BARE (name only, no description/params) ───
-    # Tool usage contracts load with the skill via ``load_skill`` — the model
-    # calls the tools directly by name once the skill is loaded. Visibility
-    # and permission stay inherited from the role grant; there is no
-    # name-based filtering anywhere.
+    # ── Skill-bound tools: lazy (Phase 9) ──────────────────────────────────
+    # Skill-bound MCP tools are removed from the preload above; they are
+    # reached through ``load_skill`` (instructions + schemas) and invoked via
+    # ``use_skill_tool`` with structural re-validation per call.
     # Management-category tools keep full advertisement (per-call user
     # authorization rides the management meta-tool, not a dispatcher).
-    # Inherent skills auto-load on optimization runs; on normal runs their
-    # tools remain bound bare (the general instruction tells the model to
-    # load the owning skill before calling them).
+    # Inherent skills auto-load on optimization/command runs; on normal runs
+    # their (system) tools remain bound bare — direct invocation is the
+    # intended path and is exempt from the dispatcher round-trip.
     existing_summary_names = {s.name for s in skills_summary}
     for inherent_id, inherent_name in get_inherent_skill_summaries_for(
         optimization_requested
@@ -1365,6 +1390,22 @@ async def get_agent_context(
         },
         **({"optimization": optimization_block} if is_optimization else {}),
     )
+
+
+def _is_lazy_skill_bound_tool(tool_identifier: str) -> bool:
+    """True for an MCP tool hidden from preload by skill-scoped lazy loading.
+
+    ``system``/``cc`` (inherent, meta and management tools), ``agent``
+    (delegation targets) and ``decision`` (virtual, schema built from its
+    questions) are exempt: they keep their existing progressive-disclosure
+    surface. Every other namespace is a skill-bound MCP tool — it is reached
+    through ``load_skill`` / ``use_skill_tool``, never preloaded.
+    """
+    try:
+        server, _bare = parse_tool_name(tool_identifier)
+    except ValueError:
+        return False
+    return server not in ("system", "cc", "agent", "decision")
 
 
 def _canonicalize_tool_identifier(tool_identifier: str) -> str:
@@ -1868,7 +1909,8 @@ async def _build_binding_content(agent_type: Any, db: Any) -> str | None:
                 summary += f" — {skill.description}"
             summary += (
                 f'. Call load_skill with skill "{skill.name}" to load its '
-                "instructions and tools.]"
+                "instructions and tools, then use use_skill_tool to invoke "
+                "them.]"
             )
             entries.append((binding.order, "skill", summary))
 
@@ -1888,10 +1930,12 @@ async def _build_binding_content(agent_type: Any, db: Any) -> str | None:
                 "Your skills are NOT preloaded. To use a skill's instructions "
                 "and its tools, call load_skill with its name — the response "
                 "includes the full usage contract AND the schemas of the "
-                "tools bound to that skill, which you then call directly by "
-                "name. IMPORTANT: tools that belong to a skill you have NOT "
-                "loaded appear without a schema — never call such a tool "
-                "before loading its skill.",
+                "tools bound to that skill. Invoke those tools through "
+                "use_skill_tool (pass the skill name, the exact tool name and "
+                "its arguments). IMPORTANT: a skill-bound tool is not in your "
+                "toolset before its skill is loaded — never call it directly. "
+                "Tools of the inherent skills that are already bound in your "
+                "toolset are called directly by name.",
                 "",
             ]
             for name, description in catalog:

@@ -24,7 +24,11 @@ from app.services.agents.tool_naming import (
     parse_tool_name,
 )
 
-_MANAGEMENT_EXECUTION_COUNT = 40  # 10 families × 4 verbs
+from app.services.agents.system_tool_registry import _MANAGEMENT_RESOURCES
+
+_MANAGEMENT_EXECUTION_COUNT = sum(
+    len(spec.verbs) for spec in _MANAGEMENT_RESOURCES
+)  # 10 original families × 4 verbs + the declared verbs of the added families
 _MANAGEMENT_META = {
     "invoke_management_tool",
     "get_management_tool_schema",

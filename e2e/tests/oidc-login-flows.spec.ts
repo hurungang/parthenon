@@ -112,7 +112,7 @@ test.describe('Login Page States', () => {
   test('shows app title on login page', async ({ page }) => {
     await setupMocks(page, { hasOidcProvider: true, superAdminEnabled: false })
     await page.goto('/login')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(2000)
     await expect(page.locator('body')).toBeVisible({ timeout: 5000 })
   })
@@ -120,7 +120,7 @@ test.describe('Login Page States', () => {
   test('shows OIDC login when OIDC configured and super admin disabled', async ({ page }) => {
     await setupMocks(page, { hasOidcProvider: true, superAdminEnabled: false })
     await page.goto('/login')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(2000)
     // Page renders
     await expect(page.locator('body')).toBeVisible({ timeout: 5000 })
@@ -133,7 +133,7 @@ test.describe('Login Page States', () => {
   test('shows super admin form when super admin enabled, no OIDC', async ({ page }) => {
     await setupMocks(page, { hasOidcProvider: false, superAdminEnabled: true })
     await page.goto('/login')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(2000)
     await expect(page.locator('body')).toBeVisible({ timeout: 5000 })
   })
@@ -141,7 +141,7 @@ test.describe('Login Page States', () => {
   test('shows both when both enabled', async ({ page }) => {
     await setupMocks(page, { hasOidcProvider: true, superAdminEnabled: true })
     await page.goto('/login')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(2000)
     await expect(page.locator('body')).toBeVisible({ timeout: 5000 })
   })
@@ -152,7 +152,7 @@ test.describe('Super Admin Login Form', () => {
   test('login form renders when super admin enabled', async ({ page }) => {
     await setupMocks(page, { hasOidcProvider: false, superAdminEnabled: true })
     await page.goto('/login')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(2000)
 
     // Page renders without crash
@@ -162,7 +162,7 @@ test.describe('Super Admin Login Form', () => {
   test('login with valid credentials stores token', async ({ page }) => {
     await setupMocks(page, { hasOidcProvider: false, superAdminEnabled: true })
     await page.goto('/login')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(2000)
 
     // Try to find and fill login form
@@ -195,7 +195,7 @@ test.describe('Super Admin Login Form', () => {
   test('login with invalid password shows error message', async ({ page }) => {
     await setupMocks(page, { hasOidcProvider: false, superAdminEnabled: true })
     await page.goto('/login')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(2000)
 
     const usernameInput = page.getByLabel(/Username|auth\.username/)
@@ -231,7 +231,7 @@ test.describe('System Config Page', () => {
     })
 
     await page.goto('/system')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(3000)
 
     console.log('System config URL:', page.url())
@@ -246,7 +246,7 @@ test.describe('System Config Page', () => {
     })
 
     await page.goto('/system')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(3000)
 
     // Verify page renders
@@ -266,7 +266,7 @@ test.describe('Token Persistence', () => {
     }, 'test-persistence-token')
 
     await page.goto('/system')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(3000)
 
     // Verify token is preserved
@@ -286,7 +286,7 @@ test.describe('Token Persistence', () => {
 
     // Step 1: Navigate to login — should see super admin form
     await page.goto('/login')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(2000)
 
     // Check page is the login page (not redirected to setup)
@@ -300,7 +300,7 @@ test.describe('Token Persistence', () => {
 
     // Step 3: Navigate to system config with the token
     await page.goto('/system/identity-providers')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(3000)
 
     // Step 4: Verify token was NOT cleared (no redirect to /login)
@@ -360,7 +360,7 @@ test.describe('Token Persistence', () => {
 
     // Navigate to identity providers page
     await page.goto('/system/identity-providers')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
     await page.waitForTimeout(3000)
 
     // Simulate multiple save operations via fetch

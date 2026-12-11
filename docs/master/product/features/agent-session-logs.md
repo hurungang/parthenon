@@ -82,6 +82,7 @@ For active non-conversation runs, execution progress is visible live so users an
 - **Previously emitted delegation status events are still visible in the log timeline after stream reconnect**
 - **An approved live optimization script run appears in the agent's history with its result, attributed to the agent's identity and the approving operator, and is visibly distinct from replay verification work**
 - **The optimizer's conversation record of what was requested, previewed, decided, and run is reviewable alongside the agent's other sessions**
+- **Recent execution and session history can be reported through the Control Center Assistant with the same facts and permission behaviour the views show — status, timing, related agent and failure reason — and no conversational answer changes a log**
 
 
 ## Out of Scope
@@ -89,6 +90,7 @@ For active non-conversation runs, execution progress is visible live so users an
 - New log export formats (CSV, PDF, etc.)
 - Changes to agent execution logic or error handling
 - Recursive or chain-wide log aggregation — deeper activity is reached by drilling into the delegated agent's own log
+- Any conversational write path: recent executions and sessions can be reported through the [Control Center Assistant](control-center-assistant.md) with the same facts and permission behaviour as these views, and nothing about a log can be altered conversationally
 
 ## Dependencies & Constraints
 - Requires updates to frontend log display components

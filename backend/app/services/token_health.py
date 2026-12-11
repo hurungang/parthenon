@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.agent_security import TokenRefreshLog, TokenRefreshOutcome
 from app.db.models.agents import AgentIdentity, AgentIdentityKind, AgentTokenStatus
-from app.db.models.mcp_hub import McpSession, McpSessionAuthType
+from app.db.models.mcp_hub import McpServer, McpSession, McpSessionAuthType
 from app.db.models.token_health import (
     TokenCheckOutcome,
     TokenHealthCheck,
@@ -332,9 +332,16 @@ class TokenHealthService:
         return targets
 
     async def list_session_states(self) -> list[PreflightTarget]:
-        """Active OAuth2 MCP sessions in scope with their computed health state."""
+        """Active OAuth2 MCP sessions in scope with their computed health state.
+
+        Joins the tenant-scoped parent server so the tenant choke point can
+        constrain the result: ``McpSession`` carries no tenant column, so an
+        un-joined select would return every tenant's sessions.
+        """
         result = await self._db.execute(
-            select(McpSession).where(
+            select(McpSession)
+            .join(McpServer, McpServer.id == McpSession.server_id)
+            .where(
                 McpSession.is_active == True,  # noqa: E712
                 McpSession.auth_type == McpSessionAuthType.oauth2,
             )
@@ -439,6 +446,7 @@ class TokenHealthService:
                 return
             result = await self._db.execute(
                 select(McpSession)
+                .join(McpServer, McpServer.id == McpSession.server_id)
                 .join(AgentRoleMcpSession, AgentRoleMcpSession.mcp_session_id == McpSession.id)
                 .where(AgentRoleMcpSession.role_id == role_id)
             )

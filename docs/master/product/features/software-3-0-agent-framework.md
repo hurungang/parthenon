@@ -2,7 +2,7 @@
 
 ## 1. Epic Overview
 
-Parthenon is positioned as a **Software 3.0 agent framework**: when an agent produces an implementation plan for a workflow, it also attempts to generate a deterministic bridge script between the tools involved. Once that script is generated **and verified** against a real model-driven execution, subsequent executions run the script purely — no model required. The agent is used to create the software; the software then runs without a model whenever a verified script exists, and always degrades to the model-driven path when automation fails — with nothing to configure. This turns recurring agent work from costly, non-deterministic, per-run reasoning into repeatable, low-cost, deterministic execution, while preserving model-driven judgment exactly where deterministic code struggles: semantic bridging (unstructured → structured data) and fast, knowledge-backed decisions (the "System One" decision tools), which remain first-class model-backed steps inside otherwise deterministic workflows. Scripts are owned by the agent type that produced them, governed from the plan surface of the Agent Type detail dialog (a script viewer with version lineage), and always execute under the agent's identities and permissions — never their own.
+Parthenon is positioned as a **Software 3.0 agent framework**: when an agent produces an implementation plan for a workflow, it also attempts to generate a deterministic bridge script between the tools involved. Once that script is generated **and verified** against a real model-driven execution, subsequent executions run the script purely — no model required. The agent is used to create the software; the software then runs without a model whenever a verified script exists, and always degrades to the model-driven path when automation fails — with nothing to configure. This turns recurring agent work from costly, non-deterministic, per-run reasoning into repeatable, low-cost, deterministic execution, while preserving model-driven judgment exactly where deterministic code struggles: semantic bridging (unstructured → structured data) and fast, knowledge-backed decisions (Decision Tools), which remain first-class model-backed steps inside otherwise deterministic workflows. Scripts are owned by the agent type that produced them, governed from the plan surface of the Agent Type detail dialog (a script viewer with version lineage), and always execute under the agent's identities and permissions — never their own.
 
 ## 2. Business Goals
 
@@ -82,7 +82,7 @@ Parthenon is positioned as a **Software 3.0 agent framework**: when an agent pro
 ### Semantic Bridge & Decision Steps
 
 - Semantic bridge sub-agents (unstructured → structured conversion) can be invoked as steps within a workflow, including inside a compiled script's step sequence.
-- System One decision tools are invocable as workflow steps for judgment-type decisions, with their structured answer and confidence carried into downstream steps.
+- Decision Tools are invocable as workflow steps for judgment-type decisions, with their structured answer and confidence carried into downstream steps.
 - Steps involving semantic bridging or decision tools are marked as model-backed, so operators can see which parts of a compiled run still consume model capacity.
 - Any boundary declared as text is treated as a semantic bridge, because a model must interpret it before the next deterministic step can use it.
 
@@ -113,7 +113,7 @@ Every agent — conversational, non-conversational, role-based or not — carrie
 
 ## 7. Dependencies & Constraints
 
-- Builds on existing platform capabilities: the MCP tool hub and permissions, skills and SOPs, the Agent Data Type Registry, System One decision tools, and existing observability.
+- Builds on existing platform capabilities: the MCP tool hub and permissions, skills and SOPs, the Agent Data Type Registry, Decision Tools, and existing observability.
 - Plan authoring depends on the workspace's approved authoring model (shared with Skill/SOP workflow generation) and on the agent having no plan generated against a runtime model; a missing or unavailable model blocks authoring with a clear message instead of falling back.
 - Must comply with platform top-priority rules: fully segregated backend services; agents and their scripts run only in Agent Runtime; only Control Center touches the database; agents and scripts never hold sensitive data.
 - Script execution is behaviour, not a new permission pathway: no parallel permission system is introduced.

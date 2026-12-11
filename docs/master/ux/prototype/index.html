@@ -136,7 +136,7 @@
     </a>
     <div class="nav-children">
       <a class="nav-item sub-item" data-view="agent-roles" data-group="agents" href="modules/agents.html#view-agent-roles"><span class="nav-icon">👤</span>Agent Roles</a>
-      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="modules/agents.html#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
+      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="modules/agent-identities.html#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
       <a class="nav-item sub-item" data-view="agents" data-group="agents" href="modules/agents.html#view-agents"><span class="nav-icon">🤖</span>Agent Types</a>
       <a class="nav-item sub-item" data-view="agent-management-panel" data-group="agents" href="modules/agent-panel.html#view-agent-management-panel"><span class="nav-icon">🎛️</span>Agent Management Panel</a>
       <a class="nav-item sub-item" data-view="agent-executions" data-group="agents" href="modules/executions.html#view-agent-executions"><span class="nav-icon">▶️</span>Agent Executions</a>
@@ -186,8 +186,8 @@
     <div class="nav-children">
       <a class="nav-item sub-item" data-view="observability" data-group="system" href="modules/system.html#view-observability"><span class="nav-icon">📊</span>Observability</a>
       <a class="nav-item sub-item" data-view="permissions" data-group="system" href="modules/system.html#view-permissions"><span class="nav-icon">🔐</span>Permissions</a>
-      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="modules/system.html#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
       <a class="nav-item sub-item" data-view="model-configs" data-group="system" href="modules/system.html#view-model-configs"><span class="nav-icon">🧩</span>Model Configs</a>
+      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="modules/system.html#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
       <a class="nav-item sub-item" data-view="decision-tools" data-group="system" href="modules/decision.html#view-decision-tools"><span class="nav-icon">⚖️</span>Decision Tools</a>
       <a class="nav-item sub-item" data-view="sysone-providers" data-group="system" href="modules/decision.html#view-sysone-providers"><span class="nav-icon">🧠</span>Decision Model Providers</a>
       <a class="nav-item sub-item" data-view="security-audit" data-group="system" href="modules/system.html#view-security-audit"><span class="nav-icon">🛡️</span>Security Audit</a>
@@ -243,16 +243,17 @@
     <summary><strong>🧭 Prototype map</strong> — this prototype is split into one page per module area. Every screen below opens straight from disk.</summary>
     <div class="hub-map-grid">
       <div class="hub-map-row"><a class="hub-map-page" href="index.html">index.html</a><div class="hub-map-screens"><a href="index.html#view-dashboard">dashboard</a>, <a href="index.html#view-project-showcase">project-showcase</a>, <a href="index.html#view-setup-wizard">setup-wizard</a></div></div>
-      <div class="hub-map-row"><a class="hub-map-page" href="modules/agents.html">agents.html</a><div class="hub-map-screens"><a href="modules/agents.html#view-agents">agents</a>, <a href="modules/agents.html#view-agent-roles">agent-roles</a>, <a href="modules/agents.html#view-agent-identities">agent-identities</a></div></div>
+      <div class="hub-map-row"><a class="hub-map-page" href="modules/agents.html">agents.html</a><div class="hub-map-screens"><a href="modules/agents.html#view-agents">agents</a>, <a href="modules/agents.html#view-agent-roles">agent-roles</a></div></div>
+      <div class="hub-map-row"><a class="hub-map-page" href="modules/agent-identities.html">agent-identities.html</a><div class="hub-map-screens"><a href="modules/agent-identities.html#view-agent-identities">agent-identities</a></div></div>
       <div class="hub-map-row"><a class="hub-map-page" href="modules/agent-panel.html">agent-panel.html</a><div class="hub-map-screens"><a href="modules/agent-panel.html#view-agent-management-panel">agent-management-panel</a></div></div>
       <div class="hub-map-row"><a class="hub-map-page" href="modules/executions.html">executions.html</a><div class="hub-map-screens"><a href="modules/executions.html#view-agent-executions">agent-executions</a>, <a href="modules/executions.html#view-runtime-monitor">runtime-monitor</a>, <a href="modules/executions.html#view-agent-trails">agent-trails</a>, <a href="modules/executions.html#view-agent-logs">agent-logs</a></div></div>
       <div class="hub-map-row"><a class="hub-map-page" href="modules/skills-sops.html">skills-sops.html</a><div class="hub-map-screens"><a href="modules/skills-sops.html#view-skills">skills</a>, <a href="modules/skills-sops.html#view-sops">sops</a></div></div>
       <div class="hub-map-row"><a class="hub-map-page" href="modules/data-results.html">data-results.html</a><div class="hub-map-screens"><a href="modules/data-results.html#view-data-types">data-types</a>, <a href="modules/data-results.html#view-agent-outputs">agent-outputs</a>, <a href="modules/data-results.html#view-results">results</a></div></div>
       <div class="hub-map-row"><a class="hub-map-page" href="modules/schedules.html">schedules.html</a><div class="hub-map-screens"><a href="modules/schedules.html#view-schedules">schedules</a></div></div>
-      <div class="hub-map-row"><a class="hub-map-page" href="modules/integrations.html">integrations.html</a><div class="hub-map-screens"><a href="modules/integrations.html#view-mcp-hub">mcp-hub</a>, <a href="modules/integrations.html#view-notifications">notifications</a>, <a href="modules/integrations.html#view-api-keys">api-keys</a>, <a href="modules/integrations.html#view-agent-clients">agent-clients</a>, <a href="modules/integrations.html#view-gateway">gateway</a></div></div>
+      <div class="hub-map-row"><a class="hub-map-page" href="modules/integrations.html">integrations.html</a><div class="hub-map-screens"><a href="modules/integrations.html#view-mcp-hub">mcp-hub</a>, <a href="modules/integrations.html#view-notifications">notifications</a>, <a href="modules/integrations.html#view-platform-email">platform-email</a>, <a href="modules/integrations.html#view-api-keys">api-keys</a>, <a href="modules/integrations.html#view-agent-clients">agent-clients</a>, <a href="modules/integrations.html#view-gateway">gateway</a></div></div>
       <div class="hub-map-row"><a class="hub-map-page" href="modules/system.html">system.html</a><div class="hub-map-screens"><a href="modules/system.html#view-system-config">system-config</a>, <a href="modules/system.html#view-model-configs">model-configs</a>, <a href="modules/system.html#view-permissions">permissions</a>, <a href="modules/system.html#view-observability">observability</a>, <a href="modules/system.html#view-security-audit">security-audit</a></div></div>
       <div class="hub-map-row"><a class="hub-map-page" href="modules/decision.html">decision.html</a><div class="hub-map-screens"><a href="modules/decision.html#view-decision-tools">decision-tools</a>, <a href="modules/decision.html#view-sysone-providers">sysone-providers</a></div></div>
-      <div class="hub-map-row"><a class="hub-map-page" href="modules/tenancy.html">tenancy.html</a><div class="hub-map-screens"><a href="modules/tenancy.html#view-tenant-settings">tenant-settings</a>, <a href="modules/tenancy.html#view-tenant-members">tenant-members</a>, <a href="modules/tenancy.html#view-tenant-identity-providers">tenant-identity-providers</a>, <a href="modules/tenancy.html#view-platform-settings">platform-settings</a>, <a href="modules/tenancy.html#view-platform-tenants">platform-tenants</a>, <a href="modules/tenancy.html#view-platform-audit">platform-audit</a></div></div>
+      <div class="hub-map-row"><a class="hub-map-page" href="modules/tenancy.html">tenancy.html</a><div class="hub-map-screens"><a href="modules/tenancy.html#view-tenant-settings">tenant-settings</a>, <a href="modules/tenancy.html#view-tenant-members">tenant-members</a>, <a href="modules/tenancy.html#view-tenant-identity-providers">tenant-identity-providers</a>, <a href="modules/tenancy.html#view-platform-settings">platform-settings</a>, <a href="modules/tenancy.html#view-platform-tenants">platform-tenants</a>, <a href="modules/tenancy.html#view-platform-audit">platform-audit</a>, <a href="modules/tenancy.html#view-workspace-signin">workspace-signin</a>, <a href="modules/tenancy.html#view-check-email">check-email</a>, <a href="modules/tenancy.html#view-verify-email">verify-email</a>, <a href="modules/tenancy.html#view-password-access">password-access</a></div></div>
       <div class="hub-map-row"><a class="hub-map-page" href="modules/chat.html">chat.html</a><div class="hub-map-screens"><a href="modules/chat.html#view-chat">chat</a>, <a href="modules/chat.html#view-conversational-intervention">conversational-intervention</a>, <a href="modules/chat.html#view-intervene-requests">intervene-requests</a></div></div>
       <div class="hub-map-row"><a class="hub-map-page" href="#" onclick="protoShowLogin();return false">login / auth states</a><div class="hub-map-screens">workspace picker, IdP sign-in, break-glass super admin, setup wizard, tenant picker</div></div>
     </div>
@@ -365,7 +366,7 @@
         <div class="dash-card-label">MCP Servers</div>
       </div>
       <div class="dash-card-value">9</div>
-      <div class="dash-card-sub"><span class="sub-label-d">Registered</span></div>
+      <div class="dash-card-sub"><span class="sub-label-d">Registered &middot; built-ins excluded</span></div>
     </div>
 
     <!-- 8. Permission Requests (subLabel + navigateTo) -->
@@ -1019,6 +1020,11 @@
     <span class="demo-label-d">Zero Counts</span>
     <label class="toggle"><input type="checkbox" id="dash-toggle-zero" onchange="dashToggleZero(this.checked)"><span class="toggle-slider"></span></label>
   </div>
+  <div class="demo-divider-d"></div>
+  <div class="demo-row-d">
+    <span class="demo-label-d">Workspace has only built-in MCP entities</span>
+    <label class="toggle"><input type="checkbox" id="dash-toggle-builtins" onchange="dashMCPBuiltinsOnly(this.checked)"><span class="toggle-slider"></span></label>
+  </div>
 </div>
 
 <!-- Dashboard Toast -->
@@ -1217,7 +1223,7 @@ function oidcSimulateLogin() {
     'dash-card-active-schedules':     {value:'14',type:'label',sub:'Active'},
     'dash-card-agent-identities':     {value:'23',type:'label',sub:'Provisioned'},
     'dash-card-agent-roles':          {value:'6',type:'label',sub:'Defined'},
-    'dash-card-mcp-servers':          {value:'9',type:'label',sub:'Registered'},
+    'dash-card-mcp-servers':          {value:'9',type:'label',sub:'Registered · built-ins excluded'},
     'dash-card-permission-requests':  {value:'3',type:'label',sub:'Pending'}
   };
 
@@ -1438,6 +1444,27 @@ function oidcSimulateLogin() {
   function dashApplyAllPerms() {
     document.querySelectorAll('.dash-card[data-dash-perm]').forEach(dashApplyPermToCard);
   }
+
+  // MCP server count excludes the platform's built-in entities (system,
+  // decision, cc) so a workspace that added nothing shows 0 — the shipped
+  // slug exclusion, not a display tweak.
+  window.dashMCPBuiltinsOnly = function(v) {
+    var c = document.getElementById('dash-card-mcp-servers');
+    if (!c) return;
+    var val = c.querySelector('.dash-card-value');
+    var sub = c.querySelector('.dash-card-sub');
+    if (v) {
+      if (val) val.textContent = '0';
+      if (sub) sub.innerHTML = '<span class="sub-label-d">No user-managed servers · 3 built-in excluded</span>';
+      c.classList.add('dash-card-zero');
+      toast('Only built-in entities (system, decision, cc) exist — they are never counted.', 'info');
+    } else {
+      if (val) val.textContent = SNAPSHOT_DATA['dash-card-mcp-servers'].value;
+      if (sub) sub.innerHTML = '<span class="sub-label-d">Registered · built-ins excluded</span>';
+      c.classList.remove('dash-card-zero');
+      toast('MCP count restored: user-managed servers only.', 'info');
+    }
+  };
 
   // Zero counts
   window.dashToggleZero = function(v) {

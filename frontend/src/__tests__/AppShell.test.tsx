@@ -61,7 +61,6 @@ const AGENTS_CHILDREN = [
   'nav.runtimeControl',
   'nav.skills',
   'nav.sops',
-  'nav.modelConfigs',
   'nav.schedules',
   'nav.agentTrails',
   'nav.humanIntervene',
@@ -80,6 +79,7 @@ const INTEGRATIONS_CHILDREN = [
 const SYSTEM_CHILDREN = [
   'nav.observability',
   'nav.permissions',
+  'nav.modelConfigs',
   'nav.systemConfig',
 ] as const
 
@@ -129,14 +129,14 @@ describe('AppShell — sidebar structure', () => {
     expect(screen.getAllByText(label).length).toBeGreaterThanOrEqual(1)
   })
 
-  it('renders the Agents group with exactly 14 children (in declaration order)', async () => {
+  it('renders the Agents group with exactly 13 children (in declaration order)', async () => {
     mockPathname = '/agents/roles'
     const { AppShell } = await import('../app/AppShell')
     render(<AppShell />, { wrapper })
     for (const label of AGENTS_CHILDREN) {
       expect(screen.getAllByText(label).length).toBeGreaterThanOrEqual(1)
     }
-    expect(AGENTS_CHILDREN).toHaveLength(14)
+    expect(AGENTS_CHILDREN).toHaveLength(13)
   })
 
   it('renders the Integrations group with exactly 4 children (in declaration order)', async () => {
@@ -149,14 +149,14 @@ describe('AppShell — sidebar structure', () => {
     expect(INTEGRATIONS_CHILDREN).toHaveLength(4)
   })
 
-  it('renders the System group with exactly 3 children (in declaration order)', async () => {
+  it('renders the System group with exactly 4 children (in declaration order)', async () => {
     mockPathname = '/observability'
     const { AppShell } = await import('../app/AppShell')
     render(<AppShell />, { wrapper })
     for (const label of SYSTEM_CHILDREN) {
       expect(screen.getAllByText(label).length).toBeGreaterThanOrEqual(1)
     }
-    expect(SYSTEM_CHILDREN).toHaveLength(3)
+    expect(SYSTEM_CHILDREN).toHaveLength(4)
   })
 })
 

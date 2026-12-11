@@ -508,6 +508,13 @@ async def _seed_core(
             output_type=AgentOutputType.auto,
             system_instruction="You are a precise reporting assistant.",
             role_id=role.id,
+            # Backdate the config-change stamp so the plans authored by these
+            # scenarios (created/updated "hours ago") are not considered stale.
+            # In production a plan is always authored AFTER the agent's config
+            # (config_changed_at defaults to the row creation time); the
+            # invocable-script staleness gate retires scripts when a config
+            # change post-dates the plan.
+            config_changed_at=datetime.now(timezone.utc) - timedelta(hours=3),
         )
         db.add(agent_type)
         await db.flush()

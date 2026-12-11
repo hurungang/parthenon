@@ -85,11 +85,7 @@ exists). The model therefore adds a business fact on the account, not a session 
 erDiagram
     PlatformUser ||--o{ PasswordResetRequest : "requests"
     PlatformUser ||--o{ TenantAuditEvent : "is the actor of"
-    PlatformUser ||..o{ NotificationLog : "receives delivery for"
-    PasswordResetRequest ||..o{ NotificationLog : "is the subject of"
     Tenant ||--o{ TenantAuditEvent : "records audit events for"
-    Tenant ||--o{ NotificationLog : "owns delivery records for"
-    NotificationChannel ||--o{ NotificationLog : "sent through"
     PlatformUser {
         uuid id
         string sub "OIDC subject or platform-issued identifier"
@@ -99,7 +95,6 @@ erDiagram
         int credential_version "monotonic credential generation; bumped on every password reset or change"
         datetime password_changed_at
         datetime credential_invalidated_at "moment sessions at an older credential generation were last cut off"
-        boolean is_federated "no platform credential; password flows not offered"
         datetime first_seen_at
         datetime last_seen_at
     }
@@ -113,17 +108,17 @@ erDiagram
         boolean is_security_relevant
         datetime created_at
     }
-    NotificationLog {
-        uuid id
-        uuid tenant_id "root tenant for platform-level mail"
-        uuid channel_id "delivery channel used"
-        enum source_type "extended with password_reset / password_changed"
-        uuid source_id "the reset request or account the mail concerns"
+    PlatformEmailDelivery {
+        uuid id "platform-scoped attempt record (see platform-email-integration)"
+        enum consumer "password_reset | password_changed"
         string recipient
         enum status "pending | delivered | failed"
+        string failure_reason
         datetime created_at
     }
 ```
+
+Password mail evidence lives in the platform-scoped `PlatformEmailDelivery` record owned by `platform-email-integration`; it carries no tenant, channel, body, link or token, so no relationship to a tenant delivery record is modelled here.
 
 Added fields (business meaning only):
 
@@ -132,7 +127,8 @@ Added fields (business meaning only):
 | `credential_version` | Generation counter for the account credential. Every password reset or change advances it; a session carrying an older generation is no longer valid. This is the **invalidation point** — one per account, no per-session rows. |
 | `password_changed_at` | When the account's password last changed — supports "password changed" notifications and support questions. |
 | `credential_invalidated_at` | When sessions at an older credential generation were last cut off; makes "you were signed out elsewhere" explainable. |
-| `is_federated` | Derived convenience flag the product needs to refuse password flows for provider-owned identities. If the team prefers, keep it derived from the absence of a credential rather than stored. |
+
+Federated-ness is **derived from the absence of `password_credential`**, not stored as a flag.
 
 Notes:
 
@@ -143,10 +139,7 @@ Notes:
 - **Reuse the existing session representation — do not add a session entity.** Sessions
   are not persisted today; adding a session table just to support invalidation would
   introduce a new storage owner and a cleanup burden for no product gain.
-- **Open question for architecture/tech-spec:** invalidation only works if bearer
-  validation (or refresh/renewal) consults the account's current generation. If session
-  checking is fully stateless end to end, `credential_version` must be compared at the
-  point tokens are re-issued; confirm before implementation.
+- **Generation is compared on validation.** Bearer validation consults the account's current generation: Control Center's platform tier compares the claim, and Communication Hub delegates the same comparison to the Control Center internal validation route. No token-validity cache exists, so invalidation is effective on the next request.
 - **Authenticated change only:** the person performing the change keeps a session minted at
   the new generation; every other device holds an older generation and is refused. This
   does not apply to a reset: a reset re-mints no session at all, invalidating even the one
@@ -168,26 +161,18 @@ no new audit store is introduced. Platform-level events attribute to the **root 
 All four carry `is_security_relevant = true`. They attach to the **account** as actor and
 target; the workspace is irrelevant because credentials are account-wide.
 
-### `NotificationLog` — new notification source types
+### `PlatformEmailDelivery` — password-lifecycle mail evidence (owned by `platform-email-integration`)
 
-The platform already keeps an **immutable per-attempt delivery record** for outbound mail.
-Reset-link and password-changed emails reuse it: extend its source types with
-`password_reset` and `password_changed`, and record the request (or account) as the
-source.
+> **Superseded by `platform-email-integration`.** Password-lifecycle mail is carried by
+> the platform-scoped `PlatformEmailDelivery` record, not the tenant `NotificationLog`.
+> No `SourceType` member is added and the tenant `NotificationLog` is untouched.
 
-**Password-lifecycle delivery records must not retain the link or token.** The existing
-delivery record persists a rendered mail body, so reusing it naively would keep a copy of
-the reset link at rest. For the `password_reset` and `password_changed` source types the
-recorded body is therefore redacted (link/token stripped) or no body is recorded at all;
+Password-lifecycle delivery evidence is the platform-scoped `PlatformEmailDelivery`:
+one immutable row per attempt with consumer (`password_reset` / `password_changed`),
+recipient, status (`pending` / `delivered` / `failed`) and failure reason. It has **no
+body column**, so the reset link/token can never be persisted there;
 `PasswordResetRequest.token_reference` remains the only stored pointer to an issued token.
-
-**Recommendation: do not add an `EmailDeliveryAttempt` entity.** The existing delivery
-record already holds channel, recipient, status (`pending` / `delivered` / `failed`), the
-error, and the source reference — exactly the audit and delivery-tracking need. A second
-delivery entity would duplicate it, split the operator's view of "did the mail go out",
-and create two truths for the same attempt. The genuinely new capability is *operator
-visibility that email is not configured*, which is a configuration/health fact, not a new
-per-attempt record.
+The entity is owned by `platform-email-integration` and is not duplicated here.
 
 ---
 
@@ -206,7 +191,7 @@ Schema files are the source of truth (`source.schema: backend/app/db/models/`).
 | New `PasswordResetRequest` entity | `backend/app/db/models/password_reset_request.py` (new) |
 | Credential generation / invalidation fields on the account | `backend/app/db/models/platform_user.py` |
 | New password lifecycle audit event types | `backend/app/db/models/tenant_audit_event.py` |
-| New notification source types for reset / change mail | `backend/app/db/models/notifications.py` |
+| Platform-scoped password mail delivery evidence (owned by `platform-email-integration`) | `backend/app/db/models/platform_email_delivery.py` |
 | Existing account ↔ workspace relationship (unchanged, referenced for context) | `backend/app/db/models/tenant_membership.py` |
 | Export of the new model | `backend/app/db/models/__init__.py` |
 
@@ -222,7 +207,7 @@ Changes reach the database through the project's standard schema-change workflow
 | `docs/master/data-model/overview.md` | Add an invariant (no new domain module, no new cross-domain edge): **platform accounts are tenant-independent principals**, the same account joins several workspaces via memberships, and password reset requests plus the credential generation/invalidation point belong to the account — a credential change is account-wide, never workspace-scoped. Keep the domain boxes as they are. |
 | `docs/master/data-model/modules/tenancy/entities.md` | Add `PasswordResetRequest` to the module ER diagram (`PlatformUser ||--o{ PasswordResetRequest : "requests"`) with its status / source enums, `is_superseded`, and expiry timestamps; add `credential_version`, `password_changed_at`, `credential_invalidated_at` to the `PlatformUser` block; add a row to the entity table for `PasswordResetRequest`; extend the `PlatformUser` description with account-wide credential scope and the session invalidation point; list `backend/app/db/models/password_reset_request.py` in the `**Sources**` line. |
 | `docs/master/data-model/modules/tenancy/entities.md` (audit section) | Extend the `TenantAuditEvent` description with the four password lifecycle event types and the rule that platform-level credential events attribute to the root tenant. |
-| `docs/master/data-model/modules/operations/entities.md` | Note the new notification source types (`password_reset`, `password_changed`) on `NotificationLog` and state explicitly that password email delivery reuses the existing delivery record — **no new delivery entity**. |
+| `docs/master/data-model/modules/operations/entities.md` | Note that password-lifecycle mail evidence is the platform-scoped `PlatformEmailDelivery` (consumer `password_reset` / `password_changed`), not the tenant `NotificationLog`, and that it stores no body or token. |
 
 House-style reminder for the update pass: names, generic types, relationships and business
 rules only — no storage types, no indexes, no code.

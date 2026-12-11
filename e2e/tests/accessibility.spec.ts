@@ -104,7 +104,7 @@ test.describe('Accessibility', () => {
     // Wait for the app to finish its boot-time provider discovery: while the
     // login page is in its initial loading state the only content is a bare
     // CircularProgress (no accessible name), which is not the page under test.
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('load');
     await expect(page.locator('[role="progressbar"]')).toHaveCount(0);
 
     const accessibilityScanResults = await new AxeBuilder({ page })
@@ -139,7 +139,7 @@ test.describe('Accessibility — Log Viewer Controls', () => {
   test('Raw log toggle has accessible label via FormControlLabel', async ({ page }) => {
     await setupLogViewerA11y(page)
     await page.goto(`/agents/sessions/${LOG_SESSION_ID}`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByText('Execution Log')).toBeVisible({ timeout: 10000 })
 
@@ -153,7 +153,7 @@ test.describe('Accessibility — Log Viewer Controls', () => {
   test('Collapsible working steps section has aria-expanded attribute', async ({ page }) => {
     await setupLogViewerA11y(page)
     await page.goto(`/agents/sessions/${LOG_SESSION_ID}`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByText('Agent Working Steps')).toBeVisible({ timeout: 10000 })
 
@@ -166,7 +166,7 @@ test.describe('Accessibility — Log Viewer Controls', () => {
   test('Collapsible section is keyboard-navigable with Tab', async ({ page }) => {
     await setupLogViewerA11y(page)
     await page.goto(`/agents/sessions/${LOG_SESSION_ID}`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByText('Agent Working Steps')).toBeVisible({ timeout: 10000 })
 
@@ -182,7 +182,7 @@ test.describe('Accessibility — Log Viewer Controls', () => {
   test('Collapsible section responds to Enter key', async ({ page }) => {
     await setupLogViewerA11y(page)
     await page.goto(`/agents/sessions/${LOG_SESSION_ID}`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByText('Agent Working Steps')).toBeVisible({ timeout: 10000 })
 
@@ -197,7 +197,7 @@ test.describe('Accessibility — Log Viewer Controls', () => {
   test('Collapsible section responds to Space key', async ({ page }) => {
     await setupLogViewerA11y(page)
     await page.goto(`/agents/sessions/${LOG_SESSION_ID}`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByText('Agent Working Steps')).toBeVisible({ timeout: 10000 })
 
@@ -212,7 +212,7 @@ test.describe('Accessibility — Log Viewer Controls', () => {
   test('Raw log block has ARIA label when visible', async ({ page }) => {
     await setupLogViewerA11y(page)
     await page.goto(`/agents/sessions/${LOG_SESSION_ID}`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByText('Execution Log')).toBeVisible({ timeout: 10000 })
 
@@ -227,7 +227,7 @@ test.describe('Accessibility — Log Viewer Controls', () => {
   test('Copy button has ARIA label when in raw mode', async ({ page }) => {
     await setupLogViewerA11y(page)
     await page.goto(`/agents/sessions/${LOG_SESSION_ID}`)
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByText('Execution Log')).toBeVisible({ timeout: 10000 })
 

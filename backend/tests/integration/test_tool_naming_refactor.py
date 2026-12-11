@@ -117,11 +117,19 @@ class TestNoAutoInjection:
         from app.services.agents.builtin_skills import (
             get_inherent_tool_names_for,
         )
+        from app.services.agents.system_tool_registry import (
+            SKILL_DISPATCHER_TOOL_NAMES,
+        )
 
         inherent_names = get_inherent_tool_names_for(optimization_enabled=False)
+        # ``load_skill`` is the always-bound lazy skill dispatcher (Phase 9),
+        # so it is expected even for an empty role. Nothing else may be
+        # auto-injected.
         auto_injected = [
             t for t in context.allowed_tools
-            if is_system_tool(t) and t.split("____")[-1] not in inherent_names
+            if is_system_tool(t)
+            and t.split("____")[-1] not in inherent_names
+            and t.split("____")[-1] not in SKILL_DISPATCHER_TOOL_NAMES
         ]
         assert auto_injected == [], (
             f"System tools were auto-injected into allowed_tools: {auto_injected}"

@@ -260,12 +260,17 @@ class TestTenantLifecycleCRUD:
             "license", "usage",
         }
         # The Phase 10 usage aggregate carries counts/limits, not rows.
+        # Keys mirror ``TenantUsageRead`` (app/schemas/tenant_quota.py) /
+        # ``TenantQuotaService.get_usage`` — the fourth quota dimension
+        # (built-in agent identities) was added with the built-in identity
+        # feature: a limit and a usage count, still no business rows.
         usage = body.get("usage")
         if usage is not None:
             assert set(usage.keys()) <= {
                 "tier", "max_users", "max_agent_types",
-                "monthly_agent_executions", "users", "agent_types",
-                "executions_this_month",
+                "monthly_agent_executions", "max_builtin_agent_identities",
+                "users", "agent_types", "executions_this_month",
+                "builtin_agent_identities",
             }
 
     async def test_suspend_resume_cycle(self, client):

@@ -102,6 +102,23 @@
 - Control Center returns effective guardrail fields and policy snapshot details through internal APIs
 - Runtime terminal guardrail outcomes are persisted via status/log APIs without schema drift or metadata loss
 
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the inventory above.
+
+| WHEN | THEN |
+|---|---|
+| Control Center starts with no existing certificate authority | A root CA is created once and later startups reuse it instead of regenerating |
+| Another service presents a valid certificate | Its signature, expiry and revocation state are checked and the outcome is recorded |
+| A service presents an expired or revoked certificate | The call is refused with the specific reason and the certificate record stays unchanged |
+| Control Center resolves a tool call for an authenticated agent certificate | Exactly the tools granted to its role are allowed and unauthorized tools are refused before execution |
+| A caller asks Control Center for agent metadata | Metadata for the certificate's agent type is returned with no token material present |
+| A caller targets an internal endpoint outside its caller-class allowlist | The call is denied before the handler runs and a structured deny event is recorded |
+| An agent identity's access token is close to expiry | A fresh token is obtained before it is handed out, so tool calls do not fail mid-run |
+| The token provider stays unreachable through the retry window | Refresh is marked failed and callers receive an actionable service-unavailable response |
+| A runtime reports a guardrail stop while updating a session | The stop reason is persisted separately from functional failures and surfaces intact |
+| A user terminates a running agent | The terminate request is permission-checked and cascade-cancelled to the agent's active delegated children |
+
 ## Edge Cases
 - Serial number collision: database unique constraint prevents duplicate serial numbers; tested with bulk issuance
 - Token refresh during tool execution: Control Center refreshes proactively (within 5-minute window) before returning token; prevents mid-execution expiry

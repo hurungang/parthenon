@@ -154,7 +154,7 @@
 
 ### Model Configurations — Expanded Dispatch Surface
 
-These scenarios cover the engine-level dispatch path exercised by the LangChain observe-reason-act agent loop. See `docs/changes/expand-model-config-providers/prd.md` AC-16 through AC-19 for the runtime dispatch acceptance criteria, and `agent-runtime-test-plan.md` for the per-provider CRUD and unit-level dispatch coverage. The dispatcher resolves a `ModelConfig` from the extended 12-provider registry (`PROVIDER_REGISTRY`) and routes calls to the correct vendor endpoint.
+These scenarios cover the engine-level dispatch path exercised by the LangChain observe-reason-act agent loop. See `agent-runtime-test-plan.md` for the runtime dispatch acceptance criteria, per-provider CRUD and unit-level dispatch coverage. The dispatcher resolves a `ModelConfig` from the extended 12-provider registry (`PROVIDER_REGISTRY`) and routes calls to the correct vendor endpoint.
 
 **Per-provider engine dispatch — Gemini (`gemini`):**
 - WHEN the LangChain agent loop invokes an LLM call against a model id bound to a Gemini `ModelConfig`, THEN the dispatcher selects the Gemini native REST caller (`_call_gemini`), attaches the decrypted Gemini API key as the vendor-specific credential header, and returns the parsed response; the agent loop receives the completion text, tool calls, and usage in the normalised Parthenon envelope.

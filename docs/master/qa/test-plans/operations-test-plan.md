@@ -3,14 +3,14 @@
 ## What to Test
 - **Scheduling**: Cron trigger accuracy, job execution recording, missed-fire handling; permission enforcement (`scheduling:read`, `scheduling:create`)
 - **Conversation Store**: Persistence of all turn types, queryability, ordering; permission enforcement (`conversation:read`)
-- **Result Repository**: `system____save_result` tool invocation (explicit only — runtime does not auto-save), storage, retrieval, permission scoping; permission enforcement (`result:read`). Negative test: agent completes without calling `save_result` → no result record created.
+- **Result Repository**: read-only browsing and retrieval of final results, which arrive through the completion envelope (agents invoke no save step); permission scoping (`result:read`). Negative coverage: `save_result` is absent from the bound tool context and a run that saves nothing intermediate still yields exactly one final result.
 - **Notification System**: Full channel CRUD and delivery for all four channel types (SMTP, EMAIL_API, WEBHOOK, MESSENGER); recipient group CRUD and channel assignment; agent `system____send_notification` tool call flow; delivery log (`NotificationLog`) creation and query; partial failure handling (one channel fails, remaining channels still attempted); permission enforcement (`RT_NOTIFICATION`)
 - **Observability**: OTEL trace emission, span correlation, metric export, log correlation fields
 
 ## Critical Scenarios
 
-- **WHEN** a schedule's cron time arrives, **THEN** the scheduled SOP executes and a job record is created.
-- **WHEN** an agent explicitly calls `system____save_result`, **THEN** a result record is persisted; **WHEN** the agent completes without calling it, **THEN** no result record is created.
+- **WHEN** a schedule's cron time arrives, **THEN** the scheduled agent run is dispatched and a job record is created.
+- **WHEN** an agent run completes, **THEN** exactly one final result is readable from the Result Repository regardless of how many intermediate `save_data` calls it made; **WHEN** any run's bound tool context is inspected, **THEN** `save_result` is absent and `save_data` is present.
 - **WHEN** an agent triggers `system____send_notification` with a group slug, **THEN** a `NotificationLog` entry is created per assigned channel with per-channel delivery status.
 - **WHEN** one notification channel fails, **THEN** delivery continues to the remaining channels.
 - **WHEN** notification `source_type` is tool-triggered, **THEN** it is recorded as `AGENT`; **WHEN** UI-triggered, **THEN** `MANUAL`.
@@ -24,7 +24,7 @@
 
 ## Edge Cases
 - Missed cron fire
-- Agent calls `save_result` with oversized payload
+- Oversized payload submitted to `save_data` → structured error returned to the agent; no partial record persisted
 - Channel credential expiry
 - Dropped OTEL spans
 - Permission revoked between schedule create and next execution

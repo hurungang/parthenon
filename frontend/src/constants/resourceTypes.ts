@@ -22,6 +22,7 @@ export const RESOURCE_TYPE_MANIFEST = {
   "agent::data": { actions: ["read"] },
   "agent::outputs": { actions: ["read"] },
   "agent::scripts": { actions: ["read", "manage"] },
+  "agent::clients": { actions: ["read", "manage"] },
   "integration::mcp_hub": { actions: ["create", "read", "update", "delete", "execute", "manage"] },
   "integration::notifications": { actions: ["read", "manage"] },
   "integration::control_center": { actions: ["read", "manage"] },
@@ -35,6 +36,7 @@ export const RESOURCE_TYPE_MANIFEST = {
   "platform::audit": { actions: ["read"] },
   "tenant::settings": { actions: ["read", "manage"] },
   "tenant::members": { actions: ["create", "read", "update", "delete", "manage"] },
+  "tenant::identity_providers": { actions: ["read", "manage"] },
 } as const
 
 export type ResourceType = keyof typeof RESOURCE_TYPE_MANIFEST
@@ -67,6 +69,7 @@ export const MODULE_GROUPS: Record<string, ModuleGroup> = {
       "agent::data",
       "agent::outputs",
       "agent::scripts",
+      "agent::clients",
     ],
   },
   integrations: {
@@ -100,6 +103,7 @@ export const MODULE_GROUPS: Record<string, ModuleGroup> = {
     submodules: [
       "tenant::settings",
       "tenant::members",
+      "tenant::identity_providers",
     ],
   },
 }

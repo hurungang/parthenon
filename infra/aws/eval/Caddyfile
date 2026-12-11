@@ -1,0 +1,15 @@
+# Evaluation edge. Caddy terminates TLS with automatic Let's Encrypt
+# certificates for both hostnames (DNS is served by Route 53).
+
+{$HOSTNAME} {
+	encode gzip
+	reverse_proxy nginx:80 {
+		# Keep streaming and WebSocket traffic unbuffered.
+		flush_interval -1
+	}
+}
+
+{$AUTH_HOSTNAME} {
+	encode gzip
+	reverse_proxy keycloak:8080
+}

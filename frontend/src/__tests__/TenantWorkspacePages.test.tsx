@@ -180,7 +180,10 @@ describe('TenantSettingsPage — Phase 10 alias & usage', () => {
       'tenant.settings.name',
     ) as HTMLInputElement
     expect(nameField.disabled).toBe(false)
-    expect(screen.getByText('tenant.settings.nameRootHint')).toBeDefined()
+    // The long hint is available behind the page's `?` help control.
+    fireEvent.click(screen.getByTestId('tenant-settings-help'))
+    const help = await screen.findByTestId('tenant-settings-help-content')
+    expect(help.textContent).toContain('tenant.settings.nameRootHint')
   })
 
   it('disables alias editing for a NON-root admin with a locked note', async () => {
@@ -190,8 +193,10 @@ describe('TenantSettingsPage — Phase 10 alias & usage', () => {
       'tenant.settings.name',
     ) as HTMLInputElement
     expect(nameField.disabled).toBe(true)
-    expect(screen.getByText('tenant.settings.nameRootOnly')).toBeDefined()
-    expect(screen.getByText('tenant.settings.aliasLockedNote')).toBeDefined()
+    fireEvent.click(screen.getByTestId('tenant-settings-help'))
+    const help = await screen.findByTestId('tenant-settings-help-content')
+    expect(help.textContent).toContain('tenant.settings.nameRootOnly')
+    expect(help.textContent).toContain('tenant.settings.aliasLockedNote')
   })
 
   it('shows the tenant address as an immutable read-only field', async () => {
@@ -201,7 +206,9 @@ describe('TenantSettingsPage — Phase 10 alias & usage', () => {
     ) as HTMLInputElement
     expect(slugField.disabled).toBe(true)
     expect(slugField.value).toBe('/acme')
-    expect(screen.getByText('tenant.settings.addressImmutable')).toBeDefined()
+    fireEvent.click(screen.getByTestId('tenant-settings-help'))
+    const help = await screen.findByTestId('tenant-settings-help-content')
+    expect(help.textContent).toContain('tenant.settings.addressImmutable')
   })
 
   it('saves the alias via the API and refreshes the settings query', async () => {

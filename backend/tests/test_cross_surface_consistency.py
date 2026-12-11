@@ -319,16 +319,18 @@ async def scenarios(test_engine):
         output_data=json_envelope,
         result_type=AgentOutputType.json,
         validation_status=AgentResultValidationStatus.not_applicable,
-        repo_content_type=RESULT_CONTENT_TYPES["json"],
+        # Legacy ``json`` reads as ``text`` — its rendered content is stored
+        # as text/plain (one content type per declared result type).
+        repo_content_type=RESULT_CONTENT_TYPES["text"],
         repo_payload={"summary": {"count": 3}},
     )
     seeded["json"] = {
         "job": job,
         "expect": {
             "status": "completed",
-            "result_type": "json",
+            "result_type": "text",
             "validation_status": "not_applicable",
-            "content_type": "application/json",
+            "content_type": "text/plain",
             "payload": {"summary": {"count": 3}},
             "repo": True,
         },
@@ -348,16 +350,17 @@ async def scenarios(test_engine):
         output_data=md_envelope,
         result_type=AgentOutputType.markdown,
         validation_status=AgentResultValidationStatus.not_applicable,
-        repo_content_type=RESULT_CONTENT_TYPES["markdown"],
+        # Legacy ``markdown`` reads as ``text`` — stored as text/plain.
+        repo_content_type=RESULT_CONTENT_TYPES["text"],
         repo_payload={"result": "# Delegated report\nDone."},
     )
     seeded["markdown_delegated"] = {
         "job": job,
         "expect": {
             "status": "completed",
-            "result_type": "markdown",
+            "result_type": "text",
             "validation_status": "not_applicable",
-            "content_type": "text/markdown",
+            "content_type": "text/plain",
             "payload": "# Delegated report\nDone.",
             "repo": True,
         },
@@ -406,7 +409,9 @@ async def scenarios(test_engine):
         "job": job,
         "expect": {
             "status": "failed",
-            "result_type": "markdown",
+            # Legacy ``markdown`` reads as ``text``; a failure carries no
+            # business payload.
+            "result_type": "text",
             "validation_status": "not_applicable",
             "content_type": None,
             "payload": None,

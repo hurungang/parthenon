@@ -145,16 +145,24 @@ describe('SystemConfigPage — optimizer model', () => {
     expect(within(section).getByTestId('optimizer-model-scope').textContent).toBe(
       'systemConfig.optimizerScope',
     )
+    // The long explanation is behind `?` — the section stays scannable.
+    expect(section.textContent).not.toContain('systemConfig.optimizerHint')
+
+    fireEvent.click(within(section).getByTestId('optimizer-model-help'))
+    const help = await screen.findByTestId('optimizer-model-help-content')
+
     // It powers the optimization conversation — separate from runtime models.
-    expect(section.textContent).toContain('systemConfig.optimizerHint')
-    expect(section.textContent).toContain('systemConfig.optimizerUsesTitle')
-    expect(section.textContent).toContain('systemConfig.optimizerUseConversation')
+    expect(help.textContent).toContain('systemConfig.optimizerHint')
+    expect(help.textContent).toContain('systemConfig.optimizerUsesTitle')
+    expect(help.textContent).toContain('systemConfig.optimizerUseConversation')
     // Unset inherits the plan authoring model — one editor, no second setting.
-    expect(section.textContent).toContain('systemConfig.optimizerUseInherit')
+    expect(help.textContent).toContain('systemConfig.optimizerUseInherit')
     // Changing it affects this workspace only.
-    expect(section.textContent).toContain('systemConfig.optimizerUseScope')
+    expect(help.textContent).toContain('systemConfig.optimizerUseScope')
+    // Catalogue-only options.
+    expect(help.textContent).toContain('systemConfig.optimizerCatalogueHint')
     // Safety behaviour is explicitly unchanged by this choice.
-    expect(within(section).getByTestId('optimizer-model-unchanged').textContent).toBe(
+    expect(within(help).getByTestId('optimizer-model-unchanged').textContent).toBe(
       'systemConfig.optimizerUnchanged',
     )
   })
@@ -177,6 +185,7 @@ describe('SystemConfigPage — optimizer model', () => {
   it('states that no model is ever substituted when the choice is unusable', async () => {
     render(<SystemConfigPage />, { wrapper })
 
+    fireEvent.click(await screen.findByTestId('optimizer-model-help'))
     const note = await screen.findByTestId('optimizer-model-no-substitution')
     expect(note.textContent).toBe('systemConfig.optimizerNoSubstitution')
   })

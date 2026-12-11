@@ -1,0 +1,385 @@
+name: Deploy Production
+
+# Workflow 2 of 2.
+#
+# Starts only after the Integration workflow completes successfully for a
+# commit on main. There is no other trigger path into production except a
+# manual re-run, which exists for rollback and re-deploy of an already
+# published commit.
+#
+# Requires (repository variables, Settings → Variables):
+#   AWS_ROLE_ARN                 IAM role assumable by GitHub OIDC for this repo
+#   AWS_REGION                   e.g. us-east-1
+#   ECS_CLUSTER                  ECS cluster name
+#   ECR_BACKEND_REPOSITORY       full repo URI (optional; defaults to parthenon/backend)
+#   ECR_FRONTEND_REPOSITORY      full repo URI (optional; defaults to parthenon/frontend)
+#   ECS_SERVICE_CONTROL_CENTER   default: control-center
+#   ECS_SERVICE_AGENT_RUNTIME    default: agent-runtime
+#   ECS_SERVICE_COMMUNICATION_HUB default: communication-hub
+#   ECS_SERVICE_FRONTEND         default: frontend
+#   ECS_CONTAINER_<NAME>         container name inside the task definition
+#                                (defaults to the service name; set when your
+#                                task definitions name the container differently)
+#   PUBLIC_BASE_URL              e.g. https://parthenon.example.com (enables the
+#                                post-deploy smoke gate; when unset the smoke
+#                                job is skipped and says so in the summary)
+#
+# No long-lived AWS keys are used. The role is assumed through OIDC and the
+# credentials are short-lived. Protect the `production` environment in
+# Settings → Environments to require reviewers before any mutation runs.
+
+on:
+  workflow_run:
+    workflows: ["Integration"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Commit SHA (or existing image tag) to deploy — use for rollback"
+        required: true
+        type: string
+      skip_migration:
+        description: "Skip the schema migration task (rollback of an already-migrated release)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+  deployments: write
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+  ECS_SERVICE_CONTROL_CENTER: ${{ vars.ECS_SERVICE_CONTROL_CENTER || 'control-center' }}
+  ECS_SERVICE_AGENT_RUNTIME: ${{ vars.ECS_SERVICE_AGENT_RUNTIME || 'agent-runtime' }}
+  ECS_SERVICE_COMMUNICATION_HUB: ${{ vars.ECS_SERVICE_COMMUNICATION_HUB || 'communication-hub' }}
+  ECS_SERVICE_FRONTEND: ${{ vars.ECS_SERVICE_FRONTEND || 'frontend' }}
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      backend_image: ${{ steps.resolve.outputs.backend_image }}
+      frontend_image: ${{ steps.resolve.outputs.frontend_image }}
+    steps:
+      - name: Validate required configuration
+        env:
+          AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "${AWS_ROLE_ARN:-}" ] || missing="$missing AWS_ROLE_ARN"
+          [ -n "${ECS_CLUSTER:-}" ] || missing="$missing ECS_CLUSTER"
+          if [ -n "$missing" ]; then
+            echo "::error::Deployment is not configured. Missing repository variable(s):$missing"
+            echo "Set them under Settings → Variables, then re-run." >&2
+            exit 1
+          fi
+          if [ -z "${PUBLIC_BASE_URL:-}" ]; then
+            echo "::warning::PUBLIC_BASE_URL is not set; the post-deploy smoke gate will be skipped."
+          fi
+
+      - name: Download image manifest from Integration run
+        id: download
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: image-digests
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/integration
+
+      - name: Resolve target commit and image references
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_TAG: ${{ inputs.image_tag }}
+          BACKEND_REPO: ${{ vars.ECR_BACKEND_REPOSITORY }}
+          FRONTEND_REPO: ${{ vars.ECR_FRONTEND_REPOSITORY }}
+          MANIFEST: ${{ runner.temp }}/integration/image-digests.json
+        run: |
+          set -euo pipefail
+
+          sha=""
+          backend_image=""
+          frontend_image=""
+
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            sha="$RUN_SHA"
+            if [ ! -f "$MANIFEST" ]; then
+              echo "::error::Integration produced no image-digests artifact. Was image publication skipped (AWS_ROLE_ARN unset at merge time)?"
+              exit 1
+            fi
+            cat "$MANIFEST"
+            manifest_sha="$(jq -r '.sha' "$MANIFEST")"
+            if [ "$manifest_sha" != "$sha" ]; then
+              echo "::error::Manifest commit $manifest_sha does not match triggering commit $sha"
+              exit 1
+            fi
+            backend_image="$(jq -r '.backend' "$MANIFEST")"
+            frontend_image="$(jq -r '.frontend' "$MANIFEST")"
+          else
+            sha="$INPUT_TAG"
+          fi
+
+          if [ -z "${backend_image:-}" ]; then
+            if [ -z "${BACKEND_REPO:-}" ] || [ -z "${FRONTEND_REPO:-}" ]; then
+              echo "::error::A manual deploy needs ECR_BACKEND_REPOSITORY and ECR_FRONTEND_REPOSITORY set as repository variables."
+              exit 1
+            fi
+            backend_image="${BACKEND_REPO}:${sha}"
+            frontend_image="${FRONTEND_REPO}:${sha}"
+          fi
+
+          case "$sha" in
+            *[!a-f0-9]*|"") echo "::error::Unusable image tag '$sha' (expected a commit SHA)"; exit 1 ;;
+          esac
+
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "backend_image=$backend_image" >> "$GITHUB_OUTPUT"
+          echo "frontend_image=$frontend_image" >> "$GITHUB_OUTPUT"
+          echo "Deploying $sha" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- backend: \`$backend_image\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- frontend: \`$frontend_image\`" >> "$GITHUB_STEP_SUMMARY"
+
+  migrate:
+    name: Apply Schema Migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [preflight]
+    # The `production` environment is the approval gate: no AWS mutation runs
+    # until a required reviewer approves. Configure it in repository settings.
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_BASE_URL }}
+    if: >-
+      needs.preflight.result == 'success' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.skip_migration)
+    steps:
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: deploy-migrate-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run alembic upgrade head as a one-off task
+        env:
+          CC_SERVICE: ${{ env.ECS_SERVICE_CONTROL_CENTER }}
+          CC_CONTAINER: ${{ vars.ECS_CONTAINER_CONTROL_CENTER }}
+        run: |
+          set -euo pipefail
+          container="${CC_CONTAINER:-$CC_SERVICE}"
+
+          service_json="$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$CC_SERVICE")"
+          td_arn="$(echo "$service_json" | jq -r '.services[0].taskDefinition // empty')"
+          launch_type="$(echo "$service_json" | jq -r '.services[0].launchType // empty')"
+          net_cfg="$(echo "$service_json" | jq -c '.services[0].networkConfiguration.awsvpcConfiguration // empty')"
+
+          if [ -z "$td_arn" ]; then
+            echo "::error::Service '$CC_SERVICE' not found in cluster '$ECS_CLUSTER'"
+            exit 1
+          fi
+          if [ "$launch_type" != "FARGATE" ]; then
+            echo "::error::Expected a FARGATE service; '$CC_SERVICE' reports launchType='$launch_type'"
+            exit 1
+          fi
+          if [ -z "$net_cfg" ] || [ "$net_cfg" = "null" ]; then
+            echo "::error::Service '$CC_SERVICE' has no awsvpc network configuration to reuse"
+            exit 1
+          fi
+
+          overrides="$(jq -n --arg c "$container" \
+            '{containerOverrides: [{name: $c, command: ["sh", "-c", "python -m alembic upgrade head"]}]}')"
+
+          task_arn="$(aws ecs run-task \
+            --cluster "$ECS_CLUSTER" \
+            --task-definition "$td_arn" \
+            --launch-type FARGATE \
+            --network-configuration "$net_cfg" \
+            --overrides "$overrides" \
+            --started-by "gh-${GITHUB_RUN_ID}-migrate" \
+            --query 'tasks[0].taskArn' --output text)"
+
+          if [ -z "$task_arn" ] || [ "$task_arn" = "None" ]; then
+            echo "::error::run-task did not return a task ARN"
+            exit 1
+          fi
+          echo "Migration task: $task_arn"
+
+          aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$task_arn"
+
+          result="$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$task_arn")"
+          echo "$result" | jq '.tasks[0] | {stopCode, stoppedReason, containers: [.containers[] | {name, exitCode, reason}]}'
+
+          if ! echo "$result" | jq -e '(.tasks | length) == 1 and ([.tasks[0].containers[] | select((.exitCode // 1) != 0)] | length) == 0' >/dev/null; then
+            echo "::error::Migration task failed; aborting before any service update. The previous revision keeps serving."
+            exit 1
+          fi
+          echo "Migrations applied successfully."
+
+  rollout:
+    name: Roll Services
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [preflight, migrate]
+    if: >-
+      always() &&
+      needs.preflight.result == 'success' &&
+      (needs.migrate.result == 'success' || needs.migrate.result == 'skipped')
+    steps:
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: deploy-rollout-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Roll services in dependency order
+        env:
+          BACKEND_IMAGE: ${{ needs.preflight.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ needs.preflight.outputs.frontend_image }}
+          CC_CONTAINER: ${{ vars.ECS_CONTAINER_CONTROL_CENTER }}
+          AR_CONTAINER: ${{ vars.ECS_CONTAINER_AGENT_RUNTIME }}
+          CH_CONTAINER: ${{ vars.ECS_CONTAINER_COMMUNICATION_HUB }}
+          FE_CONTAINER: ${{ vars.ECS_CONTAINER_FRONTEND }}
+        run: |
+          set -euo pipefail
+
+          rollout() {
+            local service="$1" container="$2" image="$3"
+            echo "::group::Rolling $service → $image"
+            local current_td td_file new_arn
+            current_td="$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$service" \
+              --query 'services[0].taskDefinition' --output text)"
+            if [ -z "$current_td" ] || [ "$current_td" = "None" ]; then
+              echo "::error::Service '$service' not found in cluster '$ECS_CLUSTER'"
+              exit 1
+            fi
+
+            td_file="$RUNNER_TEMP/td-${service}.json"
+            aws ecs describe-task-definition --task-definition "$current_td" \
+              --query 'taskDefinition' --output json \
+              | jq --arg c "$container" --arg i "$image" '
+                  .containerDefinitions |= map(if .name == $c then .image = $i else . end)
+                  | del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                        .compatibilities, .registeredAt, .registeredBy, .deregisteredAt)
+                ' > "$td_file"
+
+            if ! jq -e --arg c "$container" --arg i "$image" \
+                '[.containerDefinitions[] | select(.name == $c and .image == $i)] | length > 0' \
+                "$td_file" >/dev/null; then
+              echo "::error::Container '$container' not found in the task definition for '$service'."
+              echo "Set the matching ECS_CONTAINER_* repository variable to the real container name."
+              exit 1
+            fi
+
+            new_arn="$(aws ecs register-task-definition --cli-input-json "file://$td_file" \
+              --query 'taskDefinition.taskDefinitionArn' --output text)"
+            aws ecs update-service --cluster "$ECS_CLUSTER" --service "$service" \
+              --task-definition "$new_arn" --query 'service.serviceName' --output text
+            aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$service"
+
+            # A stable service is not automatically a successful deployment:
+            # with the deployment circuit breaker, a failed revision rolls
+            # back and the service becomes stable again on the OLD revision.
+            # Confirm the live revision is the one we just registered.
+            live_td="$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$service" \
+              --query 'services[0].taskDefinition' --output text)"
+            if [ "$live_td" != "$new_arn" ]; then
+              echo "::error::$service did not keep the new revision (live=$live_td expected=$new_arn). The circuit breaker likely rolled it back; later services were not updated."
+              exit 1
+            fi
+            echo "$service is stable on $new_arn"
+            echo "::endgroup::"
+          }
+
+          # Control Center first: Agent Runtime and Communication Hub bootstrap
+          # their certificates from it and must not roll ahead of a healthy CC.
+          rollout "$ECS_SERVICE_CONTROL_CENTER" \
+            "${CC_CONTAINER:-$ECS_SERVICE_CONTROL_CENTER}" "$BACKEND_IMAGE"
+          rollout "$ECS_SERVICE_AGENT_RUNTIME" \
+            "${AR_CONTAINER:-$ECS_SERVICE_AGENT_RUNTIME}" "$BACKEND_IMAGE"
+          rollout "$ECS_SERVICE_COMMUNICATION_HUB" \
+            "${CH_CONTAINER:-$ECS_SERVICE_COMMUNICATION_HUB}" "$BACKEND_IMAGE"
+          rollout "$ECS_SERVICE_FRONTEND" \
+            "${FE_CONTAINER:-$ECS_SERVICE_FRONTEND}" "$FRONTEND_IMAGE"
+
+      - name: Record live version
+        env:
+          SHA: ${{ needs.preflight.outputs.sha }}
+        run: |
+          {
+            echo ""
+            echo "### Deployed"
+            echo ""
+            echo "- commit: \`$SHA\`"
+            echo "- cluster: \`$ECS_CLUSTER\`"
+            echo "- migration: ${{ needs.migrate.result }}"
+            echo ""
+            echo "Rollback: run this workflow manually for the previous release's commit SHA with \`skip_migration: true\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  smoke:
+    name: Post-deploy Smoke Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [preflight, rollout]
+    if: >-
+      needs.preflight.result == 'success' &&
+      needs.rollout.result == 'success' &&
+      vars.PUBLIC_BASE_URL != ''
+    steps:
+      - name: Probe the public edge
+        env:
+          BASE: ${{ vars.PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
+          base="${BASE%/}"
+
+          echo "## Smoke checks against $base" >> "$GITHUB_STEP_SUMMARY"
+
+          health="$(curl -fsS --max-time 20 "$base/health")"
+          echo "$health" | jq -e . >/dev/null
+          echo "$health" | jq -e '.status == "ok" or .status == "healthy"' >/dev/null \
+            || { echo "::error::/health did not report a healthy status: $health"; exit 1; }
+          echo "- /health: ok" >> "$GITHUB_STEP_SUMMARY"
+
+          root_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$base/")"
+          [ "$root_code" = "200" ] || { echo "::error::SPA root returned $root_code"; exit 1; }
+          echo "- /: 200" >> "$GITHUB_STEP_SUMMARY"
+
+          deep_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$base/agents")"
+          case "$deep_code" in
+            200|301|302|307|308) ;;
+            *) echo "::error::SPA deep link /agents returned $deep_code (expected the SPA fallback)"; exit 1 ;;
+          esac
+          echo "- SPA deep link /agents: $deep_code" >> "$GITHUB_STEP_SUMMARY"
+
+          ws_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 --http1.1 \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+            -H 'Sec-WebSocket-Version: 13' \
+            -H "Sec-WebSocket-Key: $(openssl rand -base64 16)" \
+            "$base/ws")"
+          case "$ws_code" in
+            101|400|401|403|426) ;;
+            *) echo "::error::WebSocket path /ws returned $ws_code (expected an upgrade or auth rejection, not a routing error)"; exit 1 ;;
+          esac
+          echo "- WebSocket /ws: $ws_code" >> "$GITHUB_STEP_SUMMARY"

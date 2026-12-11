@@ -39,7 +39,13 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 os.environ.setdefault("ENVIRONMENT", "test")
 
 from app.db.models.platform_setting import PlatformSetting  # noqa: E402
-from app.db.models.platform_user import PlatformUser  # noqa: E402
+from app.db.models.email_verification_request import EmailVerificationRequest  # noqa: E402
+from app.db.models.platform_email_delivery import PlatformEmailDelivery  # noqa: E402
+from app.db.models.platform_email_integration import (  # noqa: E402
+    PlatformEmailIntegration,
+    PlatformEmailIntegrationProperty,
+)
+from app.db.models.platform_user import EmailStatus, PlatformUser  # noqa: E402
 from app.db.models.tenant import Tenant  # noqa: E402
 from app.db.models.tenant_audit_event import (  # noqa: E402
     TenantAuditEvent,
@@ -49,6 +55,11 @@ from app.db.models.tenant_membership import TenantUserMembership  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.services.tenancy import tenant_registration_service as reg_module  # noqa: E402
+from app.services.email import platform_mail_dispatcher as dispatcher_module  # noqa: E402
+from app.services.email.platform_email_integration_service import (  # noqa: E402
+    PlatformEmailIntegrationService,
+)
+from app.services.notifications.providers.base import ChannelDeliveryResult  # noqa: E402
 from app.services.tenancy.platform_account_auth_service import (  # noqa: E402
     validate_platform_account_token,
 )
@@ -66,6 +77,20 @@ def _fresh_suffix():
     """Rotate the unique suffix per test (the engine is shared)."""
     _TS_HOLDER["v"] = uuid.uuid4().hex[:8]
     yield
+
+
+@pytest.fixture(autouse=True)
+def _stub_platform_email_provider(monkeypatch):
+    """Never let a registration attempt reach a real provider."""
+
+    class _Provider:
+        async def send(self, recipients, subject, body, properties):  # noqa: ANN001
+            return ChannelDeliveryResult(success=True)
+
+    monkeypatch.setattr(
+        dispatcher_module, "select_platform_email_provider", lambda _f: _Provider()
+    )
+    return _Provider
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -91,6 +116,10 @@ async def _fresh_state(test_engine):
                 PlatformSetting.key == "multi_tenancy_enabled"
             )
         )
+        await db.execute(PlatformEmailDelivery.__table__.delete())
+        await db.execute(EmailVerificationRequest.__table__.delete())
+        await db.execute(PlatformEmailIntegrationProperty.__table__.delete())
+        await db.execute(PlatformEmailIntegration.__table__.delete())
         await db.commit()
     settings_module._service = None
 
@@ -189,9 +218,43 @@ async def _enable_tenancy(test_engine) -> None:
         else:
             row.value = {"enabled": True}
         await db.commit()
+
+    # Open the email admission gate: registration is refused before any write
+    # unless the platform integration is configured and not failing.
+    async with SessionLocal() as db:
+        await PlatformEmailIntegrationService(db).save_integration(
+            enabled=True,
+            provider_family="smtp",
+            sender_address="platform@test.dev",
+            sender_name="Platform",
+            settings={
+                "smtp_host": "smtp.test.local",
+                "smtp_port": "2525",
+                "smtp_username": "relay",
+                "use_tls": "true",
+            },
+            credential="relay-password",
+        )
+        await db.commit()
     import app.services.tenancy.platform_settings_service as settings_module
 
     settings_module._service = None  # drop the cached read
+
+
+async def _verify_account(test_engine, email: str) -> None:
+    """Flip an account to verified through the real DB (test shortcut)."""
+    from datetime import datetime, timezone
+
+    SessionLocal = async_sessionmaker(
+        bind=test_engine, class_=AsyncSession, expire_on_commit=False
+    )
+    async with SessionLocal() as db:
+        user = (
+            await db.execute(select(PlatformUser).where(PlatformUser.email == email))
+        ).scalar_one()
+        user.email_status = EmailStatus.verified
+        user.email_verified_at = datetime.now(timezone.utc)
+        await db.commit()
 
 
 async def _counts(test_engine) -> tuple[int, int, int]:
@@ -229,7 +292,8 @@ class TestRegistrationHappyPath:
     async def test_registration_creates_account_tenant_root_atomically(
         self, client, test_engine
     ):
-        """CS-26: one action creates account + tenant + root membership."""
+        """CS-26: one action creates account + tenant + root membership, but
+        returns a verification-required result with **no token or session**."""
         await _enable_tenancy(test_engine)
         response = await client.post("/api/v1/auth/register", json=_payload())
         assert response.status_code == 200, response.text
@@ -238,8 +302,14 @@ class TestRegistrationHappyPath:
         assert body["name"] == f"Acme Corp {_ts()}"
         assert body["is_root"] is True
         assert body["your_role"] == "tenant_admin"
-        assert body["access_token"]
         assert body["tenant_id"]
+        # A verification-required result — never an authenticated session.
+        assert "access_token" not in body
+        assert "token_type" not in body
+        assert body["email_status"] == "unverified"
+        assert body["verification_required"] is True
+        assert body["next_step"] == "check_email"
+        assert body["verification"]["outcome"] in ("sent", "unconfirmed", "unavailable")
 
     async def test_registered_account_uses_platform_credential_and_sub(
         self, client, test_engine
@@ -264,6 +334,8 @@ class TestRegistrationHappyPath:
             assert user.sub.startswith("platform_account:")
             assert user.password_credential  # stored (hashed)
             assert user.password_credential.startswith("$2")
+            assert user.email_status is EmailStatus.unverified
+            assert user.email_verified_at is None
 
             membership = (
                 await db.execute(
@@ -300,17 +372,31 @@ class TestRegistrationHappyPath:
         event_types = {e.event_type.value for e in events}
         assert "self_serve_registration" in event_types
 
-    async def test_registration_token_is_platform_account_tenant_bound(
+    async def test_registration_returns_no_token_and_starts_unverified(
         self, client, test_engine
     ):
-        """CS-26: the returned session is a tenant-bound platform JWT."""
+        """CS-26: the response is a verification-required result; no session is
+        minted and the account is unverified until the link is opened."""
         await _enable_tenancy(test_engine)
         response = await client.post("/api/v1/auth/register", json=_payload())
-        token = response.json()["access_token"]
-        payload = validate_platform_account_token(token)
-        assert payload is not None
-        assert payload["tenant"] == f"acme-{_ts()}"
-        assert payload.get("platform_account") is True
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert "access_token" not in body
+        assert "token_type" not in body
+        assert body["email_status"] == "unverified"
+
+        SessionLocal = async_sessionmaker(
+            bind=test_engine, class_=AsyncSession, expire_on_commit=False
+        )
+        async with SessionLocal() as db:
+            user = (
+                await db.execute(
+                    select(PlatformUser).where(
+                        PlatformUser.email == f"owner-{_ts()}@test.dev"
+                    )
+                )
+            ).scalar_one()
+            assert user.email_status is EmailStatus.unverified
 
 
 # ── CS-27: input rules — no partial data ─────────────────────────────────────
@@ -475,12 +561,33 @@ class TestSwitchOffInertness:
 
 
 class TestLoginPassword:
-    async def test_correct_credentials_issue_tenant_bound_token(
+    async def test_correct_credentials_are_blocked_until_email_verified(
         self, client, test_engine
     ):
         await _enable_tenancy(test_engine)
         registered = await client.post("/api/v1/auth/register", json=_payload())
         assert registered.status_code == 200
+
+        response = await client.post(
+            "/api/v1/auth/login-password",
+            json={
+                "email": f"owner-{_ts()}@test.dev",
+                "password": "Sup3rSecret",
+            },
+        )
+        assert response.status_code == 403, response.text
+        body = response.json()
+        assert body["detail"]["code"] == "email_not_verified"
+        assert body["detail"]["resend_available"] is True
+        assert "access_token" not in body
+
+    async def test_verified_credentials_issue_tenant_bound_token(
+        self, client, test_engine
+    ):
+        await _enable_tenancy(test_engine)
+        registered = await client.post("/api/v1/auth/register", json=_payload())
+        assert registered.status_code == 200
+        await _verify_account(test_engine, f"owner-{_ts()}@test.dev")
 
         response = await client.post(
             "/api/v1/auth/login-password",
@@ -531,6 +638,9 @@ class TestLoginPassword:
         registered = await client.post("/api/v1/auth/register", json=_payload())
         assert registered.status_code == 200
         slug = f"acme-{_ts()}"
+        # Verification is orthogonal to tenancy admission: verify first so this
+        # test isolates the tenancy-off workspace denial.
+        await _verify_account(test_engine, f"owner-{_ts()}@test.dev")
 
         # Flip the switch back OFF (the deployment returned to root-default)
         SessionLocal = async_sessionmaker(

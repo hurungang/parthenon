@@ -66,6 +66,35 @@ vi.mock('../hooks/useAgentTypes', () => ({
   useAgentTypes: () => ({ data: mockAgentTypes, isLoading: false, error: null }),
 }))
 
+// Assistant model availability drives the launch button (unconfigured →
+// System Config instead of an unusable chat).
+type MockModelOption = {
+  model_id: string
+  config_id: string
+  config_display_name: string
+  provider_type: string
+}
+let mockAssistantModelConfig: {
+  selected_model_id: string | null
+  options: MockModelOption[]
+} | null = null
+
+vi.mock('../hooks/useAssistantModelConfig', () => ({
+  useAssistantModelConfig: () => ({ data: mockAssistantModelConfig }),
+}))
+
+const CONFIGURED_MODEL = {
+  selected_model_id: 'gpt-4o',
+  options: [
+    {
+      model_id: 'gpt-4o',
+      config_id: 'cfg-1',
+      config_display_name: 'OpenAI Prod',
+      provider_type: 'openai',
+    },
+  ],
+}
+
 function wrapper({ children }: { children: React.ReactNode }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return (
@@ -78,6 +107,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
 describe('Control Center Assistant entry point (AppShell)', () => {
   beforeEach(() => {
     mockAgentTypes = []
+    mockAssistantModelConfig = CONFIGURED_MODEL
     capturedAgentTypeId = null
     capturedAgentTypeName = null
     vi.clearAllMocks()
@@ -114,6 +144,43 @@ describe('Control Center Assistant entry point (AppShell)', () => {
     })
     expect(capturedAgentTypeId).toBe(SYSTEM_ASSISTANT.id)
     expect(capturedAgentTypeName).toBe(SYSTEM_ASSISTANT.name)
+  })
+
+  it('routes to System Config instead of opening chat when no assistant model is configured', async () => {
+    mockAgentTypes = [SYSTEM_ASSISTANT]
+    mockAssistantModelConfig = { selected_model_id: null, options: [] }
+    const { AppShell } = await import('../app/AppShell')
+    render(<AppShell />, { wrapper })
+
+    fireEvent.click(screen.getByLabelText('assistant.launch'))
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith('/system-config')
+    })
+    expect(screen.queryByTestId('assistant-conversation-dialog')).toBeNull()
+  })
+
+  it('closes an open chat window when the model is no longer configured', async () => {
+    mockAgentTypes = [SYSTEM_ASSISTANT]
+    mockAssistantModelConfig = CONFIGURED_MODEL
+    const { AppShell } = await import('../app/AppShell')
+    const view = render(<AppShell />, { wrapper })
+
+    fireEvent.click(screen.getByLabelText('assistant.launch'))
+    await waitFor(() => {
+      expect(screen.getByTestId('assistant-conversation-dialog')).toBeDefined()
+    })
+
+    // The workspace loses its assistant model; the launch entry now routes
+    // away and must not leave the chat window open over System Config.
+    mockAssistantModelConfig = { selected_model_id: null, options: [] }
+    view.rerender(<AppShell />)
+    fireEvent.click(screen.getByLabelText('assistant.launch'))
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith('/system-config')
+    })
+    expect(screen.queryByTestId('assistant-conversation-dialog')).toBeNull()
   })
 })
 

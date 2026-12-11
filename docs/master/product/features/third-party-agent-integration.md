@@ -25,6 +25,7 @@ Third-Party Agent Integration lets a third-party system use a Parthenon agent *a
 - Enforces **per-client rate limits**, rejecting excess requests with a clear rate-limit error
 - Records **all client invocations** (success and failure) in the audit log — including client, agent type, operation, and outcome, but never the credential value
 - Ships **consumer guidance, JavaScript and Python SDKs, and a runnable local example** so integrators can validate the full flow end-to-end
+- Lets administrators create, inspect, adjust (allowed origins, rate limits) and deactivate or reactivate clients conversationally through the [Control Center Assistant](control-center-assistant.md), under the same permission and approval rules; a client secret is never shown in conversation — it is collected only from the secure UI surface
 
 ## Key Concepts
 - **Client**: A tenant-managed grant bound to exactly one agent type, allowing a third party to invoke that type's input interface. Not an identity — no tool access, no impersonation.
@@ -43,6 +44,7 @@ Third-Party Agent Integration lets a third-party system use a Parthenon agent *a
 - A client can be deactivated (immediately unusable) and reactivated, or removed permanently with confirmation
 - Duplicate client names within a tenant are rejected with a clear error
 - Creating a publishable client shows a clear warning about public exposure (soft warning, no hard block)
+- Clients can be created, inspected, adjusted and deactivated/reactivated conversationally at parity with the client forms, with each change previewed and approved first; the client secret is never displayed in the conversation
 
 ### Access Scope & Security
 - A client credential reaches only the agent type's input interface; it cannot list or call tools, reach the MCP hub, or authenticate as an agent identity

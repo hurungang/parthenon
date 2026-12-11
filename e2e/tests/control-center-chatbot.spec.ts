@@ -57,6 +57,37 @@ async function mockAgentTypes(page: import('@playwright/test').Page, types: unkn
   await page.route('**/api/v1/agents/identities', (route) =>
     route.fulfill({ status: 200, body: JSON.stringify([]) })
   )
+  // Default: a usable assistant model exists, so the FAB opens the chat.
+  await mockAssistantModel(page, true)
+  // Assistant session resume is best-effort; keep the launch hermetic (no
+  // real backend) so the dialog renders immediately with a new session.
+  await page.route('**/api/v1/conversations**', (route) =>
+    route.fulfill({ status: 200, body: JSON.stringify([]) })
+  )
+}
+
+/** Assistant model availability gate for the launch button. */
+async function mockAssistantModel(page: import('@playwright/test').Page, configured: boolean) {
+  await page.route('**/api/v1/agents/model-configs/assistant-model', (route) =>
+    route.fulfill({
+      status: 200,
+      body: JSON.stringify(
+        configured
+          ? {
+              selected_model_id: 'gpt-4o',
+              options: [
+                {
+                  model_id: 'gpt-4o',
+                  config_id: 'cfg-1',
+                  config_display_name: 'OpenAI Prod',
+                  provider_type: 'openai',
+                },
+              ],
+            }
+          : { selected_model_id: null, options: [] },
+      ),
+    }),
+  )
 }
 
 test.describe('Control Center Assistant (mocked)', () => {
@@ -87,6 +118,20 @@ test.describe('Control Center Assistant (mocked)', () => {
 
     // The reused ConversationDialog opens (MUI dialog container).
     await expect(page.locator('[class*="MuiDialog-root"]').first()).toBeVisible({ timeout: 5000 })
+  })
+
+  test('FAB routes to System Config and leaves no chat window open when no model is configured', async ({ page }) => {
+    await mockAgentTypes(page, [SYSTEM_ASSISTANT])
+    // A workspace with no usable assistant model: the launch entry must send
+    // the operator to System Config instead of opening an unusable chat.
+    await mockAssistantModel(page, false)
+    await page.goto('/dashboard')
+    await page.waitForLoadState('load')
+
+    await page.getByLabel('Control Center Assistant').click()
+
+    await expect(page).toHaveURL(/\/system-config/)
+    await expect(page.locator('[class*="MuiDialog-root"]')).toHaveCount(0)
   })
 
   test('Agent Types list marks system agent types and disables edit/delete', async ({ page }) => {

@@ -28,6 +28,7 @@ from app.api.v1.internal.bootstrap import InternalBootstrapRouter
 from app.api.v1.internal.certificates import InternalCertificatesRouter
 from app.api.v1.internal.llm_mocking import InternalLLMMockRouter
 from app.api.v1.internal.mcp_proxy import InternalMcpProxyRouter
+from app.api.v1.internal.platform_token import InternalPlatformTokenRouter
 from app.api.v1.internal.skills_dispatch import SkillsDispatchRouter
 from app.api.v1.internal.outputs import InternalOutputsRouter
 from app.api.v1.internal.scripts import InternalScriptsRouter
@@ -76,7 +77,20 @@ from app.api.v1.auth_tenant import TenantAuthRouter  # noqa: E402
 
 router.include_router(TenantAuthRouter)
 
+# Password recovery (public, account-scoped) + authenticated password change
+from app.api.v1.auth_password import AuthPasswordRouter  # noqa: E402
+
+router.include_router(AuthPasswordRouter)
+
+# Email verification: authenticated status + public resend/confirm
+from app.api.v1.auth_verification import AuthVerificationRouter  # noqa: E402
+
+router.include_router(AuthVerificationRouter)
+
 # Platform admin console (tenant metadata, platform settings, security audit)
+from app.api.v1.platform.email_integration import (  # noqa: E402
+    PlatformEmailIntegrationRouter,
+)
 from app.api.v1.platform.settings import PlatformSettingsRouter  # noqa: E402
 from app.api.v1.platform.tenants import (  # noqa: E402
     PlatformLicenseDefaultsRouter,
@@ -85,6 +99,12 @@ from app.api.v1.platform.tenants import (  # noqa: E402
 from app.api.v1.platform.audit import PlatformAuditRouter  # noqa: E402
 from app.api.v1.platform.identity_providers import PlatformIdentityProvidersRouter  # noqa: E402
 
+# ORDERING IS CRITICAL: the email-integration router must be included BEFORE
+# the generic platform settings router.  The latter declares
+# ``GET/PUT /platform/settings/{key}``, which matches any single segment and
+# would otherwise swallow ``/platform/settings/email-integration`` as a setting
+# key (returning a setting 404 instead of the integration view).
+router.include_router(PlatformEmailIntegrationRouter)
 router.include_router(PlatformSettingsRouter)
 router.include_router(PlatformTenantsRouter)
 router.include_router(PlatformLicenseDefaultsRouter)
@@ -117,6 +137,7 @@ router.include_router(CertificatesRouter)
 
 # Internal service-to-service endpoints (should be network-isolated in production)
 router.include_router(InternalAuthRouter)
+router.include_router(InternalPlatformTokenRouter)
 router.include_router(InternalAgentClientRouter)
 router.include_router(InternalAgentClientInvokeRouter)
 router.include_router(InternalBootstrapRouter)

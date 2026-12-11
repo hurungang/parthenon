@@ -73,6 +73,11 @@ Core pages and flows verified to render correctly:
 | Skills & SOPs | e2e/tests/skills-sops.spec.ts |
 | Permissions (Tags, Roles, Groups, Users, Access) | e2e/tests/permissions.spec.ts |
 | Login & Workspace Address | e2e/tests/oidc-login-flows.spec.ts |
+| Workspace sign-in (branded route, chooser, recovery) | e2e/tests/workspace-signin.spec.ts |
+| Platform email operator + visitor journeys | e2e/tests/platform-email.spec.ts |
+| Password reset & signed-in change | e2e/tests/password-reset.spec.ts, e2e/tests/password-change.spec.ts |
+| Platform email & password reset (real backend) | e2e/tests/platform-email.real-backend.spec.ts, e2e/tests/password-reset.real-backend.spec.ts |
+| Control Center Assistant tool coverage (preview/approve/credential boundary) | e2e/tests/control-center-assistant-tool-coverage.spec.ts |
 
 ---
 
@@ -136,3 +141,8 @@ Core pages and flows verified to render correctly:
 | service-segregation-security-audit | Added section 5: Service Segregation Security Audit (UI boundary enforcement and deny-path integration checks) | 2026-05-22 |
 | reorg-navigation-menu | Updated sidebar navigation from "AI Agent" group + "Notifications" submenu to 3-group structure (Agents: 11 children, Integrations: 5 children, System: 3 children) + Dashboard standalone. AppShell test suite expanded from 5 to 34 tests covering the new structure. | 2026-06-04 |
 | improve-role-mcp-session-assignment | Removed `AssignMcpSessionsToRoleDialog.test.tsx` reference (component deleted); inline MCP session assignment tests in `AgentRoleDialog.test.tsx` | 2026-06-20 |
+| platform-email-integration | Added platform email operator/visitor journeys, check-email/verify panels, delivery table and availability states to the smoke table; real-backend email variant | 2026-12 |
+| platform-user-password-reset | Added forgot/reset/change password journeys (mocked + real backend) to the smoke table | 2026-12 |
+| workspace-signin-and-config-clarity | Added the branded `/<workspace>/login`, chooser and recovery journey; help popover covered at component level | 2026-12 |
+| expand-cc-assistant-tool-coverage | Added the assistant tool-coverage journey (preview → approve → credential boundary) to the smoke table | 2026-12 |
+| dashboard-metric-and-skill-tool-help | Skill tool picker names-only + `?` description popover (`SkillEditor.toolHelp.test.tsx`); MCP metric count is backend-only | 2026-12 |

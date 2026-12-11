@@ -70,7 +70,7 @@ The façade preserves the existing accessor and call shape while making scope ma
 | `SecretLocation` | class | Typed record of table, column, model, protection class, and AAD location key | `backend/app/core/secret_registry.py` |
 | `SECRET_LOCATIONS` | constant | Complete registry consumed by audit, backfill, rotation, and the unregistered-secret guard | `backend/app/core/secret_registry.py` |
 | `SecretProtectionClass` | enum | Reversibly envelope-protected or one-way hashed | `backend/app/core/secret_registry.py` |
-| `SecretScopeOwner` | enum | Scope resolution: `tenant`, `platform`, `via_parent` | `backend/app/core/secret_registry.py` |
+| `SecretScopeOwner` | enum | Scope resolution: `tenant`, `platform`, `via_parent`; the `platform` scope carries the platform email integration properties | `backend/app/core/secret_registry.py` |
 | `build_secret_context` | function | Builds the AAD context for a registered `table.column` bound to a scope and record id | `backend/app/core/secret_registry.py` |
 | `EnvelopeCipher` | class | Versioned envelope definition and AAD-bound encrypt/decrypt; the sole crypto primitive | `backend/app/core/secret_envelope.py` |
 | `CiphertextEnvelope` | class | Serialisable envelope: version, scope, key generations, nonce, ciphertext | `backend/app/core/secret_envelope.py` |

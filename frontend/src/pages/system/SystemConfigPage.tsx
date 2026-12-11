@@ -15,9 +15,11 @@ import {
 } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link as RouterLink } from 'react-router-dom'
 import apiClient from '../../api/apiClient'
 import type { AssistantModelConfig, WorkflowGenerationModelConfig } from '../../types'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
+import { HelpPopover } from '../../components/common/HelpPopover'
 import {
   OPTIMIZER_MODEL_INHERIT_VALUE,
   isOptimizerSelectionUnavailable,
@@ -177,31 +179,58 @@ export function SystemConfigPage() {
 
       {/* ── Optimizer Model (optimization-mode conversation) ─────────────── */}
       <Paper sx={{ p: 3, mb: 2 }} data-testid="optimizer-model-section">
-        <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" mb={0.5}>
+        <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" mb={1.5}>
           <Typography variant="h6">{t('systemConfig.optimizerSection')}</Typography>
           <Chip
             size="small"
             label={t('systemConfig.optimizerScope')}
             data-testid="optimizer-model-scope"
           />
-        </Box>
-        <Typography variant="body2" color="text.secondary" mb={1.5}>
-          {t('systemConfig.optimizerHint')}
-        </Typography>
-
-        <Typography variant="body2" fontWeight={600}>
-          {t('systemConfig.optimizerUsesTitle')}
-        </Typography>
-        <Box component="ul" sx={{ mt: 0.5, mb: 1.5, pl: 3 }}>
-          <Typography component="li" variant="body2" color="text.secondary">
-            {t('systemConfig.optimizerUseConversation')}
-          </Typography>
-          <Typography component="li" variant="body2" color="text.secondary">
-            {t('systemConfig.optimizerUseInherit')}
-          </Typography>
-          <Typography component="li" variant="body2" color="text.secondary">
-            {t('systemConfig.optimizerUseScope')}
-          </Typography>
+          <HelpPopover
+            ariaLabel={t('common.help')}
+            title={t('systemConfig.optimizerSection')}
+            testId="optimizer-model-help"
+          >
+            <Typography component="p" variant="body2">
+              {t('systemConfig.optimizerHint')}
+            </Typography>
+            <Typography
+              component="p"
+              variant="body2"
+              fontWeight={600}
+              color="text.primary"
+            >
+              {t('systemConfig.optimizerUsesTitle')}
+            </Typography>
+            <Box component="ul">
+              <Typography component="li" variant="body2">
+                {t('systemConfig.optimizerUseConversation')}
+              </Typography>
+              <Typography component="li" variant="body2">
+                {t('systemConfig.optimizerUseInherit')}
+              </Typography>
+              <Typography component="li" variant="body2">
+                {t('systemConfig.optimizerUseScope')}
+              </Typography>
+            </Box>
+            <Typography component="p" variant="body2">
+              {t('systemConfig.optimizerCatalogueHint')}
+            </Typography>
+            <Typography
+              component="p"
+              variant="body2"
+              data-testid="optimizer-model-no-substitution"
+            >
+              {t('systemConfig.optimizerNoSubstitution')}
+            </Typography>
+            <Typography
+              component="p"
+              variant="body2"
+              data-testid="optimizer-model-unchanged"
+            >
+              {t('systemConfig.optimizerUnchanged')}
+            </Typography>
+          </HelpPopover>
         </Box>
 
         {showOptimizerReminder && (
@@ -221,9 +250,20 @@ export function SystemConfigPage() {
         {isLoadingOptimizer ? (
           <CircularProgress size={24} />
         ) : optimizerOptions.length === 0 ? (
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            {t('systemConfig.optimizerNoOptions')}
-          </Typography>
+          <Box sx={{ mb: 2 }}>
+            <Typography variant="body2" color="text.secondary">
+              {t('systemConfig.optimizerNoOptions')}
+            </Typography>
+            <Button
+              component={RouterLink}
+              to="/agents/model-configs"
+              size="small"
+              sx={{ mt: 1 }}
+              data-testid="optimizer-manage-model-configs"
+            >
+              {t('systemConfig.manageModelConfigs')}
+            </Button>
+          </Box>
         ) : (
           <Box display="flex" gap={1.5} alignItems="center" flexWrap="wrap">
             <FormControl size="small" sx={{ minWidth: 360 }}>
@@ -288,66 +328,54 @@ export function SystemConfigPage() {
                     })
                 : t('systemConfig.optimizerStateBlocked')}
         </Typography>
-
-        <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
-          {t('systemConfig.optimizerCatalogueHint')}
-        </Typography>
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          display="block"
-          mt={1}
-          data-testid="optimizer-model-no-substitution"
-        >
-          {t('systemConfig.optimizerNoSubstitution')}
-        </Typography>
-
-        <Alert severity="info" sx={{ mt: 2 }} data-testid="optimizer-model-unchanged">
-          {t('systemConfig.optimizerUnchanged')}
-        </Alert>
       </Paper>
 
       <Paper sx={{ p: 3, mb: 2 }} data-testid="authoring-model-section">
-        <Typography variant="h6" mb={0.5}>
-          {t('systemConfig.workflowSection')}
-        </Typography>
-        <Typography variant="body2" color="text.secondary" mb={1}>
-          {t('systemConfig.workflowHint')}
-        </Typography>
-
-        {/* What the model is used for — three consumers, one setting. */}
-        <Typography variant="body2" fontWeight={600} mt={1.5}>
-          {t('systemConfig.workflowUsesTitle')}
-        </Typography>
-        <Box component="ul" sx={{ mt: 0.5, mb: 1.5, pl: 3 }}>
-          <Typography component="li" variant="body2" color="text.secondary">
-            {t('systemConfig.workflowUseSkills')}
-          </Typography>
-          <Typography component="li" variant="body2" color="text.secondary">
-            {t('systemConfig.workflowUseImplementationPlans')}
-          </Typography>
-          <Typography component="li" variant="body2" color="text.secondary">
-            {t('systemConfig.workflowUseOptimizationPlans')}
-          </Typography>
+        <Box display="flex" alignItems="center" gap={1} mb={1.5}>
+          <Typography variant="h6">{t('systemConfig.workflowSection')}</Typography>
+          <HelpPopover
+            ariaLabel={t('common.help')}
+            title={t('systemConfig.workflowSection')}
+            testId="authoring-model-help"
+          >
+            <Typography component="p" variant="body2">
+              {t('systemConfig.workflowHint')}
+            </Typography>
+            <Typography
+              component="p"
+              variant="body2"
+              fontWeight={600}
+              color="text.primary"
+            >
+              {t('systemConfig.workflowUsesTitle')}
+            </Typography>
+            <Box component="ul">
+              <Typography component="li" variant="body2">
+                {t('systemConfig.workflowUseSkills')}
+              </Typography>
+              <Typography component="li" variant="body2">
+                {t('systemConfig.workflowUseImplementationPlans')}
+              </Typography>
+              <Typography component="li" variant="body2">
+                {t('systemConfig.workflowUseOptimizationPlans')}
+              </Typography>
+            </Box>
+            <Typography
+              component="p"
+              variant="body2"
+              data-testid="authoring-model-recommendation"
+            >
+              {t('systemConfig.workflowRecommendation')}
+            </Typography>
+            <Typography
+              component="p"
+              variant="body2"
+              data-testid="authoring-model-workspace-note"
+            >
+              {t('systemConfig.workflowOptionsScopeNote')}
+            </Typography>
+          </HelpPopover>
         </Box>
-
-        <Alert
-          severity="info"
-          sx={{ mb: 1.5 }}
-          data-testid="authoring-model-recommendation"
-        >
-          {t('systemConfig.workflowRecommendation')}
-        </Alert>
-
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          display="block"
-          mb={2}
-          data-testid="authoring-model-workspace-note"
-        >
-          {t('systemConfig.workflowOptionsScopeNote')}
-        </Typography>
 
         {showWorkflowReminder && (
           <Alert
@@ -366,9 +394,20 @@ export function SystemConfigPage() {
         {isLoading ? (
           <CircularProgress size={24} />
         ) : workflowOptions.length === 0 ? (
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            {t('systemConfig.workflowNoOptions')}
-          </Typography>
+          <Box sx={{ mb: 2 }}>
+            <Typography variant="body2" color="text.secondary">
+              {t('systemConfig.workflowNoOptions')}
+            </Typography>
+            <Button
+              component={RouterLink}
+              to="/agents/model-configs"
+              size="small"
+              sx={{ mt: 1 }}
+              data-testid="authoring-manage-model-configs"
+            >
+              {t('systemConfig.manageModelConfigs')}
+            </Button>
+          </Box>
         ) : (
           <Box display="flex" gap={1.5} alignItems="center">
             <FormControl size="small" sx={{ minWidth: 360 }}>
@@ -410,20 +449,37 @@ export function SystemConfigPage() {
         )}
       </Paper>
 
-      <Paper sx={{ p: 3 }}>
-        <Typography variant="h6" mb={0.5}>
-          {t('systemConfig.assistantSection')}
-        </Typography>
-        <Typography variant="body2" color="text.secondary" mb={2}>
-          {t('systemConfig.assistantHint')}
-        </Typography>
+      <Paper sx={{ p: 3 }} data-testid="assistant-model-section">
+        <Box display="flex" alignItems="center" gap={1} mb={1.5}>
+          <Typography variant="h6">{t('systemConfig.assistantSection')}</Typography>
+          <HelpPopover
+            ariaLabel={t('common.help')}
+            title={t('systemConfig.assistantSection')}
+            testId="assistant-model-help"
+          >
+            <Typography component="p" variant="body2">
+              {t('systemConfig.assistantHint')}
+            </Typography>
+          </HelpPopover>
+        </Box>
 
         {isLoadingAssistant ? (
           <CircularProgress size={24} />
         ) : assistantOptions.length === 0 ? (
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            {t('systemConfig.assistantNoOptions')}
-          </Typography>
+          <Box sx={{ mb: 2 }}>
+            <Typography variant="body2" color="text.secondary">
+              {t('systemConfig.assistantNoOptions')}
+            </Typography>
+            <Button
+              component={RouterLink}
+              to="/agents/model-configs"
+              size="small"
+              sx={{ mt: 1 }}
+              data-testid="assistant-manage-model-configs"
+            >
+              {t('systemConfig.manageModelConfigs')}
+            </Button>
+          </Box>
         ) : (
           <Box display="flex" gap={1.5} alignItems="center">
             <FormControl size="small" sx={{ minWidth: 360 }}>

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Parthenon provides agents with two distinct persistence paths: **save_data** for intermediate, optional snapshots captured during an execution session, and **final output** for the single, definitive result produced when a session completes. Alongside these persistence paths, two new retrieval tools — **get_data** and **get_output** — enable agents to query historical records across sessions. This clear separation eliminates ambiguity about what is an intermediate save versus what is the final deliverable, making agent behaviour more predictable, auditable, and useful for cross-session analysis.
+Parthenon provides agents with two distinct persistence paths: **save_data** for intermediate, optional snapshots captured during an execution session, and **final output** for the single, definitive result produced when a session completes. Alongside these persistence paths, two retrieval tools — **get_data** and **get_output** — enable agents to query historical records across sessions. This clear separation eliminates ambiguity about what is an intermediate save versus what is the final deliverable, making agent behaviour more predictable, auditable, and useful for cross-session analysis.
 
 ## Business Goals
 
@@ -26,7 +26,7 @@ Parthenon provides agents with two distinct persistence paths: **save_data** for
 - Agents can call `save_data` zero or more times during a single execution session.
 - Each saved record carries a user-defined name, a timestamp, the agent type, and the session context automatically attached by the platform.
 - Saved data records are **optional** and **supplementary** — they do not affect whether the session is considered complete.
-- This tool replaces the legacy `save_result` naming. All new agent configurations and documentation use `save_data`.
+- Intermediate saves are made through the `save_data` capability; the earlier naming is no longer offered to end users.
 
 ### Final Output — Session-Completion Artifact
 
@@ -37,17 +37,17 @@ Parthenon provides agents with two distinct persistence paths: **save_data** for
 ### get_data — Query Saved Data History
 
 - Agents can query previously saved supplementary data records using filters:
-  - **data_name**: The name given when the data was saved.
-  - **agent_type**: The type of agent that saved the data.
-  - **session_id**: The specific session in which the data was saved.
+  - **Data name**: The name given when the data was saved.
+  - **Agent type**: The type of agent that saved the data.
+  - **Session**: The specific session in which the data was saved.
 - This tool is available to all agents by default and enables cross-session data reuse.
 
 ### get_output — Query Final Output History
 
 - Agents can query previously captured final outputs using filters:
-  - **agent_type**: The type of agent that produced the output.
-  - **session_context**: The execution context or identifier associated with the session.
-  - **date_range**: A time window to scope the query.
+  - **Agent type**: The type of agent that produced the output.
+  - **Session context**: The execution context or identifier associated with the session.
+  - **Date range**: A time window to scope the query.
 - This tool is available to all agents by default and enables trend analysis, reporting, and comparison across sessions.
 
 ### Result Repository (UI)
@@ -64,20 +64,20 @@ The **Result Repository** provides a centralized, read-only view of all persiste
 
 ## Acceptance Criteria
 
-- The platform presents and documents the intermediate-save capability as `save_data`; the legacy `save_result` name is no longer available to end users.
+- The platform presents the intermediate-save capability as `save_data`, and the earlier naming is not offered to end users.
 - Agents can save zero or more named data records during a single execution session, and each saved record is retrievable with visible metadata including name, timestamp, agent type, and session context.
 - Agents can query saved data records using one or more filters (data name, agent type, session), and returned results match the requested filters.
 - Agents can query historical final outputs using filters (agent type, session context, date range), and returned results reflect the requested time scope.
 - Users can clearly distinguish, in product behaviour and terminology, that final output is a session-completion artifact while saved data is optional and can occur multiple times during execution.
 - The `get_data` and `get_output` tools are available to all agents by default and return results consistent with the caller's access scope.
-- Existing business workflows that rely on final output persistence continue to function without regression after this change.
+- Existing business workflows that rely on final output persistence continue to function without regression.
 
 ## Out of Scope
 
 - Editing or deleting saved data records from the UI (read-only repository)
 - Data retention policies, automatic archival of old results, or retention governance expansion
 - Export integrations to external data warehouse or cloud storage
-- Migration of legacy `save_result` records to the `save_data` model
+- Migration of records created under the earlier naming to the intermediate-save model
 - Changes to how final output quality is generated, evaluated, or formatted
 - New visualisation dashboards or advanced analytics interfaces beyond the retrieval capability itself
 - Redesign of broader agent lifecycle orchestration, scheduling, or delegation behaviour

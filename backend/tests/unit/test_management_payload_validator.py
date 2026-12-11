@@ -225,3 +225,209 @@ async def test_resolve_fk_list_resolves_before_write_and_rejects_non_list(db_ses
         await validator.resolve_fk_list(
             AgentRole, [row_a.id, "missing-role"], "role_ids", "agent role"
         )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — parent reference resolution (S15/S16)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def test_is_uuid_shaped_detection() -> None:
+    from app.services.agents.management_payload import is_uuid_shaped
+
+    assert is_uuid_shaped("0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b") is True
+    assert is_uuid_shaped("ops-server") is False
+    assert is_uuid_shaped(None) is False
+    assert is_uuid_shaped("") is False
+
+
+@pytest.mark.asyncio
+async def test_resolve_parent_reference_by_id_and_name(db_session):
+    """S15 — a child's parent reference resolves by id OR exact name."""
+    from app.api.v1.internal.management_tools import _resolve_parent_reference
+    from app.db.models.mcp_hub import McpServer, McpServerStatus
+
+    tenant_id = uuid.UUID("aa000000-0000-0000-0000-0000000000aa")
+    server = McpServer(
+        tenant_id=tenant_id,
+        name="Ops MCP",
+        slug="ops",
+        base_url="http://localhost:9/mcp",
+        status=McpServerStatus.active,
+    )
+    db_session.add(server)
+    await db_session.flush()
+
+    by_id = await _resolve_parent_reference(
+        db_session,
+        "mcp_sessions",
+        {"server_id": str(server.id)},
+        {},
+        tenant_id,
+    )
+    assert by_id == server.id
+
+    by_name = await _resolve_parent_reference(
+        db_session,
+        "mcp_sessions",
+        {"server": "ops"},
+        {},
+        tenant_id,
+    )
+    assert by_name == server.id
+
+    # The reference may arrive inside ``data`` for a write.
+    in_data = await _resolve_parent_reference(
+        db_session,
+        "mcp_sessions",
+        {},
+        {"server_id": "Ops MCP"},
+        tenant_id,
+    )
+    assert in_data == server.id
+
+
+@pytest.mark.asyncio
+async def test_resolve_parent_reference_unknown_is_404(db_session):
+    """S16 — an unknown parent is the structured 404 (ReferenceNotFoundError)."""
+    from app.api.v1.internal.management_tools import _resolve_parent_reference
+
+    tenant_id = uuid.UUID("aa000000-0000-0000-0000-0000000000ab")
+    with pytest.raises(ReferenceNotFoundError) as excinfo:
+        await _resolve_parent_reference(
+            db_session, "mcp_sessions", {"server": "nope"}, {}, tenant_id
+        )
+    assert "not found in this workspace" in excinfo.value.message
+
+    with pytest.raises(ReferenceNotFoundError):
+        await _resolve_parent_reference(
+            db_session,
+            "mcp_sessions",
+            {"server_id": "99999999-9999-4999-8999-999999999999"},
+            {},
+            tenant_id,
+        )
+
+
+@pytest.mark.asyncio
+async def test_resolve_parent_reference_is_tenant_scoped(db_session):
+    """S16 — a parent in ANOTHER tenant is indistinguishable from a missing one."""
+    from app.api.v1.internal.management_tools import _resolve_parent_reference
+    from app.db.models.mcp_hub import McpServer, McpServerStatus
+
+    tenant_a = uuid.UUID("aa000000-0000-0000-0000-0000000000ac")
+    tenant_b = uuid.UUID("bb000000-0000-0000-0000-0000000000ac")
+    foreign = McpServer(
+        tenant_id=tenant_b,
+        name="Foreign",
+        slug="foreign",
+        base_url="http://localhost:9/mcp",
+        status=McpServerStatus.active,
+    )
+    db_session.add(foreign)
+    await db_session.flush()
+
+    with pytest.raises(ReferenceNotFoundError):
+        await _resolve_parent_reference(
+            db_session, "mcp_sessions", {"server": "foreign"}, {}, tenant_a
+        )
+    with pytest.raises(ReferenceNotFoundError):
+        await _resolve_parent_reference(
+            db_session, "mcp_sessions", {"server_id": str(foreign.id)}, {}, tenant_a
+        )
+
+
+@pytest.mark.asyncio
+async def test_resolve_parent_reference_required_missing_is_structured_400(db_session):
+    """S16 — a required parent that is absent is a structured 400 (not a write)."""
+    from app.api.v1.internal.management_tools import _resolve_parent_reference
+
+    tenant_id = uuid.UUID("aa000000-0000-0000-0000-0000000000ad")
+    with pytest.raises(ManagementValidationError) as excinfo:
+        await _resolve_parent_reference(
+            db_session,
+            "mcp_sessions",
+            {},
+            {},
+            tenant_id,
+            required=True,
+        )
+    problem = excinfo.value.payload()["problems"][0]
+    assert problem["field"] in {"server_id", "server"}
+    assert "required" in problem["problem"]
+
+
+@pytest.mark.asyncio
+async def test_self_addressed_tenant_families_have_no_parent_reference(db_session):
+    """S13 — tenant settings/members/invitations never resolve a tenant argument."""
+    from app.api.v1.internal.management_tools import _resolve_parent_reference
+
+    tenant_id = uuid.UUID("aa000000-0000-0000-0000-0000000000ae")
+    for resource in ("tenant_members", "tenant_invitations"):
+        assert (
+            await _resolve_parent_reference(
+                db_session, resource, {"tenant_id": str(tenant_id)}, {}, tenant_id
+            )
+            is None
+        )
+    # tenant_setting is not parent-scoped at all.
+    assert (
+        await _resolve_parent_reference(
+            db_session, "tenant_settings", {"tenant_id": str(tenant_id)}, {}, tenant_id
+        )
+        is None
+    )
+
+
+def test_allowed_field_sets_are_derived_from_the_typed_declaration() -> None:
+    """S17 — the write-time allowed set cannot drift from the tool schema."""
+    from app.api.v1.internal import management_tools
+    from app.services.agents.system_tool_registry import _MANAGEMENT_DATA_FIELDS
+
+    for singular, decl in _MANAGEMENT_DATA_FIELDS.items():
+        spec = management_tools._FAMILY_SPECS[singular]
+        parent_fields = set(spec.parent.reference_fields) if spec.parent else set()
+        expected_create = (
+            set(decl.get("fields") or {})
+            - set(decl.get("update_only") or ())
+        ) | parent_fields
+        expected_update = (
+            set(decl.get("fields") or {})
+            - set(decl.get("create_only") or ())
+        ) | parent_fields
+        if singular in management_tools._NEW_FAMILY_SINGULARS:
+            # The Phase-3 families derive their allowed set EXACTLY.
+            assert (
+                management_tools._ALLOWED_CREATE_FIELDS.get(spec.plural)
+                == expected_create
+            ), singular
+            assert (
+                management_tools._ALLOWED_UPDATE_FIELDS.get(spec.plural)
+                == expected_update
+            ), singular
+        else:
+            # Legacy families keep their (documented, superset) field sets, but
+            # every declared field/alias must still be accepted — never dropped.
+            # ``agent_identity.description`` is a DOCUMENTED non-write field
+            # ("not a write field on create") carried for guidance only.
+            documented_nonwrite = {"description"} if singular == "agent_identity" else set()
+            assert (expected_create - documented_nonwrite) <= (
+                management_tools._ALLOWED_CREATE_FIELDS[spec.plural]
+            ), singular
+            assert (expected_update - documented_nonwrite) <= (
+                management_tools._ALLOWED_UPDATE_FIELDS[spec.plural]
+            ), singular
+
+
+def test_parent_reference_fields_are_accepted_in_the_allowed_set() -> None:
+    from app.api.v1.internal import management_tools as mt
+
+    assert {"server_id", "server"} <= mt._ALLOWED_CREATE_FIELDS["mcp_sessions"]
+    assert {"provider_id", "provider"} <= mt._ALLOWED_UPDATE_FIELDS[
+        "decision_model_availabilities"
+    ]
+    assert {"role_id", "role"} <= mt._ALLOWED_CREATE_FIELDS["permission_policies"]
+    # Read-only families have no writable allowed set at all.
+    for plural in ("notification_logs", "mcp_tools", "dashboard_metrics", "execution_history"):
+        assert not mt._ALLOWED_CREATE_FIELDS.get(plural), plural
+        assert not mt._ALLOWED_UPDATE_FIELDS.get(plural), plural

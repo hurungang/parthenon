@@ -53,7 +53,14 @@ flowchart LR
 | **Token health & refresh** | On-demand token refresh and token-health signal for identities and sessions; built-in (token-free) identities are not applicable | [Token Refresh](../token-refresh.md) |
 | **Credential vault & key custody** | Sole crypto holder: tenant- and record-bound envelopes, wrapped tenant data keys, rotation, protection audit, startup key validation | this page, *Credential Vault & Key Custody* |
 | **Licensing & tier defaults** | Per-tier default limit sets, licence seeding on tenant creation, and effective-limit resolution (override → tier default) | [Multi-Tenancy](../multi-tenancy.md) |
+| **Platform email integration** | Platform-scoped, Control-Center-only sender: singleton platform-settings entity, protected platform-scope credential, derived four-state availability, test send | [Platform Email](../platform-email.md) |
+| **Platform mail dispatch** | The one outbound path for platform lifecycle mail (registration verification, password reset, password-changed notice, test send); reuses the existing provider implementations and requires no channel row or recipient group | [Platform Email](../platform-email.md) |
+| **Platform email delivery record** | One platform-scoped record per attempt — consumer, recipient, outcome, time, failure reason; never a credential, body, link or token | [Platform Email](../platform-email.md) |
+| **Registration availability gate** | Refuses self-serve registration before any account, tenant or membership write when platform email cannot send | [Platform Email](../platform-email.md) |
+| **Sign-in admission gate** | After password verification, refuses an unverified platform account with a distinct `email_not_verified` outcome and resend affordance; federated sign-in bypasses it | [Identity](../identity.md) |
 | **Internal data plane** | Certificate-gated routers with per-caller allowlists for Communication Hub and Agent Runtime | this page, *Core Platform Services* |
+
+The platform email path is **Control-Center-only and platform-scoped**: the provider implementations (SMTP / SendGrid / Resend), the protected-property handling and the delivery-outcome reporting are reused unchanged, but a platform send requires no channel row and no recipient group and never resolves a tenant. Its outcomes are deliberately narrow — a refusal (registration unavailable) or a verification-required result — and never a session; the account credential lifecycle, its tokens and its session invalidation remain owned by the platform account path.
 
 ## Module Pages
 
@@ -258,14 +265,24 @@ flowchart TD
     SAR -->|short-lived JWT| ID[Identity + Permissions<br/>tenant-bound]
 
     SA -->|no| OIDC{OIDC Bearer<br/>token?}
-    OIDC -->|yes| OPR[Per-Tenant OIDC Provider Registry<br/>own → shared → root slot]
+    OIDC -->|yes| OPR[Per-Tenant OIDC Provider Registry<br/>own slot only · root slot when tenancy off]
     OPR -->|hot-reload| IPC[(identity_provider_configs<br/>keyed by tenant)]
     OPR -->|JWKS validate + tenant claim check| ID
 
     OIDC -->|no| PUB{Public Path?}
-    PUB -->|yes| ANON[Anonymous<br/>registration group: switch-gated]
+    PUB -->|yes| ANON[Anonymous<br/>registration · verification · reset · sign-in]
     PUB -->|no| DENY[403]
 ```
+
+### Platform Account Sign-In & Workspace Selection
+
+Platform-issued accounts (email + password) authenticate outside the OIDC registry, through public account surfaces rather than a bearer token, and the tokens they eventually receive are indistinguishable to the rest of the pipeline.
+
+- **Sign-in admission** — password verification is followed by an email-verification admission check: a verified account proceeds to session issuance, an unverified one is refused with the distinct `email_not_verified` outcome plus a resend affordance, and a wrong password stays generic. Federated sign-in never reaches the gate.
+- **Selection endpoint** — when an account holds several active memberships, sign-in returns a chooser and a **selection credential** instead of a session; the workspace-selection endpoint re-checks the membership (and that the workspace is active) before it binds a tenant-bound session. The credential names only the subject and the permitted workspace ids.
+- **Token-purpose rejection** — the selection credential is short-lived, single-purpose and **rejected by the normal authentication path**: any API call presenting it is refused at the middleware boundary, because it carries no tenant-bound claims. Only a workspace-selected session carries them, and API calls continue to carry the bound workspace in the tenant header.
+
+The path, the chooser and the credential purpose are diagrammed in [Identity](../identity.md#tier-4-platform-account-sign-in--lifecycle); Control Center owns all of it and Agent Runtime and Communication Hub gain no new path.
 
 ### Super Admin Auth Service
 
@@ -344,11 +361,13 @@ This is the same model used by internal agents — the API key provides an alter
 
 ## Control Center Assistant
 
-The Control Center Assistant is a **seeded, system-provided conversational agent type** that lets a Control Center user perform Agents-menu management tasks — create / update / read of skills, SOPs, agent types, roles, identities, model configurations, schedules, data types, and MCP Hub connections — from natural language. It is an ordinary agent: it executes in Agent Runtime and reaches management capability **only** through MCP tools. There is no Control Center-internal bypass and no elevated service path.
+The Control Center Assistant is a **seeded, system-provided conversational agent type** that lets a Control Center user perform management tasks across the **Agents, Integrations, System and Tenant Admin** families — create / update / read of skills, SOPs, agent types, roles, identities, model configurations, schedules, data types, MCP Hub servers and sessions, notification channels and recipient groups, agent clients and API keys, user roles and permission policies, system configuration, decision providers and their model availability, dashboard indicators, execution and session history, tenant settings, members and invitations, and the tenant's own identity-provider slot. It is an ordinary agent: it executes in Agent Runtime and reaches management capability **only** through MCP tools. There is no Control Center-internal bypass and no elevated service path.
 
 - **System-provided agent type** — provisioned idempotently for every tenant and marked system-protected (no user edit or delete), mirroring the system skill/role convention. Model selection stays a per-tenant operator decision; the chat surface guides the operator when no model is selected.
 - **Knowledge-driven, not scripted** — a deterministic platform knowledge corpus plus an always-on instruction digest carry generic principles (understand before acting, resource completeness, prerequisite ordering, grant at the right level, reuse first) and reference facts, retrieved on demand during a turn. Seeded provisioning refreshes drifted knowledge/instruction text on restart.
-- **Progressive tool disclosure** — the conversational context carries only a small constant meta set (dispatch a management tool, fetch one tool's schema, list the catalogue, search knowledge, request human approval); the full execution toolset stays registered for dispatch, grants, and external MCP clients.
+- **Progressive tool disclosure** — the conversational context carries only a small constant meta set (dispatch a management tool, fetch one tool's schema, list the catalogue, search knowledge, request human approval); the full execution toolset stays registered for dispatch, grants, and external MCP clients. The catalogue gains a keyword filter so it stays navigable as families multiply, and the meta set itself does not grow with them.
+- **Verb vocabulary with per-family subsets** — each family registers only the verbs its REST surface actually offers: `create`, `update`, `list`, `get`, plus one non-destructive state verb, `revoke_<singular>` (API keys, client deactivation, invitations, key revocation). The revoke verb carries the family's write action and never a delete; deletion is not registered at any layer. Read-only observation families register no write verb at all, so no write path exists for them.
+- **Parent-scoped families** — a family nested under a parent resolves that parent by id or name **inside the tenant** before the child is written; an unknown parent returns not-found with no partial write. Sessions sit under their server, model availability under its provider, permission policies under their role, and members and invitations under their tenant.
 - **No destructive operations** — deletion is not registered as a tool at any layer.
 
 ```mermaid
@@ -357,7 +376,7 @@ flowchart LR
         SEED["Assistant Seeder<br/>per-tenant · idempotent"]
         AT["Assistant Agent Type<br/>system-provided"]
         KN["Knowledge Corpus<br/>principles + facts"]
-        MT["Management MCP Tools<br/>create · update · read"]
+        MT["Management MCP Tools<br/>create · update · read · revoke"]
         PAR["Permission Parity Map"]
         PE["Permission Engine"]
         DB[("PostgreSQL")]
@@ -381,7 +400,7 @@ flowchart LR
 Management capability is served as MCP tools on a dedicated, per-tenant **Control Center MCP entity** (reserved slug `cc`), separate from the System entity that carries general system tools and from the decision namespace.
 
 - **Namespace split** — management tools are canonically `cc____<verb>_<resource>`; general system tools keep `system____<bare>` and decision tools `decision____<name>`. `cc` is a reserved server slug, so no custom MCP server can collide with it. Splitting the families makes management capability independently grantable and keeps general agent tooling untouched.
-- **Entity contents** — the create/update/read execution tools for the nine resource families plus the assistant meta tools. Read covers `list_*` / `get_*`; no delete verb exists in the namespace.
+- **Entity contents** — the create/update/read/revoke execution tools for the **twenty-eight** resource families (eighteen of them added when the assistant's remit widened to Integrations, System and Tenant Admin) plus the assistant meta tools, and the read-only observation families (dashboard indicators, MCP tool discovery, notification delivery log, execution and session history), which register `list` / `get` only. Read covers `list_*` / `get_*`; no delete verb exists in the namespace.
 - **System-managed lifecycle** — the seeder is the only writer. The entity is immutable (update, delete, sync, and OAuth configuration are refused for everyone, including `manage` holders) and sessionless (no MCP sessions; access flows through role/skill grants). Reads expose the system-managed flag and the UI presents it as a protected integration; tool grants onto its tools remain available to `manage` holders.
 - **Visibility permission** — `integration::control_center` with `read` (see the entity, its tools, and management-toolset reads) and `manage` (grant/revoke its tools and define configuration around it). Deny-by-default; existing `integration::*` and `*::*` wildcards cover administrators. The type is registered in both the backend manifest and the frontend mirror.
 - **Read-only dependency visibility** — a `cc` tool already referenced by a tenant's skill stays visible (read-only) to a caller without the entity permission, so saving can never silently drop a dependency; the rest of the catalogue is never exposed.
@@ -399,6 +418,30 @@ Management capability is served as MCP tools on a dedicated, per-tenant **Contro
 | Schedules | `agent::schedules` | `create` / `update` | `read` |
 | Data types | `agent::data_types` | `create` / `update` | `read` |
 | MCP Hub connections | `integration::mcp_hub` | `create` / `update` | `read` |
+| Notification channels | `integration::notifications` | `manage` | `read` |
+| Recipient groups | `integration::notifications` | `manage` | `read` |
+| Notification delivery log *(read-only)* | `integration::notifications` | — | `read` |
+| MCP sessions *(parent: server)* | `integration::mcp_hub` | `manage` | `manage` — mirrors REST, which guards even the list on `manage` |
+| MCP tool discovery *(read-only)* | `integration::mcp_hub` | — | `read` |
+| Agent clients | `agent::clients` *(new submodule)* | `manage` | `read` |
+| Agent API keys | `agent::api_keys` | `manage` (revoke = `manage`) | `manage` — the router guards list/get on `manage`, so a `read` would be looser than REST |
+| User roles | `system::permissions` | `create` / `manage` | `read` |
+| Permission policies *(parent: role)* | `system::permissions` | `create` / `manage` | `read` |
+| System configuration | bare `agent` (consolidation onto `system::system_config` is a follow-up) | `update` | `read` |
+| Decision model providers | `system::system_one` | `manage` | `read` |
+| Decision model availability *(parent: provider)* | `system::system_one` | `manage` | `read` |
+| Dashboard indicators *(read-only)* | `system::observability` entry, then per-card domain checks | — | `read` + the same per-domain permissions the screen uses |
+| Execution and session history *(read-only)* | `agent::trails` | — | `read` |
+| Tenant settings | `tenant::settings` | `manage` (single row, update only) | `read` |
+| Tenant members *(parent: tenant)* | `tenant::members` | `create` / `manage` | `read` |
+| Tenant invitations *(parent: tenant)* | `tenant::members` | `create` / `manage` (revoke = `manage`) | `read` |
+| Tenant identity-provider config | `tenant::identity_providers` *(new submodule)* | `manage` | `read` |
+
+Two parity corrections were taken rather than inherited, because the alternative would have made the assistant looser than REST: agent clients moved off the bare `agent` type (which cannot express `manage` in a manifest-driven UI) onto `agent::clients`, and the tenant identity-provider routes moved off path-only authentication onto `tenant::identity_providers` — path-only auth would otherwise have let any authenticated member rewire sign-in policy through conversation. Platform-console provider routes stay platform-gated and out of the assistant's reach; the unauthenticated sign-in discovery probe stays public.
+
+**Credential boundary.** Six families can mint or hold credentials — agent API keys, agent clients, notification channels, MCP sessions, decision-model providers and tenant identity providers. None declares a secret field as writable: the assistant returns configured indicators only, omission on update preserves the stored value, and rotation or one-time reveal stays in the UI. Where a family mints a one-time value, the assistant states the UI delivery path **before** the write rather than after. No secret, token or clear-text key ever enters a prompt or a transcript.
+
+**Read-only observation families.** Dashboard indicators, MCP tool discovery, the notification delivery log, and execution/session history register no write verb, so no preview, no approval and no mutation path exists for them. They answer with the same values the screen shows and honour the same per-domain permissions, so a caller without the underlying domain grant reads a permission-denied answer instead of a hidden one.
 
 Parity is evaluated twice: when the catalogue is listed (only tools the caller may invoke are shown) and again before the write is executed. Out-of-scope resources and delete-shaped requests are declined in-band before any mutation.
 

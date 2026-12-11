@@ -71,6 +71,14 @@ def test_app():
     app.include_router(SystemConfigRouter, prefix="/api/v1")
     app.include_router(AuthRouter, prefix="/api/v1")
 
+    # This harness has no auth middleware (authentication is patched at the
+    # handler level), so the manifest-declared IdP permission dependency is
+    # stubbed the same way — the CRUD behaviour under test is unchanged.
+    from app.api.v1 import system_config as _system_config
+
+    app.dependency_overrides[_system_config._IDP_READ] = lambda: None
+    app.dependency_overrides[_system_config._IDP_MANAGE] = lambda: None
+
     @app.get("/health", tags=["health"])
     async def health_check():
         return {"status": "ok"}

@@ -13,9 +13,9 @@ import {
 } from "../constants/resourceTypes"
 
 describe("ResourceTypeManifestMirror", () => {
-  it("has exactly 28 namespaced resource types", () => {
+  it("has exactly 30 namespaced resource types", () => {
     const keys = Object.keys(RESOURCE_TYPE_MANIFEST)
-    expect(keys).toHaveLength(28)
+    expect(keys).toHaveLength(30)
   })
 
   it("all identifiers use :: delimiter with exactly two layers", () => {
@@ -26,8 +26,8 @@ describe("ResourceTypeManifestMirror", () => {
     }
   })
 
-  it("has 15 agent submodules", () => {
-    expect(MODULE_GROUPS.agents.submodules).toHaveLength(15)
+  it("has 16 agent submodules", () => {
+    expect(MODULE_GROUPS.agents.submodules).toHaveLength(16)
   })
 
   it("has 3 integration submodules", () => {
@@ -42,8 +42,8 @@ describe("ResourceTypeManifestMirror", () => {
     expect(MODULE_GROUPS.platform.submodules).toHaveLength(3)
   })
 
-  it("has 2 tenant submodules", () => {
-    expect(MODULE_GROUPS.tenant.submodules).toHaveLength(2)
+  it("has 3 tenant submodules", () => {
+    expect(MODULE_GROUPS.tenant.submodules).toHaveLength(3)
   })
 
   it("has five module groups with correct labels", () => {
@@ -71,7 +71,7 @@ describe("ResourceTypeManifestMirror", () => {
         seen.add(submodule)
       }
     }
-    expect(seen.size).toBe(28)
+    expect(seen.size).toBe(30)
   })
 
   it("all agent submodules start with 'agent::'", () => {
@@ -104,8 +104,8 @@ describe("ResourceTypeManifestMirror", () => {
     }
   })
 
-  it("RESOURCE_TYPE_OPTIONS contains all 28 types", () => {
-    expect(RESOURCE_TYPE_OPTIONS).toHaveLength(28)
+  it("RESOURCE_TYPE_OPTIONS contains all 30 types", () => {
+    expect(RESOURCE_TYPE_OPTIONS).toHaveLength(30)
   })
 
   it("no legacy flat values in the manifest", () => {
@@ -171,6 +171,18 @@ describe("ResourceTypeManifestMirror", () => {
     expect(keys).toContain("platform::audit")
     expect(keys).toContain("tenant::settings")
     expect(keys).toContain("tenant::members")
+    expect(keys).toContain("agent::clients")
+    expect(keys).toContain("tenant::identity_providers")
+  })
+
+  it("the two new submodules carry read/manage and sit in their module groups", () => {
+    expect(getActionsForResourceType("agent::clients")).toEqual(["read", "manage"])
+    expect(getActionsForResourceType("tenant::identity_providers")).toEqual([
+      "read",
+      "manage",
+    ])
+    expect(MODULE_GROUPS.agents.submodules).toContain("agent::clients")
+    expect(MODULE_GROUPS.tenant.submodules).toContain("tenant::identity_providers")
   })
 
   it("tenant-management actions mirror the backend manifest", () => {

@@ -598,3 +598,120 @@ class TestPerCallAppliedMarker:
             "create_skill",
         }
         assert any(key.startswith("legacy:") for key in effects)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — revoke commits the applied marker
+# ═══════════════════════════════════════════════════════════════════════════
+
+REVOKE_CLIENT_URL = f"{BASE}/revoke_agent_client"
+
+
+def _revoke_client_payload(client_id: uuid.UUID) -> dict:
+    return {
+        "session_id": "assistant-session",
+        "user_sub": "marker-user",
+        "tool_args": {"id": str(client_id)},
+    }
+
+
+async def _make_agent_client(db: AsyncSession) -> Any:
+    from app.db.models.agent_client import (
+        AgentClient,
+        AgentClientKeyType,
+        AgentClientStatus,
+    )
+
+    client = AgentClient(
+        tenant_id=TENANT_ID,
+        name=f"marker-client-{uuid.uuid4().hex[:8]}",
+        slug=f"marker-client-{uuid.uuid4().hex[:8]}",
+        agent_type_id=uuid.uuid4(),
+        key_type=AgentClientKeyType.secret,
+        key_hash="marker-hash",
+        key_prefix="phn_cl_sk_mk",
+        status=AgentClientStatus.active,
+    )
+    db.add(client)
+    await db.flush()
+    await db.commit()
+    return client
+
+
+class TestRevokeAppliedMarker:
+    @pytest.mark.asyncio
+    async def test_revoke_commits_the_marker_with_the_state_change(
+        self, db_session: AsyncSession, tenant_ctx: TenantContext
+    ):
+        """The revoke verb is treated as a write and stamps the marker."""
+        _conv, record = await _make_paused_turn(db_session)
+        client = await _make_agent_client(db_session)
+        app = _build_app(db_session, tenant_ctx)
+
+        async for http in _client(app):
+            response = await http.post(
+                REVOKE_CLIENT_URL,
+                json=_revoke_client_payload(client.id),
+                headers={"X-Turn-Idempotency-Key": record.idempotency_key},
+            )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["result"]["status"] == "revoked"
+
+        refreshed = await _refresh(db_session, record)
+        assert refreshed.write_applied is True
+        assert refreshed.applied_at is not None
+        summary = refreshed.applied_effect_summary
+        assert summary is not None
+        assert summary["tool"] == "revoke_agent_client"
+        assert summary["verb"] == "revoke"
+        assert summary["resource"] == "agent_clients"
+
+        # The row still exists (revoke is never a delete).
+        from app.db.models.agent_client import AgentClient
+
+        row = await db_session.get(AgentClient, client.id)
+        assert row is not None
+
+
+class TestFailedParentResolutionNeverClaimsTheMarker:
+    @pytest.mark.asyncio
+    async def test_unknown_parent_404_leaves_write_applied_false(self, db_session, tenant_ctx):
+        """S16 — a parent-resolution 404 writes nothing and claims no marker."""
+        _conv, record = await _make_paused_turn(db_session)
+        app = _build_app(db_session, tenant_ctx)
+        body = {
+            "session_id": "assistant-session",
+            "user_sub": "marker-user",
+            "tool_args": {
+                "name": f"orphan-{uuid.uuid4().hex[:6]}",
+                "data": {"server": "no-such-server"},
+            },
+        }
+
+        async for http in _client(app):
+            response = await http.post(
+                f"{BASE}/create_mcp_session",
+                json=body,
+                headers={"X-Turn-Idempotency-Key": record.idempotency_key},
+            )
+
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"]["error"] == "reference_not_found"
+
+        refreshed = await _refresh(db_session, record)
+        assert refreshed.write_applied is False
+        assert refreshed.applied_at is None
+
+        from sqlalchemy import func
+
+        from app.db.models.mcp_hub import McpSession
+
+        count = (
+            await db_session.execute(
+                select(func.count())
+                .select_from(McpSession)
+                .where(McpSession.name == body["tool_args"]["name"])
+            )
+        ).scalar_one()
+        assert count == 0

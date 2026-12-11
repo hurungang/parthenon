@@ -88,8 +88,16 @@ _INPUT_DATA_TYPE_FK = 'fk_agent_types_input_data_type'
 
 def upgrade() -> None:
     # ── Enums first: writers may only persist a label once it exists ─────────
-    op.execute("ALTER TYPE agent_output_type_enum ADD VALUE IF NOT EXISTS 'text'")
-    op.execute("ALTER TYPE agent_output_type_enum ADD VALUE IF NOT EXISTS 'json'")
+    # PostgreSQL cannot USE a value added by ``ALTER TYPE ... ADD VALUE`` in the
+    # same transaction that adds it. Alembic wraps the whole upgrade batch in a
+    # single transaction by default, so a later revision (b8d3f1a2c4e6) that
+    # references the new 'text'/'json' labels would fail on a from-scratch
+    # upgrade with ``UnsafeNewEnumValueUsageError``. Commit these additions in
+    # an autocommit block so they are visible to subsequent statements/revisions
+    # (dev/prod already have this revision applied, so this only affects replays).
+    with op.get_context().autocommit_block():
+        op.execute("ALTER TYPE agent_output_type_enum ADD VALUE IF NOT EXISTS 'text'")
+        op.execute("ALTER TYPE agent_output_type_enum ADD VALUE IF NOT EXISTS 'json'")
     # Guard-create: the type may already exist via model import.
     op.execute(
         "DO $$ BEGIN "

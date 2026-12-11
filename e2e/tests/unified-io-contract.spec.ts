@@ -36,7 +36,7 @@ const DT_FLIGHT_REQUEST = {
   dependent_parents: [], created_at: '2026-06-02T00:00:00Z', updated_at: '2026-06-02T00:00:00Z',
 }
 
-const DT_LEGACY = { ...DT_PASSENGER, id: 'dt-legacy', name: 'OldReport', slug: 'oldreport', is_guided_representable: false, schema: null, child_reference_count: 0, child_references: [] }
+const DT_LEGACY = { ...DT_PASSENGER, id: 'dt-legacy', name: 'OldReport', slug: 'oldreport', is_guided_representable: false, schema: { type: 'object', properties: { note: { type: 'string' } } }, child_reference_count: 0, child_references: [] }
 
 const DATA_TYPES = [DT_PASSENGER, DT_FLIGHT_REQUEST, DT_LEGACY]
 
@@ -82,7 +82,9 @@ async function setupWorld(page: Page, opts: { trackPosts?: unknown[] } = {}) {
   await mockApiCatchAllProxyAware(page)
   await standardSetup(page)
 
-  await page.route('**/api/v1/data-types', (route) => {
+  // Collection endpoint is called with a query string (page/page_size), so match
+  // on the path with an optional query — a bare glob would miss `?page=...`.
+  await page.route(/\/api\/v1\/data-types(\?.*)?$/, (route) => {
     if (route.request().method() === 'GET') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: DATA_TYPES, total: DATA_TYPES.length, page: 1, page_size: 50 }) })
     }
@@ -107,7 +109,7 @@ async function setupWorld(page: Page, opts: { trackPosts?: unknown[] } = {}) {
   await page.route('**/api/v1/data-types/dt-legacy*', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(DT_LEGACY) }))
 
-  await page.route('**/api/v1/agents/types', (route) => {
+  await page.route(/\/api\/v1\/agents\/types(\?.*)?$/, (route) => {
     if (route.request().method() === 'GET') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([AGENT_TYPED, AGENT_CONV, AGENT_LEGACY]) })
     }

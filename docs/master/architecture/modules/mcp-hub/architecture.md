@@ -83,6 +83,14 @@ flowchart LR
 
 See [Secret Protection & Key Custody](../../security/secret-protection.md).
 
+## Conversational Management Parity
+
+Server **and session** management is available conversationally through the Control Center Assistant at the same parity as the module's own screens: registering a server, adjusting its configuration, defining a session, binding a session's identity or role, designating the default session, and setting passthrough versus stored-credential behaviour.
+
+- **Sessions list under `manage`** — mirroring the module, session reads also require `manage`; parity is deliberately not relaxed to `read` to make the assistant friendlier.
+- **Credentials stay in the UI** — session and OAuth secrets are never echoed into a conversation and are entered only in the UI; the assistant reports configured indicators and accepts no secret field on a session write.
+- **Re-authentication is UI-only** — a session flagged as needing re-authentication keeps its stored reason and is completed in place on its own screen; the conversational path can report the state but cannot perform re-auth.
+
 ## Tool Execution Chain
 
 Tool invocation follows the existing Skill Engine → MCP Hub → External MCP Server chain, with the calling tenant's context carried end to end on signed internal headers. Session types (named protected-credential sessions vs. passthrough agent-JWT) are unchanged; identity tokens are resolved by Control Center within the tenant's scope only. See [Tool Execution](../tool-execution.md) for the call sequences.

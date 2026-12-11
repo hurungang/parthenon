@@ -309,10 +309,14 @@ class OutputService:
         filters: dict[str, Any] | None = None,
         tenant_id: uuid.UUID | None = None,
     ) -> tuple[list[AgentJob], int]:
-        """List completed auto/markdown type agent jobs that have output_data.
+        """List completed text-type agent jobs that have output_data.
 
-        Returns AgentJob records where the agent type's output_type is 'auto'
-        or 'markdown' and output_data is not null, ordered by newest first.
+        Returns AgentJob records whose agent type's declared result type is a
+        text surface — ``text`` (current vocabulary) plus the legacy ``auto``
+        and ``markdown`` values, which read as ``text`` — and whose
+        ``output_data`` is not null, ordered by newest first. Text results have
+        no typed ``AgentOutput`` record; this session-envelope listing is how
+        they stay browsable, legacy rows included.
 
         Args:
             db: Database session.
@@ -328,7 +332,17 @@ class OutputService:
         query = (
             select(AgentJob)
             .join(AgentType, AgentJob.agent_type_id == AgentType.id)
-            .where(AgentType.output_type.in_([AgentOutputType.auto, AgentOutputType.text]))
+            .where(
+                AgentType.output_type.in_(
+                    [
+                        AgentOutputType.auto,
+                        AgentOutputType.text,
+                        # Legacy value — reads as text, so legacy rows stay
+                        # visible on the text surface.
+                        AgentOutputType.markdown,
+                    ]
+                )
+            )
             .where(AgentJob.status == AgentJobStatus.completed)
             .where(AgentJob.output_data.isnot(None))
             .options(selectinload(AgentJob.agent_type))

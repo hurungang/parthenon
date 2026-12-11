@@ -227,8 +227,10 @@ async def test_load_bound_db_skill_returns_full_tools(isolated_db) -> None:
 
 @pytest.mark.asyncio
 async def test_context_preloads_only_dispatcher_for_bound_skills(isolated_db) -> None:
-    """Skill-bound tools are BOUND BARE; dispatcher + management meta tools
-    stay; the usage contract loads via load_skill."""
+    """Skill-bound tools are NOT preloaded; only the dispatcher tools are.
+
+    Structural lazy loading: the tool schema and invocation travel through
+    load_skill / use_skill_tool, never the initial context."""
     from app.api.v1.internal.agent_data import get_agent_context
 
     tenant = Tenant(id=uuid.uuid4(), slug="disp-ctx", name="Disp")
@@ -238,16 +240,16 @@ async def test_context_preloads_only_dispatcher_for_bound_skills(isolated_db) ->
 
     context = await get_agent_context(agent_type_id=agent_type.id, db=isolated_db)
 
-    assert "demo____createBooking" in context.allowed_tools
+    assert "demo____createBooking" not in context.allowed_tools
     assert "system____load_skill" in context.allowed_tools
-    assert "system____use_skill_tool" not in context.allowed_tools
-    bare_defs = [
+    assert "system____use_skill_tool" in context.allowed_tools
+    skill_defs = [
         td for td in context.tool_definitions
         if (td.get("function") or {}).get("name") == "demo__createBooking"
     ]
-    assert bare_defs, "skill-bound tool must be bound (bare)"
-    assert bare_defs[0]["function"]["description"] == ""
-    assert bare_defs[0]["function"]["parameters"].get("properties") == {}
+    assert not skill_defs, "skill-bound tool must NOT be preloaded"
+    # The skill summary survives so the model can load it on demand.
+    assert "booking-skill" in {s.name for s in context.skills}
 
 @pytest.mark.asyncio
 async def test_optimization_command_run_keeps_inherent_tools_preloaded(
@@ -301,6 +303,105 @@ async def test_optimization_command_run_keeps_inherent_tools_preloaded(
     for bare in get_inherent_tool_names():
         assert f"system____{bare}" in context.allowed_tools, bare
     assert "system____load_skill" in context.allowed_tools
-    # use_skill_tool was removed (anti-pattern): tools are called directly by
-    # name once their skill is loaded (bare-bound at init).
-    assert "system____use_skill_tool" not in context.allowed_tools
+    # Both stable dispatchers are always bound, including command runs.
+    assert "system____use_skill_tool" in context.allowed_tools
+
+
+# ── use_skill_tool ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_rejects_a_tool_not_bound_to_the_skill(
+    isolated_db,
+) -> None:
+    tenant = Tenant(id=uuid.uuid4(), slug="disp-inv-unbound", name="Disp")
+    isolated_db.add(tenant)
+    agent_type = await _make_agent_type(isolated_db, tenant.id)
+    await _make_bound_skill(isolated_db, tenant.id, agent_type.id)
+
+    with pytest.raises(HTTPException) as exc:
+        await skills_dispatch.invoke_skill_tool(
+            skills_dispatch.SkillDispatchRequest(
+                session_id=str(uuid.uuid4()),
+                agent_type_id=str(agent_type.id),
+                tool_args={
+                    "skill": "booking-skill",
+                    "tool": "demo____otherTool",
+                    "arguments": {},
+                },
+            ),
+            _stub_request(),
+            isolated_db,
+        )
+
+    assert exc.value.status_code == 404
+    assert "not bound to skill" in exc.value.detail
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_rejects_arguments_that_break_the_schema(
+    isolated_db,
+) -> None:
+    tenant = Tenant(id=uuid.uuid4(), slug="disp-inv-schema", name="Disp")
+    isolated_db.add(tenant)
+    agent_type = await _make_agent_type(isolated_db, tenant.id)
+    await _make_bound_skill(isolated_db, tenant.id, agent_type.id)
+
+    with pytest.raises(HTTPException) as exc:
+        await skills_dispatch.invoke_skill_tool(
+            skills_dispatch.SkillDispatchRequest(
+                session_id=str(uuid.uuid4()),
+                agent_type_id=str(agent_type.id),
+                tool_args={
+                    "skill": "booking-skill",
+                    "tool": "demo____createBooking",
+                    "arguments": {},
+                },
+            ),
+            _stub_request(),
+            isolated_db,
+        )
+
+    assert exc.value.status_code == 422
+    assert "guest" in exc.value.detail
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_dispatches_through_the_mcp_proxy(
+    isolated_db, monkeypatch
+) -> None:
+    tenant = Tenant(id=uuid.uuid4(), slug="disp-inv-ok", name="Disp")
+    isolated_db.add(tenant)
+    agent_type = await _make_agent_type(isolated_db, tenant.id)
+    await _make_bound_skill(isolated_db, tenant.id, agent_type.id)
+
+    captured: dict[str, object] = {}
+
+    async def _fake_proxy(body, db):
+        captured["tool_name"] = body.tool_name
+        captured["tool_args"] = body.tool_args
+        captured["agent_type_id"] = body.agent_type_id
+        return SimpleNamespace(result={"booking": "BR-1"})
+
+    monkeypatch.setattr(
+        "app.api.v1.internal.mcp_proxy.proxy_mcp_tool", _fake_proxy
+    )
+
+    response = await skills_dispatch.invoke_skill_tool(
+        skills_dispatch.SkillDispatchRequest(
+            session_id=str(uuid.uuid4()),
+            agent_type_id=str(agent_type.id),
+            tool_args={
+                "skill": "booking-skill",
+                "tool": "demo____createBooking",
+                "arguments": {"guest": "Ada"},
+            },
+        ),
+        _stub_request(),
+        isolated_db,
+    )
+
+    assert response == {"result": {"booking": "BR-1"}}
+    assert captured["tool_name"] == "demo____createBooking"
+    assert captured["tool_args"] == {"guest": "Ada"}
+    assert captured["agent_type_id"] == str(agent_type.id)

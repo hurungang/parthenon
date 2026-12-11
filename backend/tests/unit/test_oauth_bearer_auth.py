@@ -132,7 +132,7 @@ async def test_opaque_api_key_falls_through() -> None:
 
 
 async def test_invalid_token_returns_401(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _fake_validate(token: str) -> None:
+    async def _fake_validate(request: Any, token: str) -> None:
         return None
 
     monkeypatch.setattr(
@@ -156,7 +156,7 @@ async def test_invalid_token_returns_401(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 async def test_missing_sub_claim_returns_401(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _fake_validate(token: str) -> dict[str, Any]:
+    async def _fake_validate(request: Any, token: str) -> dict[str, Any]:
         return {"iss": "x"}  # no sub
 
     monkeypatch.setattr(
@@ -173,7 +173,7 @@ async def test_missing_sub_claim_returns_401(monkeypatch: pytest.MonkeyPatch) ->
 
 
 async def test_unresolvable_user_returns_401(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _fake_validate(token: str) -> dict[str, Any]:
+    async def _fake_validate(request: Any, token: str) -> dict[str, Any]:
         return {"sub": "u1"}
 
     monkeypatch.setattr(
@@ -196,7 +196,7 @@ async def test_unresolvable_user_returns_401(monkeypatch: pytest.MonkeyPatch) ->
 async def test_valid_token_seeds_state_and_holds_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def _fake_validate(token: str) -> dict[str, Any]:
+    async def _fake_validate(request: Any, token: str) -> dict[str, Any]:
         return {"sub": "user-123", "tenant": "acme"}
 
     monkeypatch.setattr(

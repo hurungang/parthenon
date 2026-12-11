@@ -32,6 +32,7 @@ import apiClient from '../../api/apiClient'
 import { useAllTools, useMcpServers } from '../../hooks/useMcpServers'
 import { useSkillRoles } from '../../hooks/useSkills'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
+import { HelpPopover } from '../common/HelpPopover'
 import type {
   AgentRole,
   CreateAndAssignResult,
@@ -853,14 +854,26 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
                         />
                       }
                       label={
-                        <Box>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                           <Typography variant="body2" component="span">
                             <code>{tool.name}</code>
                           </Typography>
                           {tool.description && (
-                            <Typography variant="caption" color="text.secondary" display="block">
-                              {tool.description}
-                            </Typography>
+                            <Box
+                              component="span"
+                              onClick={(event) => event.stopPropagation()}
+                              onMouseDown={(event) => event.stopPropagation()}
+                            >
+                              <HelpPopover
+                                ariaLabel={t('common.help')}
+                                title={tool.name}
+                                testId={`skill-tool-help-${tool.id}`}
+                              >
+                                <Typography variant="body2" component="div">
+                                  {tool.description}
+                                </Typography>
+                              </HelpPopover>
+                            </Box>
                           )}
                         </Box>
                       }

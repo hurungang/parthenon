@@ -1,4 +1,7 @@
 {
+  "common": {
+    "help": "Help"
+  },
   "app": {
     "title": "Parthenon AI Harness",
     "tagline": "Enterprise AI Orchestration Platform",
@@ -141,7 +144,27 @@
       "notYourWorkspace": "Not your workspace? Use a different workspace"
     },
     "noWorkspaceYet": "New to Parthenon?",
-    "createWorkspace": "Create your workspace"
+    "createWorkspace": "Create your workspace",
+    "workspaceLogin": {
+      "useWorkspaceAddress": "Sign in to a specific workspace",
+      "forgotWorkspace": "Forgot the workspace?",
+      "forgotWorkspaceNotice": "You'll sign in without a workspace address. If your account belongs to more than one, you'll choose after entering your credentials; a single workspace opens directly.",
+      "recovery": {
+        "notFoundTitle": "Workspace not found",
+        "notFoundBody": "We couldn't find a workspace at \"/{{slug}}\". Check the address, or sign in to your account and choose a workspace.",
+        "unavailableTitle": "Workspace unavailable",
+        "unavailableBody": "The workspace \"/{{slug}}\" can't be signed in to right now ({{status}}). Contact your workspace administrator, or sign in elsewhere.",
+        "lookupFailedTitle": "We couldn't check this workspace",
+        "lookupFailedBody": "Looking up \"/{{slug}}\" failed. Check your connection and try again, or sign in elsewhere.",
+        "signInElsewhere": "Sign in elsewhere"
+      }
+    },
+    "workspaceChooser": {
+      "title": "Choose a workspace",
+      "subtitle": "Your account belongs to more than one workspace. Choose the one you want to enter — one session is bound to one workspace.",
+      "selectionFailed": "Could not enter that workspace. Please choose another, or sign in again.",
+      "backToSignIn": "Back to sign in"
+    }
   },
   "mcp": {
     "title": "MCP Hub",
@@ -2292,9 +2315,15 @@
     "title": "System Config",
     "identityProvidersTitle": "Identity Providers Configuration",
     "oidcSetup": {
-      "title": "OIDC Provider Setup"
+      "title": "OIDC Provider Setup",
+      "rootUrl": "Root URL",
+      "homeUrl": "Home URL",
+      "redirectUris": "Redirect URIs",
+      "redirectCallback": "User OIDC login (PKCE)",
+      "redirectWildcard": "Wildcard for dev environments"
     },
     "saveSuccess": "Settings saved successfully",
+    "manageModelConfigs": "Manage model configurations",
     "workflowSection": "Plan & Workflow Authoring Model",
     "workflowHint": "One model per workspace authors plans and workflows. The choice applies to the current workspace only — other workspaces keep their own selection.",
     "workflowUsesTitle": "This model is used for:",
@@ -2377,6 +2406,7 @@
       "defaultRoleAgentExecutor": "Agent Executor",
       "defaultRoleAgentViewer": "Agent Viewer",
       "advancedOptions": "Advanced Options",
+      "endpointsAutoDiscovered": "The endpoints below are auto-discovered from the issuer URL.",
       "authorizationEndpoint": "Authorization Endpoint",
       "tokenEndpoint": "Token Endpoint",
       "jwksEndpoint": "JWKS Endpoint",
@@ -2814,6 +2844,194 @@
       }
     }
   },
+  "platformEmail": {
+    "availability": {
+      "not_configured": "Not configured",
+      "configured_unverified": "Configured — not yet verified",
+      "working": "Working",
+      "failing": "Failing",
+      "notice": {
+        "not_configured": {
+          "title": "Email delivery isn't configured on this deployment",
+          "body": "Verification, password-reset and password-changed email cannot be sent right now. This affects everyone — it is not specific to your address."
+        },
+        "configured_unverified": {
+          "title": "Email delivery is configured but not yet verified",
+          "body": "The settings and credential are saved, but no message has been proven to leave Parthenon yet, so delivery isn't guaranteed."
+        },
+        "working": {
+          "title": "Email delivery is working",
+          "body": "Account lifecycle email is being delivered by this deployment."
+        },
+        "failing": {
+          "title": "Email delivery is currently failing on this deployment",
+          "body": "Verification and reset email are unavailable for every visitor until a successful send restores it. Nothing is retried into a silent success."
+        },
+        "failureReason": "Last failure reason: {{reason}}",
+        "registrationClosed": "Self-serve registration is unavailable while this is the case — no account or workspace is created."
+      }
+    },
+    "providerFamilies": {
+      "smtp": "SMTP relay",
+      "sendgrid": "SendGrid",
+      "resend": "Resend"
+    },
+    "consumers": {
+      "registration_verification": "Registration verification",
+      "password_reset": "Password reset",
+      "password_changed": "Password-changed notice",
+      "test_send": "Test send"
+    },
+    "deliveryStatuses": {
+      "pending": "Pending",
+      "delivered": "Delivered",
+      "failed": "Failed"
+    },
+    "card": {
+      "title": "Email integration",
+    "helpTitle": "How platform email works",
+      "subtitle": "One platform-wide sender for account lifecycle mail — verification, password reset and password-changed notices. Not a tenant notification channel.",
+      "notConfiguredTitle": "No platform email integration is configured",
+      "notConfiguredBody": "Verification and password-reset email cannot be sent. Self-serve registration is unavailable while this is the case — no account or workspace is created. Existing accounts, workspaces and OIDC sign-in keep working.",
+      "configure": "Configure email",
+      "visitorHeading": "What email-dependent screens show right now",
+      "visitorBody": "“Email delivery isn't configured on this deployment.” The same message is shown to every visitor, with no address-specific behaviour, and the sign-up form is replaced by that message.",
+      "providerFamily": "Provider family",
+      "senderAddress": "Sender address",
+      "credential": "Credential",
+      "credentialConfigured": "Configured",
+      "credentialNotConfigured": "Not configured",
+      "lastTest": "Last test",
+      "availability": "Availability",
+      "availabilityNotes": {
+        "working": "Last successful send {{time}}. Status only becomes Working after a real send succeeds.",
+        "failing": "Last failure {{time}}. A later successful send moves it back to Working.",
+        "unproven": "Saved configuration. No message has been sent yet, so delivery is unproven.",
+        "disabled": "Switched off by an operator. The configuration and credential are kept, but nothing is sent while it is off."
+      },
+      "stateWorkingTitle": "Tested and working",
+      "stateWorkingBody": "Verification, password-reset and password-changed email are being delivered through this integration.",
+      "stateUnprovenTitle": "Configured is not the same as working",
+      "stateUnprovenBody": "The settings are saved and the credential is stored — but nothing has been sent with them yet. Status becomes Working only after a send succeeds, and a failure moves it to Failing. Registration is offered, but verification delivery cannot be guaranteed.",
+      "stateFailingTitle": "Platform email is failing",
+      "stateFailingBody": "The last send failed: {{reason}}. Verification and reset email degrade visibly for every visitor, and self-serve registration is unavailable — no account is created. Nothing else in the platform is affected and nothing is retried into a silent success.",
+      "stateDisabledTitle": "Integration disabled — configuration kept",
+      "stateDisabledBody": "No platform email is sent while the integration is off, so availability reads Not configured. Verification and reset steps say so honestly, and self-serve registration is unavailable — no account is created. Enabling it again sends nothing by itself until a real attempt succeeds.",
+      "actionEdit": "Edit configuration",
+      "actionTestSend": "Send test email",
+      "actionDisable": "Disable",
+      "actionEnable": "Enable integration",
+      "actionRemove": "Remove integration",
+      "registrationClosed": "Self-serve registration is closed while email delivery is not configured or failing — no account or workspace is created.",
+      "loadError": "The platform email integration could not be loaded.",
+      "footerCredentialNote": "Credential values are never returned to this page — only “configured”.",
+      "independentNote": "Platform email is independent of the tenancy switch — it works the same whether multi-tenancy is on or off, and it is never a tenant notification channel."
+    },
+    "edit": {
+      "titleCreate": "Configure platform email",
+      "titleEdit": "Edit platform email integration",
+      "subtitle": "Exactly one integration is in force. It sends verification, password-reset and password-changed email for every workspace.",
+      "providerFamily": "Provider family",
+      "providerFamilyHelp": "The same families the platform already supports for notifications.",
+      "senderAddress": "Sender address",
+      "senderAddressHelp": "The From address every platform email uses. Your provider must authorise this sender.",
+      "senderName": "Sender name",
+      "senderAddressPlaceholder": "no-reply@your-domain.com",
+      "senderNamePlaceholder": "Parthenon",
+      "relayHost": "Relay host",
+      "relayHostPlaceholder": "smtp.example.com",
+      "relayPort": "Port",
+      "relayPortPlaceholder": "587",
+      "relayUsername": "Username",
+      "relayUsernamePlaceholder": "apikey",
+      "requireTls": "Require TLS",
+      "relayPassword": "Relay password",
+      "apiKey": "API key",
+      "apiKeyProviderTitle": "API-key provider",
+      "apiKeyProviderBody": "No relay host is needed. The integration talks to the provider API using the API key below and sends from the sender address above.",
+      "credentialKeepHint": "A credential is stored and marked configured. Leave this blank to keep it — the stored value is never returned to this screen. Typing a new value replaces it.",
+      "credentialFirstHint": "Stored encrypted at rest. After saving, only a configured indicator is shown — never the value.",
+      "credentialKeepPlaceholder": "Stored — leave blank to keep it",
+      "credentialPlaceholder": "Paste the credential",
+      "credentialNeverEchoedTitle": "Credentials are never echoed",
+      "credentialNeverEchoedBody": "Not in this form, a confirmation, a response, an export, a log or an audit entry. Saving without re-entering the secret preserves it.",
+      "save": "Save integration",
+      "saveChanges": "Save changes",
+      "errors": {
+        "senderAddressRequired": "A sender address is required.",
+        "senderAddressInvalid": "Enter a valid sender email address.",
+        "senderNameTooLong": "The sender name must be at most 200 characters.",
+        "relayHostRequired": "A relay host is required for an SMTP relay.",
+        "portRequired": "Port is required for an SMTP relay.",
+        "portRange": "The port must be a number between 1 and 65535.",
+        "relayUsernameRequired": "A username is required for an SMTP relay.",
+        "credentialRequired": "A credential is required the first time the integration is configured."
+      }
+    },
+    "test": {
+      "title": "Send test email",
+      "subtitle": "Sends one message through {{provider}} as {{sender}}. The outcome updates the integration's status and last test time.",
+      "from": "From",
+      "provider": "Provider",
+      "recipient": "Recipient",
+      "recipientHelp": "Any address you can check. This is a real send through the configured provider — the only way status earns “Working”.",
+      "send": "Send test email",
+      "sending": "Sending…",
+      "sendAgain": "Send another test",
+      "sentTitle": "Test message delivered",
+      "sentBody": "Delivered to {{recipient}} at {{time}}. Status is now Working and the last test time is updated.",
+      "unconfirmedTitle": "Test message accepted — delivery not confirmed",
+      "unconfirmedBody": "The provider accepted the message but returned no delivery confirmation, so working status is not claimed.",
+      "unavailableTitle": "Test message not sent",
+      "unavailableBody": "Platform email is not configured or is disabled, so no message was sent. Nothing was retried.",
+      "failedTitle": "Test message failed",
+      "failedBody": "{{reason}}. Status is now Failing. Self-serve registration is unavailable, and verification and reset email degrade visibly for every visitor. Nothing else is affected, and nothing is retried into a false success.",
+      "unknownReason": "The provider did not return a reason.",
+      "invalidRecipient": "Enter a valid email address to send a test message.",
+      "requiresConfigured": "Configure and enable the integration before sending a test."
+    },
+    "destructive": {
+      "disableTitle": "Disable platform email",
+      "disableSubtitle": "The configuration and the stored credential are kept. Nothing is sent while the integration is off.",
+      "disableWarningTitle": "Platform email stops immediately",
+      "disableWarningBody": "Verification and reset email become unavailable for every visitor, availability reads Not configured, and self-serve registration is unavailable — no account is created — while it is off. Existing accounts and workspaces are unaffected, and password changes are never blocked.",
+      "disableHint": "To delete the configuration and destroy the credential, use Remove integration instead.",
+      "disableConfirm": "Disable integration",
+      "removeTitle": "Remove platform email integration",
+      "removeSubtitle": "Exactly one integration is in force. Removing it leaves the platform with no sender for lifecycle mail.",
+      "removeWarningTitle": "Email will stop until a new integration is configured",
+      "removeWarningBody": "This is a deliberate, explicit step — not a toggle you can flip back without re-entering the settings and credential.",
+      "removeImpactRegistration": "Self-serve registration stops: the sign-up form is replaced by an honest “verification email cannot be sent” message for every visitor.",
+      "removeImpactUnverified": "New unverified accounts cannot activate: they stay blocked at sign-in and their resend action fails honestly until a new integration works.",
+      "removeImpactReset": "Password reset email becomes unavailable: the sign-in entry point carries the same deployment-level message for all visitors.",
+      "removeImpactSafe": "Verified accounts and workspaces are unaffected: sign-in, workspace use and existing passwords keep working. Password changes are never blocked — only the notice is.",
+      "removeAck": "I understand platform email will stop until a new integration is configured, that registration becomes unavailable, and that the stored credential is destroyed.",
+      "removeConfirm": "Remove integration",
+      "working": "Working…"
+    },
+    "deliveries": {
+      "title": "Platform email delivery record",
+      "subtitle": "One record per attempt — consumer, recipient, outcome and failure reason. Support can answer “did it send, and why not?”",
+      "emptyTitle": "No platform email attempts yet",
+      "emptyConfigured": "No message has been sent with this integration yet. Status stays “configured, not yet verified” until a send succeeds.",
+      "emptyNotConfigured": "The integration is not configured, so no platform email has been sent.",
+      "filterConsumer": "Consumer",
+      "filterStatus": "Outcome",
+      "all": "All",
+      "dateFrom": "From date",
+      "dateTo": "To date",
+      "time": "Time",
+      "consumer": "Consumer",
+      "recipient": "Recipient",
+      "outcome": "Outcome",
+      "failureReason": "Failure reason",
+      "pageInfo": "Page {{page}}",
+      "previous": "Previous",
+      "next": "Next",
+      "footer": "Records never contain a credential, message body, link or token. Newest first.",
+      "loadError": "The delivery record could not be loaded."
+    }
+  },
   "tenant": {
     "settings": {
       "title": "Workspace Settings",
@@ -2941,6 +3159,7 @@
     "title": "Decision Model Providers",
     "addProvider": "Add Provider",
     "editProvider": "Edit Provider",
+    "providerHelpTitle": "Provider fields",
     "providerTypeHint": "The vendor type determines the API dialect and cannot be changed later.",
     "providerTypeLockedHint": "Locked — changing the vendor type would invalidate this provider's models and credentials.",
     "syncModels": "Sync models from vendor",
@@ -3116,6 +3335,314 @@
       "stateKeyRequired": "Each state mapping needs a state key and data key.",
       "mapPlaceholder": "Map `{{key}}` to an input property.",
       "readinessRequiresTypes": "Enabling requires an input data type and at least one question (the answer contract) — set them above, or save as a disabled draft."
+    }
+  },
+  "verification": {
+    "registrationUnavailable": {
+      "title": "Registration is unavailable",
+      "body": "Verification email cannot be sent on this deployment, so we can't create an account that could never be activated. No account or workspace was created. This message is the same for every visitor.",
+      "goToSignIn": "Go to sign in"
+    },
+    "checkEmail": {
+      "title": "Check your email",
+      "subtitle": "Your workspace was created, but you're not signed in. Sign-in is locked until {{email}} is verified.",
+      "subtitleNoEmail": "Your workspace was created, but you're not signed in. Sign-in is locked until your email address is verified.",
+      "directOpen": "We don't have your registration details any more. Request a new verification email below, or sign in to try again.",
+      "emailInputLabel": "Your email address",
+      "emailInputHelper": "Enter the address you registered with to request a new verification email.",
+      "accountCreated": "Account created — unverified",
+      "accountCreatedDetail": "No authenticated session was issued at registration.",
+      "workspaceCreated": "Workspace created",
+      "workspaceCreatedDetail": "{{name}} is reserved for you but cannot be used until verification.",
+      "workspaceCreatedDetailNoName": "Your workspace is reserved for you but cannot be used until verification.",
+      "signInLocked": "Sign-in locked",
+      "signInLockedDetail": "Signing in with the correct password is refused with an \"email not verified\" message until this link is opened.",
+      "expiryNote": "The link works once and expires in 24 hours.",
+      "backToSignIn": "Back to sign in",
+      "outcome": {
+        "sent": {
+          "title": "Verification email sent",
+          "body": "Sent to {{email}} just now. It works once and expires in 24 hours."
+        },
+        "unconfirmed": {
+          "title": "Verification email not confirmed",
+          "body": "Platform email is configured but hasn't been proven with a test send, so we can't confirm the message left Parthenon. Your account stays unverified until you open the link."
+        },
+        "unavailable": {
+          "title": "We couldn't send the verification email",
+          "body": "No verification message was sent. Your account stays unverified and sign-in stays locked until a platform operator restores email delivery."
+        },
+        "unknown": "A verification email should have been sent when your workspace was created. If it never arrived, request a new one below."
+      }
+    },
+    "resend": {
+      "action": "Resend verification email",
+      "sending": "Requesting a new email…",
+      "hint": "Check your spam folder before resending — the link works once and expires in 24 hours.",
+      "retryIn": "You can ask again in {{seconds}}s.",
+      "failed": "We couldn't request a new verification email. Please try again.",
+      "throttled": {
+        "title": "You've asked for this recently",
+        "body": "No new message was sent. Try again in {{seconds}}s. If nothing arrives after that, ask your platform operator to check the platform email integration."
+      },
+      "outcome": {
+        "unconfirmed": {
+          "title": "Request received — delivery not confirmed",
+          "body": "If an account still needs verification, a new email was requested for {{email}}. Platform email is configured but has not been proven with a test send, so delivery can't be confirmed yet."
+        },
+        "unavailable": {
+          "title": "No new email could be sent",
+          "body": "Email delivery is unavailable on this deployment, so nothing was sent to {{email}}. Your account stays unverified until a platform operator restores email."
+        }
+      }
+    },
+    "result": {
+      "verifying": "Verifying your email address…",
+      "workspaceLabel": "Workspace: {{name}}",
+      "verified": {
+        "title": "Your email address is verified",
+        "body": "Your address is confirmed. You can now sign in and use your workspace."
+      },
+      "already_verified": {
+        "title": "Your email address is already verified",
+        "body": "This address was confirmed earlier. Sign in to continue — opening the link again changed nothing."
+      },
+      "expired": {
+        "title": "This verification link has expired",
+        "body": "Verification links expire 24 hours after they are sent. This one is past that window, so it can't confirm your address. Your account stays unverified until a new link is opened."
+      },
+      "consumed": {
+        "title": "This verification link has already been used",
+        "body": "Each link works once. This one has already been opened, so it can't be used again."
+      },
+      "superseded": {
+        "title": "A newer verification link was issued",
+        "body": "Only the newest verification email works. Open the most recent link, or request a new one below."
+      },
+      "revoked": {
+        "title": "This verification link is no longer valid",
+        "body": "The link can't confirm your address any more. Request a new verification email to activate the account."
+      },
+      "unknown": {
+        "title": "This verification link isn't valid",
+        "body": "We couldn't match this link to a verification request. Request a new verification email to continue."
+      },
+      "missingToken": {
+        "title": "This link is incomplete",
+        "body": "The verification link is missing its token, so it can't confirm an address. Open the link from your email exactly as it was sent, or request a new one."
+      },
+      "error": {
+        "title": "We couldn't check this verification link",
+        "body": "Something went wrong while confirming your address. Your account hasn't changed. Try again, or request a new verification email."
+      },
+      "retry": "Try again",
+      "linkSpentTitle": "This link is now spent",
+      "linkSpentBody": "It works once. Opening it again reports that the address is already verified, with no further effect.",
+      "continueToSignIn": "Continue to sign in",
+      "continueToWorkspaceSignIn": "Continue to workspace sign-in",
+      "requestNewLink": "Request a new verification email",
+      "backToSignIn": "Back to sign in"
+    },
+    "signInRefusal": {
+      "title": "Email not verified — sign-in is locked",
+      "subtitle": "Your password is correct, but this account can't sign in until {{email}} is verified.",
+      "notWrongPassword": "This is not a wrong password",
+      "notWrongPasswordBody": "The account's email address has never been confirmed. Until it is, no workspace or capability is available — the sign-in is refused rather than opening a partially usable account.",
+      "whatToDo": "What to do",
+      "step1": "Open the verification link we emailed you. It was sent when the workspace was created; it works once and expires in 24 hours.",
+      "step2": "Request it again if it never arrived — asking too often is throttled with a plain \"try again later\".",
+      "step3": "Then sign in with the same password. Verification is the only thing unlocking this account.",
+      "resetWontUnlockTitle": "Resetting your password won't unlock this",
+      "resetWontUnlockBody": "A password reset never verifies an address. After a reset, sign-in stays blocked until the address is confirmed.",
+      "openCheckEmail": "Open the check-email screen",
+      "backToSignIn": "Back to sign in"
+    }
+  },
+  "account": {
+    "menuLabel": "Account menu",
+    "menuEntry": "Account settings",
+    "title": "Account settings",
+    "subtitle": "Your Parthenon account. It is one account across every workspace you belong to.",
+    "card": {
+      "title": "Account",
+      "subtitle": "One Parthenon account, separate from any workspace membership."
+    },
+    "name": "Name",
+    "role": "Role",
+    "roleUnknown": "Not available",
+    "email": "Email address",
+    "emailUnknown": "Not available",
+    "verified": "Verified",
+    "verifiedOn": "Verified on",
+    "verifiedAtUnknown": "Not recorded",
+    "providerOwned": "Provider-managed",
+    "providerOwnedTitle": "This address is managed by your identity provider",
+    "providerOwnedBody": "Your organisation signs you in through its identity provider, so your address and credentials are verified there — not by Parthenon's platform email.",
+    "verificationIsOneTime": "Verification is a one-time gate at first sign-in. No reminder or banner is needed.",
+    "verifiedNotice": {
+      "title": "Your email address is verified",
+      "body": "Sign-in and every workspace are available. Nothing needs attention here."
+    },
+    "statusUnavailable": "Verification details are unavailable for this account right now.",
+    "backToDashboard": "Back to dashboard"
+  },
+  "passwordRules": {
+    "title": "Password requirements",
+    "length": "At least 8 characters",
+    "maxLength": "At most 128 characters",
+    "letter": "At least one letter",
+    "digit": "At least one number"
+  },
+  "passwordReset": {
+    "backToSignIn": "Back to sign in",
+    "forgotLink": "Forgot password?",
+    "request": {
+      "title": "Reset your password",
+      "subtitle": "Enter the email address for your platform account and we'll send a link to choose a new password.",
+      "emailLabel": "Email address",
+      "emailPlaceholder": "you@company.com",
+      "emailError": "Enter the email address you use to sign in.",
+      "submit": "Send reset instructions",
+      "submitting": "Sending…",
+      "federatedHint": "This form is for Parthenon platform accounts. If your organisation manages your sign-in, use your identity provider."
+    },
+    "confirmation": {
+      "title": "Check your email",
+      "body": "If an account exists for {{email}}, we've sent reset instructions.",
+      "hint": "The link expires in {{minutes}} minutes and works once. If it hasn't arrived, check your spam folder.",
+      "resend": "Send another link",
+      "differentAddress": "Use a different address"
+    },
+    "unavailable": {
+      "title": "We couldn't send the reset email",
+      "subtitle": "Nothing on your account has changed.",
+      "whatToDo": "What to do",
+      "step1": "Contact your workspace administrator and tell them you're locked out and which address is on your account.",
+      "step2": "Ask them to restore email delivery — only the platform operator can configure outbound email for this deployment.",
+      "step3": "Return here and request the reset again once email works. Until then, don't wait on a link.",
+      "retry": "Try the request again"
+    },
+    "throttled": {
+      "title": "Too many reset requests",
+      "body": "We limit how often reset instructions can be sent. Try again in {{seconds}} seconds.",
+      "noEmail": "No new email was sent. The last link we emailed is still valid until it expires.",
+      "button": "Send again in {{seconds}}s",
+      "hint": "This limit applies whether or not an account exists for the address."
+    },
+    "federated": {
+      "title": "Your password is managed by your identity provider",
+      "providerFallback": "your identity provider",
+      "requestBody": "You asked to reset your Parthenon password. This account signs in through {{provider}}, and Parthenon never holds a password for it.",
+      "resetBody": "This reset link belongs to an account that signs in through {{provider}}. Parthenon never holds a password for it, so there is nothing to reset here.",
+      "changeBody": "This account signs in through {{provider}}. Parthenon never holds a password for it, so it can't be changed here.",
+      "nothingToChangeTitle": "Nothing to change here",
+      "nothingToChangeBody": "Resetting or changing a password in Parthenon would have no effect on how you sign in — your credentials live with {{provider}}.",
+      "howToChange": "How to change it",
+      "step1": "Open your identity provider ({{provider}}) and sign in.",
+      "step2": "Use its password recovery, or update the credential from your profile there.",
+      "step3": "Return here and sign in with your provider as usual.",
+      "goToProvider": "Go to your identity provider",
+      "backToSignIn": "Back to sign in"
+    },
+    "reset": {
+      "title": "Choose a new password",
+      "subtitle": "Set a new password for your account.",
+      "newPassword": "New password",
+      "confirmPassword": "Confirm new password",
+      "matchError": "Passwords do not match.",
+      "submit": "Set new password",
+      "submitting": "Saving…",
+      "cancel": "Cancel and return to sign in",
+      "expiryHint": "Existing password requirements apply. This link works once and expires after 30 minutes.",
+      "weakPassword": "Your new password doesn't meet the requirements above.",
+      "requestNewLink": "Request a new link",
+      "signInInstead": "Sign in instead",
+      "state": {
+        "expired": {
+          "title": "This reset link has expired",
+          "body": "Reset links are valid for 30 minutes. This one is past that window, so it can't be used to set a new password. Your current password still works and nothing has changed."
+        },
+        "used": {
+          "title": "This link has already been used",
+          "body": "Each reset link works once. This one has already set a password, so it can't be used again. If you set it, sign in with the new password; if you didn't, request a fresh link."
+        },
+        "superseded": {
+          "title": "A newer reset link was issued",
+          "body": "Only the most recent reset link works. Open the newest email, or request a new link below."
+        },
+        "revoked": {
+          "title": "This reset link is no longer valid",
+          "body": "The link can't set a password any more. Your current password still works — request a new link to continue."
+        },
+        "invalid": {
+          "title": "This reset link isn't valid",
+          "body": "We couldn't match this link to a reset request. Open the link from your email exactly as it was sent, or request a new one."
+        }
+      }
+    },
+    "success": {
+      "title": "Your password has been changed",
+      "subtitle": "All sessions were signed out, including this one. Sign in again with your new password.",
+      "signedOutTitle": "Signed out everywhere",
+      "signedOutBody": "Every signed-in session for this account has ended — including the browser you reset from. Sign in again with your new password.",
+      "verifyRequiredTitle": "Verify your email before you can sign in",
+      "verifyRequiredBody": "Resetting a password never verifies an address. Your email address isn't verified yet, so sign-in stays blocked until you complete email verification.",
+      "verifyEmailLabel": "Your email address",
+      "verifyEmailHelper": "Enter the address on your account to request a new verification email.",
+      "continueToSignIn": "Continue to sign in"
+    },
+    "delivery": {
+      "sent": {
+        "title": "Confirmation email sent",
+        "body": "We emailed your account to confirm the password changed."
+      },
+      "unconfirmed": {
+        "title": "Confirmation email not confirmed",
+        "body": "Platform email is configured but hasn't been proven with a test send, so we can't confirm the message left Parthenon. Your password change is recorded and active."
+      },
+      "unavailable": {
+        "title": "Confirmation email not available",
+        "body": "Password email is not available on this deployment, so no confirmation was sent. Your password change is recorded and active."
+      },
+      "failed": {
+        "title": "Confirmation email could not be sent",
+        "body": "The email provider rejected the confirmation message, so delivery failed. Your password change is recorded and active."
+      },
+      "not_attempted": {
+        "title": "No confirmation email sent",
+        "body": "No confirmation email was attempted. Your password change is recorded and active."
+      }
+    },
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "invalidEmail": "Enter a valid email address."
+    }
+  },
+  "changePassword": {
+    "menuEntry": "Change password",
+    "title": "Change password",
+    "subtitle": "For your Parthenon account {{email}}",
+    "subtitleNoEmail": "For your Parthenon platform account",
+    "accountWideTitle": "This account is shared across workspaces",
+    "accountWideBody": "Changing your password here changes it for every workspace you sign in to, and signs you out on your other devices. This device stays signed in.",
+    "currentPassword": "Current password",
+    "currentPasswordIncorrect": "Current password is incorrect.",
+    "newPassword": "New password",
+    "confirmPassword": "Confirm new password",
+    "matchError": "Passwords do not match.",
+    "submit": "Update password",
+    "submitting": "Updating…",
+    "cancel": "Cancel",
+    "weakPassword": "Your new password doesn't meet the requirements above.",
+    "federatedHint": "Federated accounts can't change a password here — their identity provider owns the credential.",
+    "success": {
+      "title": "Password updated",
+      "subtitle": "Your new password is active for every workspace you belong to.",
+      "otherSessionsTitle": "Other sessions signed out",
+      "otherSessionsBody": "Every other signed-in session ended. This device stays signed in with a new session token.",
+      "accountWideTitle": "One account, every workspace",
+      "accountWideBody": "Use the new password everywhere you sign in with this account.",
+      "done": "Done"
     }
   }
 }

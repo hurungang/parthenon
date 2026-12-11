@@ -71,7 +71,7 @@ These values are entered via the System Config UI after super admin login in Ste
 
 **Deployments migrating from pre-refinement (existing `config/identity.yaml`)**
 
-If you are upgrading an existing deployment that used `config/identity.yaml`, ensure the file is still accessible from the Control Center container. The Bootstrap Service will automatically migrate its contents to the database on first startup. Keep the deprecated `OIDC_*` environment variables set for the migration — they are read only during this one-time migration. After migration is verified, remove the `OIDC_*` vars and the `config/identity.yaml` mount.
+If you are upgrading an existing deployment that used `config/identity.yaml`, ensure the file is still accessible from the Control Center container. The one-time startup migration converts its contents to the database; it is not a runtime configuration source. Keep the deprecated `OIDC_*` environment variables set for that migration — they are read only during this one-time step. After migration is verified, remove the `OIDC_*` variables and the `config/identity.yaml` mount.
 
 ---
 
@@ -90,10 +90,11 @@ Pay special attention to:
 - `MCP_HUB_CREDENTIAL_ENCRYPTION_KEY` — must be set before the first MCP session is created; changing this key after credentials are stored requires re-encrypting all stored credentials
 - `API_KEY_HASH_SECRET` — must be set before the first API key is created. Generate a cryptographically random 32+ character string and store it in your secrets manager. Changing this value later invalidates all previously issued API keys.
 - `OTEL_SERVICE_NAME` — set uniquely per container so telemetry can be filtered per service
+- **`FRONTEND_BASE_URL`** — set on Control Center to the public HTTPS origin users actually open (no trailing slash required; default `http://localhost:5173`). It builds the absolute verification and password-reset links inside platform account mail. A wrong value produces links the user cannot follow even though the token is valid. Account-lifecycle mail itself is configured in Platform Settings (Step 11), not in environment variables.
 
 > **Critical — Setup-only variables:** `KEYCLOAK_ADMIN` and `KEYCLOAK_ADMIN_PASSWORD` must **NOT** be set on the Control Center runtime service. These are consumed exclusively by the consolidated setup tool (Step 6). The Control Center no longer receives or uses Keycloak admin credentials — set them only in the setup tool's environment or a one-shot setup Job.
 
-> **Note on `config/identity.yaml`:** For bundled Keycloak deployments, `config/identity.yaml` is written automatically by the consolidated setup tool in Step 6. For external provider deployments, all OIDC configuration is provided via environment variables — the YAML file can be omitted entirely. Environment variables always take precedence over YAML values. Operators should NOT hand-edit this file for settings managed by the setup tool. See [configuration-files.md](configuration-files.md) for the full reference.
+> **Note on `config/identity.yaml`:** For bundled Keycloak deployments, the consolidated setup tool in Step 6 provisions the realm, clients, roles, and admin user and may emit this file for the legacy migration path. The file is consumed **only** by the one-time `identity.yaml` → database migration; no runtime service reads it afterwards. For external provider deployments, all OIDC configuration is entered in the System Config UI — the YAML file can be omitted entirely. Operators should NOT hand-edit this file. See [configuration-files.md](configuration-files.md) for the full reference.
 
 ---
 
@@ -262,6 +263,8 @@ After the three-tier bootstrap:
 9. Trigger a tool sync for the registered MCP server to populate the tool catalogue
 10. Define initial roles and permissions appropriate for the deployment
 11. Configure at least one notification channel if notifications are required
+12. **Configure and test the platform email integration (required for self-serve onboarding).** Open Platform Settings → Platform Email, choose SMTP / SendGrid / Resend, enter the sender identity, provider fields and the write-only credential, save, then send a test to an address you control and confirm the derived state becomes **working**. This is not a purely optional integration: while it is absent, disabled or failing, **self-serve registration is refused up front for every visitor** (nothing written) and newly registered unverified accounts cannot sign in, while existing verified accounts and OIDC-federated sign-in are unaffected. There is no tenant channel to designate and no channel-id setting; all configuration is database-backed and encrypted with `CREDENTIAL_VAULT_KEY`.
+13. Confirm `FRONTEND_BASE_URL` on Control Center is the public Web UI origin, then verify the public password-reset capability probe reports email available and the expected link lifetime. Reset does not work until a working integration exists, and the documented locked-out-user fallback is in [operational-runbooks.md](operational-runbooks.md) §15.
 
 ---
 

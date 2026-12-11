@@ -28,6 +28,26 @@ _DEFAULT_INITIAL_ADMIN_PASSWORD = "admin"
 
 # Demo tenant realm (opt-in: `identity --tenant-demo`)
 _DEFAULT_TENANT_DEMO_REALM = "parthenon-acme"
+
+
+def _ui_redirect_uris() -> list[str]:
+    """Browser origins allowed to receive the OIDC redirect.
+
+    Localhost is always allowed for development. A deployed environment adds
+    its public origin through PUBLIC_FRONTEND_URL so the UI client is not
+    restricted to localhost.
+    """
+    uris = [
+        "http://localhost:5173/*",
+        "http://localhost:5174/*",
+        "http://localhost:4173/*",
+        "http://localhost:3000/*",
+    ]
+    public_url = os.environ.get("PUBLIC_FRONTEND_URL", "").strip().rstrip("/")
+    if public_url:
+        uris.append(f"{public_url}/*")
+    return uris
+
 _TENANT_DEMO_USERS = [
     {"username": "acme-admin", "password": "acme-admin"},
     {"username": "acme-user", "password": "acme-user"},
@@ -159,12 +179,7 @@ async def _setup_bundled_keycloak(
             token,
             realm_name,
             ui_client_id,
-            redirect_uris=[
-                "http://localhost:5173/*",
-                "http://localhost:5174/*",
-                "http://localhost:4173/*",
-                "http://localhost:3000/*",
-            ],
+            redirect_uris=_ui_redirect_uris(),
             public_client=True,
         )
         report.append(_r("ui_client", "created", f"Created public client '{ui_client_id}' in '{realm_name}'"))

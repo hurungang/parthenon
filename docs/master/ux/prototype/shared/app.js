@@ -35,6 +35,11 @@ const viewTitles = {
   'intervene-requests': 'Intervene Requests',
   'data-types': 'Agent Data Types',
   'decision-tools': 'Decision Tools',
+  'platform-email': 'Platform Email Integration',
+  'workspace-signin': 'Workspace Sign-In',
+  'check-email': 'Check Your Email',
+  'verify-email': 'Verify Email',
+  'password-access': 'Password Reset & Change',
   'agent-outputs': 'Agent Outputs',
   'project-showcase': 'Project Showcase',
   'api-keys': 'API Key Management',
@@ -1968,9 +1973,9 @@ if(e.key==='Escape'){['tenantPickerModal','dctDialog','soDialog'].forEach(functi
      • the sidebar uses real <a href="page.html#view-x"> links
      • #view-x in the URL selects the view on load and on hashchange
    ═══════════════════════════════════════════════════════════════════════════ */
-var PAGE_OF_VIEW = {"dashboard": "index","project-showcase": "index","setup-wizard": "index","agents": "agents","agent-roles": "agents","agent-identities": "agents","agent-management-panel": "agent-panel","agent-executions": "executions","runtime-monitor": "executions","agent-trails": "executions","agent-logs": "executions","skills": "skills-sops","sops": "skills-sops","data-types": "data-results","agent-outputs": "data-results","results": "data-results","schedules": "schedules","mcp-hub": "integrations","notifications": "integrations","api-keys": "integrations","agent-clients": "integrations","gateway": "integrations","system-config": "system","model-configs": "system","permissions": "system","observability": "system","security-audit": "system","decision-tools": "decision","sysone-providers": "decision","tenant-settings": "tenancy","tenant-members": "tenancy","tenant-identity-providers": "tenancy","platform-settings": "tenancy","platform-tenants": "tenancy","platform-audit": "tenancy","chat": "chat","conversational-intervention": "chat","intervene-requests": "chat"};
-var PAGE_FILES = {"index": "index.html","agents": "modules/agents.html","agent-panel": "modules/agent-panel.html","executions": "modules/executions.html","skills-sops": "modules/skills-sops.html","data-results": "modules/data-results.html","schedules": "modules/schedules.html","integrations": "modules/integrations.html","system": "modules/system.html","decision": "modules/decision.html","tenancy": "modules/tenancy.html","chat": "modules/chat.html"};
-var MODAL_PAGE = {"dash-demo-panel": "index","dash-toast-container": "index","tenantPickerModal": "index","modal-role": "agents","modal-agent-role": "agents","modal-agent-type": "agents","agentTypeDetailsModal": "agents","roleViewModal": "agents","identityViewModal": "agents","planModal": "agents","modal-optimized-plan": "agents","modal-opt-script": "agents","amp-modal-overlay": "agent-panel","amp-picker-overlay": "agent-panel","amp-fs-overlay": "agent-panel","amp-toasts": "agent-panel","executionDetailsModal": "executions","skill-tool-modal": "skills-sops","modal-wf-skill-editor": "skills-sops","modal-wf-sop-editor": "skills-sops","modal-wf-preview": "skills-sops","dtDialog": "data-results","dtDeleteDialog": "data-results","aoDrawerOverlay": "data-results","aoDrawer": "data-results","maxDialogOverlay": "data-results","drawer-result-overlay": "data-results","drawer-result": "data-results","modal-schedule": "schedules","sched-history-dialog": "schedules","sched-exec-detail-dialog": "schedules","sched-toast-container": "schedules","modal-mcp-server": "integrations","modal-notif": "integrations","modal-sessions": "integrations","modal-session-form": "integrations","modal-mcp-server-form": "integrations","modal-test-tool": "integrations","modal-assign-sessions": "integrations","acCreateModal": "integrations","acEditModal": "integrations","acCredModal": "integrations","akCreateDialog": "integrations","akRevokeDialog": "integrations","modal-model-config": "system","modal-model-config-delete": "system","modal-model-config-error": "system","modal-model-config-cascade": "system","oidc-modal-test-config": "system","oidc-modal-test-login": "system","dctDialog": "decision","soDialog": "decision","drawer-overlay": "chat","drawer-sessions": "chat","drawer-conv-overlay": "chat","drawer-conv": "chat"};
+var PAGE_OF_VIEW = {"dashboard": "index","project-showcase": "index","setup-wizard": "index","agents": "agents","agent-roles": "agents","agent-identities": "agent-identities","agent-management-panel": "agent-panel","agent-executions": "executions","runtime-monitor": "executions","agent-trails": "executions","agent-logs": "executions","skills": "skills-sops","sops": "skills-sops","data-types": "data-results","agent-outputs": "data-results","results": "data-results","schedules": "schedules","mcp-hub": "integrations","notifications": "integrations","platform-email": "integrations","api-keys": "integrations","agent-clients": "integrations","gateway": "integrations","system-config": "system","model-configs": "system","permissions": "system","observability": "system","security-audit": "system","decision-tools": "decision","sysone-providers": "decision","tenant-settings": "tenancy","tenant-members": "tenancy","tenant-identity-providers": "tenancy","platform-settings": "tenancy","platform-tenants": "tenancy","platform-audit": "tenancy","workspace-signin": "tenancy","check-email": "tenancy","verify-email": "tenancy","password-access": "tenancy","chat": "chat","conversational-intervention": "chat","intervene-requests": "chat"};
+var PAGE_FILES = {"index": "index.html","agents": "modules/agents.html","agent-identities": "modules/agent-identities.html","agent-panel": "modules/agent-panel.html","executions": "modules/executions.html","skills-sops": "modules/skills-sops.html","data-results": "modules/data-results.html","schedules": "modules/schedules.html","integrations": "modules/integrations.html","system": "modules/system.html","decision": "modules/decision.html","tenancy": "modules/tenancy.html","chat": "modules/chat.html"};
+var MODAL_PAGE = {"dash-demo-panel": "index","dash-toast-container": "index","tenantPickerModal": "index","modal-role": "agents","modal-agent-role": "agents","modal-agent-type": "agents","agentTypeDetailsModal": "agents","roleViewModal": "agents","identityViewModal": "agent-identities","modal-identity-create": "agent-identities","modal-identity-limits": "agent-identities","modal-identity-delete": "agent-identities","modal-identity-retire": "agent-identities","planModal": "agents","modal-optimized-plan": "agents","modal-opt-script": "agents","amp-modal-overlay": "agent-panel","amp-picker-overlay": "agent-panel","amp-fs-overlay": "agent-panel","amp-toasts": "agent-panel","executionDetailsModal": "executions","skill-tool-modal": "skills-sops","modal-wf-skill-editor": "skills-sops","modal-wf-sop-editor": "skills-sops","modal-wf-preview": "skills-sops","dtDialog": "data-results","dtDeleteDialog": "data-results","aoDrawerOverlay": "data-results","aoDrawer": "data-results","maxDialogOverlay": "data-results","drawer-result-overlay": "data-results","drawer-result": "data-results","modal-schedule": "schedules","sched-history-dialog": "schedules","sched-exec-detail-dialog": "schedules","sched-toast-container": "schedules","modal-mcp-server": "integrations","modal-notif": "integrations","modal-sessions": "integrations","modal-session-form": "integrations","modal-mcp-server-form": "integrations","modal-test-tool": "integrations","modal-assign-sessions": "integrations","acCreateModal": "integrations","acEditModal": "integrations","acCredModal": "integrations","akCreateDialog": "integrations","akRevokeDialog": "integrations","modal-model-config": "system","modal-model-config-delete": "system","modal-model-config-error": "system","modal-model-config-cascade": "system","oidc-modal-test-config": "system","oidc-modal-test-login": "system","dctDialog": "decision","soDialog": "decision","drawer-overlay": "chat","drawer-sessions": "chat","drawer-conv-overlay": "chat","drawer-conv": "chat"};
 var CURRENT_PAGE = document.body.getAttribute('data-page') || 'index';
 
 function protoBase() { return CURRENT_PAGE === 'index' ? '' : '../'; }
@@ -2037,6 +2042,55 @@ window.toast = window.toast || function (msg, type) {
   setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 3100);
 };
 window.mcFlashToast = window.mcFlashToast || function (msg) { window.toast(msg, 'info'); };
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SHARED `?` HELP POPOVER (HelpPopover)
+   Configuration surfaces keep status, the selector and the primary action
+   inline; the long explanation lives behind this control. Usage:
+     <button class="help-q" onclick="event.stopPropagation();protoHelp(this,'Title','<p>…</p>')">?</button>
+   Escape, an outside click or a scroll closes it.
+   ═══════════════════════════════════════════════════════════════════════════ */
+var __helpPop = null;
+function protoCloseHelp() {
+  if (__helpPop) { __helpPop.parentNode && __helpPop.parentNode.removeChild(__helpPop); __helpPop = null; }
+  document.querySelectorAll('[data-help-open]').forEach(function (b) { b.removeAttribute('data-help-open'); });
+}
+function protoHelp(btn, title, html) {
+  var wasOpen = btn.getAttribute('data-help-open') === '1';
+  protoCloseHelp();
+  if (wasOpen) return null;
+  btn.setAttribute('data-help-open', '1');
+  var pop = document.createElement('div');
+  pop.className = 'help-pop';
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', title);
+  pop.innerHTML = '<h5>' + title + '</h5>' + (html || '');
+  document.body.appendChild(pop);
+  __helpPop = pop;
+  var r = btn.getBoundingClientRect();
+  var w = Math.min(440, window.innerWidth - 24);
+  pop.style.width = w + 'px';
+  var left = Math.min(Math.max(12, r.right - w), window.innerWidth - w - 12);
+  pop.style.left = left + 'px';
+  pop.style.top = (r.bottom + 8) + 'px';
+  requestAnimationFrame(function () {
+    var h = pop.offsetHeight;
+    if (r.bottom + 8 + h > window.innerHeight - 12) {
+      pop.style.top = Math.max(12, r.top - h - 8) + 'px';
+    }
+  });
+  return pop;
+}
+window.protoHelp = protoHelp;
+window.protoCloseHelp = protoCloseHelp;
+document.addEventListener('click', function (e) {
+  if (!__helpPop) return;
+  if (__helpPop.contains(e.target)) return;
+  if (e.target.closest && e.target.closest('[data-help-open]')) return;
+  protoCloseHelp();
+}, true);
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') protoCloseHelp(); });
+window.addEventListener('scroll', function () { if (__helpPop) protoCloseHelp(); }, true);
 
 /* Restore the mocked tenant context so the Platform group keeps working on
    every page (the login page itself lives on the hub). */

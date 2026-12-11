@@ -6,13 +6,15 @@ Covers the Agent Data admin page at `/admin/agent-data`, system tool allowlist u
 
 ---
 
-## Critical Scenarios
+## Critical Scenarios (WHEN/THEN)
 
 - **WHEN** an unauthenticated request hits `GET /api/v1/agent-data`, **THEN** the API returns 401.
 - **WHEN** an authorized operator filters by `agent_type_id` and `data_name`, **THEN** only matching records are returned with the correct total count.
 - **WHEN** a record ID does not exist, **THEN** `GET /api/v1/agent-data/{id}` returns 404.
 - **WHEN** a user lacks `agent::data:read`, **THEN** the API returns 403 and the UI renders a `PermissionDeniedAlert`.
 - **WHEN** an agent saves intermediate data via `save_data`, **THEN** it appears on the Agent Data page with name, agent type, session, and full JSON in the detail drawer.
+- **WHEN** an agent saves two records with the same name in one session, **THEN** both are listed separately and each opens its own detail drawer.
+- **WHEN** an operator opens a record whose agent type or session is unknown, **THEN** the row still renders with a placeholder instead of failing.
 
 ---
 

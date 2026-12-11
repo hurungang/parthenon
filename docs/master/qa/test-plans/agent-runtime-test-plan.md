@@ -88,10 +88,11 @@
 - `system` as MCP server name rejected at registration time
 - Agent executor code contains no branching on system vs MCP tool type — all tool calls forwarded uniformly to Communication Hub
 
-### Explicit Result Saving
-- Agent that calls `system____save_result` → `ResultRecord` created with correct payload, title, and source
-- Agent that completes without calling `system____save_result` → no `ResultRecord` created
-- Both scenarios verified via `result_records` table query and `GET /api/v1/results` endpoint
+### Explicit Result Saving (retired tool) and Intermediate Data
+- `save_result` is absent from the bound tool context on every run (LLM, fully-scripted, delegated, conversational and optimization runs): it is not an active system tool, so it can neither be called nor resolved
+- Agents persist intermediate values with `save_data` (zero or more named records per session) and read them back with `get_data`; records carry the agent type and session
+- The final result is the completion envelope produced at run end — a typed `AgentOutput` for typed result types, text/markdown inside the envelope otherwise — not a tool the agent invokes
+- Observable proof comes from the Agent Data read surface, the Agent Outputs read surface and the session result API, not from a `result_records` write attributed to a tool call
 
 ### Service Trust Boundaries
 - Agent Runtime attempts direct PostgreSQL connection → connection refused (no `DATABASE_URL` configured)
@@ -101,9 +102,7 @@
 - Agent Runtime calling Communication-Hub-only internal endpoints is denied by Control Center caller-scope policy
 - Agent Runtime calls to non-allowlisted internal endpoints are denied by default with auditable deny reason fields
 
-## Critical Scenarios
-
-
+### Identity-Role Validation Failure
 - Session transitions immediately to `failed`; observe-reason-act loop not initiated
 - Error message contains identity-role assignment mismatch detail
 - No `ExecutionLog` written for sessions failing at identity-role validation
@@ -119,7 +118,7 @@
 - `SessionDispatcher` uses `SKIP LOCKED` to prevent double-dispatch
 - `AgentRuntimeExecutor` uses the **LangChain deep agent** framework (not LangGraph state graph) — observe-reason-act loop
 - Executor enforces role permission boundary; tool calls outside allowed set rejected and logged
-- Result written via `save_result`; session transitions to `completed`
+- Run completes by producing the result envelope (typed output persisted when the declared result type is typed); session transitions to `completed`
 - `MaxIterationsExceeded` transitions session to `failed` with error message
 - Model resolved at dispatch time by scanning all `ModelConfig.enabled_models` arrays
 - Missing `model_id` resolution → `ModelResolutionError`; session status → `failed`
@@ -239,7 +238,7 @@
 
 ### Model Configurations — Expanded Provider Catalogue
 
-See `docs/changes/expand-model-config-providers/prd.md` AC-1 through AC-30 for the full acceptance criteria. All 12 provider keys (`openai`, `anthropic`, `litellm_proxy`, `azure_openai` plus the eight new below) are covered by the test files listed at the end of this section. For database-migration verification, see the pre-test checklist in `docs/changes/expand-model-config-providers/test-plan.md` and the real-backend E2E assertion that `GET /agents/model-configs` returns a 2xx response only when the migration has been applied.
+The expanded provider catalogue is covered by the test files listed at the end of this section. All 12 provider keys (`openai`, `anthropic`, `litellm_proxy`, `azure_openai` plus the eight new below) are covered by the test files listed at the end of this section. For database-migration verification, use the pre-test checklist in this plan and the real-backend E2E assertion that `GET /agents/model-configs` returns a 2xx response only when the migration has been applied.
 
 **Per-provider scenarios — Gemini (`gemini`):**
 - WHEN a Platform Administrator creates a `ModelConfig` with `provider_type = "gemini"` through the REST API, THEN the backend encrypts the API key with the AES-256 vault and persists the row; the `ModelConfigRead` response contains `has_credentials: true` and no raw key or encrypted blob; the new row is returned by the list endpoint with the correct `provider_type`.
@@ -343,6 +342,14 @@ This module has `has_db_changes: true`. Before running any tests:
 
 ### Credential Security
 - API key never returned in plaintext from GET responses — assert credential field absent or masked in all list and detail responses
+
+### Result Saving & Envelope Completion (Critical)
+- A run is started and the bound tool context is inspected → `save_data`, `get_data` and `get_output` are present; `save_result` is absent
+- A run requests `save_result` → the call is rejected as an unknown tool; no result record is created and the loop continues
+- An agent calls `save_data` twice with different names → two distinct intermediate records are browsable with the correct agent type and session
+- A typed run completes → exactly one typed output is linked to the session with a matching validation status; no agent-invoked save step appears in the execution log
+- A non-typed run completes → the readable result is present in the session envelope and no typed output row exists
+- A run that never calls `save_data` completes → the final envelope is still produced and no intermediate record exists
 
 ### Passthrough Runtime Dispatch (Critical Path)
 - Agent session executing with a passthrough-type MCP session assigned to its role → `proxy.call_tool()` invoked with agent identity JWT; no credential decryption occurs

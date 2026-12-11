@@ -20,8 +20,8 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import LockIcon from '@mui/icons-material/Lock'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
+import { HelpPopover } from '../../components/common/HelpPopover'
 import { LicenseUsagePanel } from '../../components/tenant/LicenseUsagePanel'
 import { useDialogErrorHandler } from '../../hooks/useDialogErrorHandler'
 import {
@@ -113,7 +113,7 @@ export function TenantSettingsPage() {
 
       <Card>
         <CardContent>
-          <Box display="flex" alignItems="center" mb={2} gap={1}>
+          <Box display="flex" alignItems="center" mb={2} gap={1} flexWrap="wrap">
             <Typography variant="h6">{settings?.name}</Typography>
             {isRoot && (
               <Chip size="small" color="primary" label={t('tenant.settings.root')} />
@@ -123,8 +123,29 @@ export function TenantSettingsPage() {
             ) : (
               <Chip size="small" color="warning" label={t('tenant.settings.pendingOnboarding')} />
             )}
+            <HelpPopover
+              ariaLabel={t('common.help')}
+              title={t('tenant.settings.title')}
+              testId="tenant-settings-help"
+            >
+              <Typography component="p" variant="body2">
+                {t('tenant.settings.nameRootHint')}
+              </Typography>
+              <Typography component="p" variant="body2">
+                {t('tenant.settings.nameRootOnly')}
+              </Typography>
+              <Typography component="p" variant="body2">
+                {t('tenant.settings.aliasLockedNote')}
+              </Typography>
+              <Typography component="p" variant="body2">
+                {t('tenant.settings.addressImmutable')}
+              </Typography>
+              <Typography component="p" variant="body2">
+                {t('tenant.settings.resumeWindowHint')}
+              </Typography>
+            </HelpPopover>
           </Box>
-          {/* Alias (name) — root-only editing; others see it disabled with a note */}
+          {/* Alias (name) — root-only editing; others see it disabled */}
           <TextField
             label={t('tenant.settings.name')}
             value={name}
@@ -132,21 +153,8 @@ export function TenantSettingsPage() {
             fullWidth
             margin="normal"
             disabled={!isRoot}
-            helperText={
-              isRoot
-                ? t('tenant.settings.nameRootHint')
-                : t('tenant.settings.nameRootOnly')
-            }
             data-testid="tenant-settings-name"
           />
-          {!isRoot && (
-            <Box display="flex" alignItems="center" gap={0.5} mt={-1} mb={1}>
-              <LockIcon sx={{ fontSize: 14, color: 'text.disabled' }} />
-              <Typography variant="caption" color="text.disabled">
-                {t('tenant.settings.aliasLockedNote')}
-              </Typography>
-            </Box>
-          )}
           {/* Tenant address — immutable, shown read-only */}
           <TextField
             label={t('tenant.settings.address')}
@@ -154,7 +162,6 @@ export function TenantSettingsPage() {
             fullWidth
             margin="normal"
             disabled
-            helperText={t('tenant.settings.addressImmutable')}
             data-testid="tenant-settings-slug"
           />
           <TextField
@@ -180,7 +187,6 @@ export function TenantSettingsPage() {
             margin="normal"
             type="number"
             inputProps={{ min: 1, step: 1 }}
-            helperText={t('tenant.settings.resumeWindowHint')}
             data-testid="tenant-settings-resume-ttl"
           />
           <Box mt={2}>

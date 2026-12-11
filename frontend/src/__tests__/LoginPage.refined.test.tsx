@@ -63,13 +63,18 @@ const mockSetResolvedTenantSlug = vi.fn()
 const mockDiscoverTenant = vi.fn()
 const mockGetRememberedTenantSlug = vi.fn()
 const mockSetRememberedTenantSlug = vi.fn()
-vi.mock('../api/tenantAuthApi', () => ({
-  loginPassword: (e: string, p: string) => mockLoginPassword(e, p),
-  setResolvedTenantSlug: (slug: string | null) => mockSetResolvedTenantSlug(slug),
-  discoverTenant: (slug?: string) => mockDiscoverTenant(slug),
-  getRememberedTenantSlug: () => mockGetRememberedTenantSlug(),
-  setRememberedTenantSlug: (slug: string | null) => mockSetRememberedTenantSlug(slug),
-}))
+vi.mock('../api/tenantAuthApi', async () => {
+  const actual =
+    await vi.importActual<typeof import('../api/tenantAuthApi')>('../api/tenantAuthApi')
+  return {
+    ...actual,
+    loginPassword: (e: string, p: string) => mockLoginPassword(e, p),
+    setResolvedTenantSlug: (slug: string | null) => mockSetResolvedTenantSlug(slug),
+    discoverTenant: (slug?: string) => mockDiscoverTenant(slug),
+    getRememberedTenantSlug: () => mockGetRememberedTenantSlug(),
+    setRememberedTenantSlug: (slug: string | null) => mockSetRememberedTenantSlug(slug),
+  }
+})
 
 const OIDC_PROVIDER_ITEM = {
   id: '1',

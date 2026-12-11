@@ -10,9 +10,9 @@ The app is strictly an API/WebSocket client: it never holds database credentials
 
 | Page | Covers |
 |------|--------|
-| [shell-and-rendering.md](shell-and-rendering.md) | MUI theme, app bootstrap, layout shell and sidebar, global styles, permission-error infrastructure, content/markdown rendering, execution result display, tenant/workspace frontend plumbing |
+| [shell-and-rendering.md](shell-and-rendering.md) | MUI theme, app bootstrap, layout shell and sidebar, global styles, permission-error infrastructure, content/markdown rendering, execution result display, configuration surfaces with the shared help popover, tenant/workspace frontend plumbing |
 | [agent-surfaces.md](agent-surfaces.md) | Agent roles/identities/types/model-config pages, the Agent Management Panel (draft composition, resource picker, topology), implementation/optimized plan tabs, guardrail UI, API-key UI, skill tool-binding editor |
-| [chat-surfaces.md](chat-surfaces.md) | Conversation dialog and session controls, intervention UI, assistant launcher/model guidance, resume/recovery rendering, the optimization chat surface |
+| [chat-surfaces.md](chat-surfaces.md) | Conversation dialog and session controls, intervention UI, assistant launcher/model guidance and model-aware launch, resume/recovery rendering, the optimization chat surface |
 
 Backend counterparts: [agents](../agents/tech-spec.md), [conversations](../conversations/tech-spec.md), [sandboxed-scripting](../sandboxed-scripting/tech-spec.md).
 
@@ -22,14 +22,16 @@ Backend counterparts: [agents](../agents/tech-spec.md), [conversations](../conve
 |-------|---------|------|
 | `/` , `/dashboard` | Operational dashboard | shell |
 | `/agents/panel` | Agent Management Panel | agent surfaces |
-| `/agents/types`, `/agents/roles`, `/agents/identities`, `/agents/model-configs` | Agent CRUD | agent surfaces |
+| `/agents/types`, `/agents/roles`, `/agents/identities`, `/agents/model-configs` | Agent CRUD (Model Configurations is entered from the System sidebar group) | agent surfaces |
 | `/agents/executions` (legacy `/agents/instances`) | Execution list + details dialog | agent surfaces |
 | `/agents/runtime-control` | Agent Runtime Monitor | agent surfaces |
 | `/agent-trails`, `/notifications` | Consolidated tabbed pages | shell |
 | `/skills`, `/sops` | Skill/SOP management (binding editor) | agent surfaces |
 | `/mcp/servers`, `/system/*` | Integrations and System Config | shell |
 | `/platform/*`, `/tenant/*` | Platform console and tenant workspace | shell |
-| `/login`, `/signup`, `/callback`, `/invitation/:token` | Auth surfaces | shell |
+| `/login`, `/:slug/login`, `/signup`, `/callback`, `/invitation/:token` | Public auth surfaces | shell |
+| `/check-email`, `/verify-email`, `/forgot-password`, `/reset-password` | Public account-lifecycle surfaces | shell |
+| `/account`, `/settings/security` | Protected account settings and password change | shell |
 
 ---
 
@@ -52,6 +54,7 @@ Backend counterparts: [agents](../agents/tech-spec.md), [conversations](../conve
 | Permission UX | Structured 403 parsing, global snackbar, "Request Access" modal, route-level access-denied page, dialog error standard | [shell-and-rendering.md](shell-and-rendering.md) |
 | Theming and shell | Composed MUI theme, bootstrap providers, sidebar/nav groups, tabbed consolidated pages | [shell-and-rendering.md](shell-and-rendering.md) |
 | Rendering | HTML detection/sanitisation, markdown conversion, maximizable content, typed/raw result display | [shell-and-rendering.md](shell-and-rendering.md) |
+| Configuration surfaces | Shared `HelpPopover`, System Config model sections with "manage configurations" links, provider/tenant/platform settings screens | [shell-and-rendering.md](shell-and-rendering.md) |
 | Tenancy surfaces | Platform console, tenant workspace, sign-up/sign-in, `X-Tenant` binding and self-heal | [shell-and-rendering.md](shell-and-rendering.md) |
 | Agent editing | Agent type form, management panel draft, resource pickers, topology canvas | [agent-surfaces.md](agent-surfaces.md) |
 | Plans and optimization | Implementation plan, Optimized Plan tab, Optimize action, step tree, script viewer | [agent-surfaces.md](agent-surfaces.md) |

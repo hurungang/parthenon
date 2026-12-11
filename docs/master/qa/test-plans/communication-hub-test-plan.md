@@ -65,7 +65,8 @@
 
 ### Tool Routing (Name Resolver)
 - `system____send_notification` routed to internal Notification Service handler, not to MCP Hub
-- `system____save_result` routed to internal ResultStore handler
+- `system____save_data`, `system____get_data` and `system____get_output` routed to internal system-tool handlers, not to MCP Hub
+- Retired `system____save_result` is not a registered system tool: it is rejected as an unknown system tool and never reaches a result handler
 - `system____get_recipient_group` routed to internal Notification Service handler
 - `<server>____<tool>` where server is a registered MCP server → routed to MCP Hub for proxying
 - Unknown server name → 404 response to Agent Runtime with "Unknown tool server: {server}"
@@ -122,6 +123,11 @@
 
 ### Scenario: Identity-token Non-exposure
 - **WHEN** a client authenticates with a valid API key, **THEN** the resolved identity token and credentials remain server-side and appear nowhere in any response.
+
+### Scenario: System Tool Routing and the Retired Result Tool
+- **WHEN** Agent Runtime sends `system____save_data` (or `get_data` / `get_output`), **THEN** the hub routes it to the internal system-tool handler and no MCP server is contacted.
+- **WHEN** Agent Runtime sends `system____save_result`, **THEN** the hub reports an unknown system tool and creates no result record; the run continues.
+- **WHEN** the final result is produced, **THEN** the hub relays the completion envelope to Control Center byte-identically and stores nothing itself.
 
 ## Edge Cases
 - Hub restart during active tool call: in-flight tool call fails with clear error; agent session transitions to failed

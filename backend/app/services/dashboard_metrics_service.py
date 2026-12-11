@@ -23,7 +23,7 @@ from app.db.models.access_request import AccessRequest, AccessRequestStatus
 from app.db.models.agents import AgentIdentity, AgentJob, AgentJobStatus, AgentRole, AgentType, ModelConfig
 from app.db.models.guardrail_threshold_event import GuardrailThresholdEvent
 from app.db.models.intervene import InterveneRequest, InterveneRequestStatus
-from app.db.models.mcp_hub import McpServer
+from app.db.models.mcp_hub import McpServer, SYSTEM_MANAGED_SERVER_SLUGS
 from app.db.models.model_availability import ModelAvailability
 from app.db.models.model_usage_posture import ModelUsagePosture, ModelUsagePostureState
 from app.db.models.notifications import DeliveryStatus, NotificationLog
@@ -133,8 +133,15 @@ class DashboardMetricsService:
             permission_flags.roles = True
 
         # ── MCP Servers ──
+        # Only user-managed servers count: the per-tenant Control Center
+        # entity (and the virtual system/decision entities, if ever persisted)
+        # are platform-owned and must not inflate the operational metric.
         if await self._check_permission("mcp_servers"):
-            snapshot.mcp_servers = await self._count(select(func.count()).select_from(McpServer))
+            snapshot.mcp_servers = await self._count(
+                select(func.count())
+                .select_from(McpServer)
+                .where(McpServer.slug.notin_(SYSTEM_MANAGED_SERVER_SLUGS))
+            )
         else:
             permission_flags.mcp_servers = True
 

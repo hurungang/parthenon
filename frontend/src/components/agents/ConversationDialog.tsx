@@ -295,7 +295,14 @@ function SessionSwitcherList({
  * dialog) requires a Router context — ConversationDialog is also rendered
  * in non-router test harnesses.
  */
-function ConfigureAssistantModelButton({ testId }: { testId: string }) {
+function ConfigureAssistantModelButton({
+  testId,
+  onNavigate,
+}: {
+  testId: string
+  /** Close the chat surface before leaving for System Config. */
+  onNavigate?: () => void
+}) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   return (
@@ -304,7 +311,10 @@ function ConfigureAssistantModelButton({ testId }: { testId: string }) {
       size="small"
       variant="outlined"
       data-testid={testId}
-      onClick={() => navigate('/system-config')}
+      onClick={() => {
+        onNavigate?.()
+        navigate('/system-config')
+      }}
     >
       {t('assistant.modelNotConfiguredCta')}
     </Button>
@@ -1942,7 +1952,10 @@ export function ConversationDialog({
                 severity="warning"
                 data-testid={testId('assistant-model-not-configured')}
                 action={
-                  <ConfigureAssistantModelButton testId={testId('configure-assistant-model')} />
+                  <ConfigureAssistantModelButton
+                    testId={testId('configure-assistant-model')}
+                    onNavigate={onClose}
+                  />
                 }
               >
                 <Typography variant="body2" fontWeight={600}>

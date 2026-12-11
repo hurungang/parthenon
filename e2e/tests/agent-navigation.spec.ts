@@ -261,7 +261,7 @@ test.describe('Agents nav group', () => {
   test('shows Agents nav group in sidebar', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // The group header with "Agents" text should be visible
     await expect(page.getByRole('button', { name: /^Agents$/i })).toBeVisible({ timeout: 10000 })
@@ -270,7 +270,7 @@ test.describe('Agents nav group', () => {
   test('nav group is expanded by default and shows child items', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // The group containing the active route auto-expands, so its child items
     // are visible even though groups start collapsed.
@@ -295,7 +295,7 @@ test.describe('Agents nav group', () => {
     // active route is force-expanded, so collapse/expand can only be observed
     // from a different module.
     await page.goto('/dashboard')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Groups start collapsed when none of their children is active.
     await expect(page.getByRole('button', { name: 'Agent Roles' })).not.toBeVisible({
@@ -316,12 +316,13 @@ test.describe('Agents nav group', () => {
   test('clicking Agent Trails navigates to /agent-trails', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Agent Executions and Conversation History were consolidated into the
     // single "Agent Trails" entry (tabs inside the page).
+    await expect(page.getByRole('button', { name: 'Agent Trails' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('button', { name: 'Agent Trails' }).click()
-    await page.waitForLoadState('networkidle')
+    await expect(page).toHaveURL(/\/agent-trails/, { timeout: 10000 })
 
     expect(page.url()).toContain('/agent-trails')
     await expect(
@@ -336,10 +337,11 @@ test.describe('Agents nav group', () => {
   test('clicking Agent Roles navigates to /agents/roles', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('button', { name: 'Agent Roles' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('button', { name: 'Agent Roles' }).click()
-    await page.waitForLoadState('networkidle')
+    await expect(page).toHaveURL(/\/agents\/roles/, { timeout: 10000 })
 
     expect(page.url()).toContain('/agents/roles')
   })
@@ -347,10 +349,11 @@ test.describe('Agents nav group', () => {
   test('clicking Agent Identities navigates to /agents/identities', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('button', { name: 'Agent Identities' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('button', { name: 'Agent Identities' }).click()
-    await page.waitForLoadState('networkidle')
+    await expect(page).toHaveURL(/\/agents\/identities/, { timeout: 10000 })
 
     expect(page.url()).toContain('/agents/identities')
   })
@@ -360,7 +363,8 @@ test.describe('Agent Executions page', () => {
   test('navigating to /agents/instances redirects to /agents/executions', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents/instances')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page).toHaveURL(/\/agents\/executions/, { timeout: 10000 })
 
     expect(page.url()).toContain('/agents/executions')
   })
@@ -368,7 +372,7 @@ test.describe('Agent Executions page', () => {
   test('Agent Executions page shows the page title', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents/executions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Scope to main content area to avoid nav sidebar matches
     await expect(
@@ -379,7 +383,7 @@ test.describe('Agent Executions page', () => {
   test('agent type filter dropdown is visible on executions page', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents/executions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Filter dropdown label — use first() in case it appears more than once
     await expect(page.getByText('Filter by Agent Type').first()).toBeVisible({ timeout: 10000 })
@@ -400,10 +404,11 @@ test.describe('Agent Executions page', () => {
     })
 
     await page.goto('/agents/executions')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Open the agent type filter — it is the first MUI Select on the page.
     const filterCombobox = page.locator('[aria-haspopup="listbox"]').first()
+    await expect(filterCombobox).toBeVisible({ timeout: 10000 })
     await filterCombobox.click()
 
     // Select "Research Agent" from dropdown
@@ -412,7 +417,10 @@ test.describe('Agent Executions page', () => {
     })
     await page.getByRole('option', { name: 'Research Agent' }).click()
 
-    await page.waitForLoadState('networkidle')
+    // Wait for the refetch triggered by the filter change.
+    await expect
+      .poll(() => sessionRequests.some((url) => url.includes('agent_type_id=at-nav-1')))
+      .toBe(true)
 
     // A request with agent_type_id should have been made
     expect(sessionRequests.some((url) => url.includes('agent_type_id=at-nav-1'))).toBe(true)
@@ -423,7 +431,7 @@ test.describe('Agent Type Details Dialog', () => {
   test('clicking agent type row opens details dialog', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // The agent type table row should show the agent name
     await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
@@ -438,8 +446,9 @@ test.describe('Agent Type Details Dialog', () => {
   test('dialog shows agent type name and its tabs', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
 
     // Wait for dialog
@@ -462,8 +471,9 @@ test.describe('Agent Type Details Dialog', () => {
   test('dialog Details tab shows agent metadata', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10000 })
 
@@ -482,8 +492,9 @@ test.describe('Agent Type Details Dialog', () => {
   test('details dialog Edit action exposes execution guardrails', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     const detailsDialog = page.getByRole('dialog').first()
     await expect(detailsDialog).toBeVisible({ timeout: 10000 })
@@ -514,8 +525,9 @@ test.describe('Agent Type Details Dialog', () => {
   }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10000 })
 
@@ -540,8 +552,9 @@ test.describe('Agent Type Details Dialog', () => {
     )
 
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10000 })
 
@@ -554,8 +567,9 @@ test.describe('Agent Type Details Dialog', () => {
   test('Execution Logs tab shows sessions filtered by agent type', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10000 })
 
@@ -568,8 +582,9 @@ test.describe('Agent Type Details Dialog', () => {
   test('"View All Executions" button opens executions dialog', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10000 })
 
@@ -586,8 +601,9 @@ test.describe('Agent Type Details Dialog', () => {
   test('clicking identity name in Details tab opens identity view dialog', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10000 })
 
@@ -606,8 +622,9 @@ test.describe('Agent Type Details Dialog', () => {
   }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10000 })
 
@@ -623,7 +640,7 @@ test.describe('Agent Type Details Dialog', () => {
     await expect(editBtn).toBeVisible({ timeout: 5000 })
 
     await editBtn.click()
-    await page.waitForLoadState('networkidle')
+    await expect(page).toHaveURL(/\/agents\/identities/, { timeout: 10000 })
 
     expect(page.url()).toContain('/agents/identities')
   })
@@ -631,8 +648,9 @@ test.describe('Agent Type Details Dialog', () => {
   test('clicking role name in Details tab opens role view dialog', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10000 })
 
@@ -651,8 +669,9 @@ test.describe('Agent Type Details Dialog', () => {
   }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10000 })
 
@@ -668,8 +687,9 @@ test.describe('Agent Type Details Dialog', () => {
 
     // Role editing lives on the Agent Roles list page.
     await page.goto('/agents/roles')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('button', { name: 'Edit' }).first()).toBeVisible({ timeout: 10000 })
     await page.getByRole('button', { name: 'Edit' }).first().click()
 
     // Role edit form dialog should open
@@ -681,8 +701,9 @@ test.describe('Agent Type Details Dialog', () => {
   test('closing dialog via close button works', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
+    await expect(page.getByRole('cell', { name: 'Research Agent' })).toBeVisible({ timeout: 10000 })
     await page.getByRole('cell', { name: 'Research Agent' }).click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10000 })
 
@@ -701,7 +722,7 @@ test.describe('Nav menu order', () => {
   }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     const rolesButton = page.getByRole('button', { name: 'Agent Roles' })
     const identitiesButton = page.getByRole('button', { name: 'Agent Identities' })
@@ -728,7 +749,7 @@ test.describe('Agent Types table columns', () => {
   test('Agent Types table has Role and Identity column headers', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     await expect(page.getByRole('columnheader', { name: 'Role' })).toBeVisible({ timeout: 10000 })
     await expect(page.getByRole('columnheader', { name: 'Identity' })).toBeVisible({
@@ -739,7 +760,7 @@ test.describe('Agent Types table columns', () => {
   test('Role column shows resolved role name for agent type', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // MOCK_AGENT_TYPE has role_id 'role-1'; roles list returns MOCK_ROLE with name 'Research Role'
     await expect(page.getByRole('cell', { name: 'Research Role' })).toBeVisible({ timeout: 10000 })
@@ -748,7 +769,7 @@ test.describe('Agent Types table columns', () => {
   test('Identity column shows resolved identity name for agent type', async ({ page }) => {
     await setupAgentNavPage(page)
     await page.goto('/agents')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // MOCK_AGENT_TYPE has identity_id 'identity-1'; identities list returns MOCK_IDENTITY with name 'Research Bot'
     await expect(page.getByRole('cell', { name: 'Research Bot' })).toBeVisible({ timeout: 10000 })

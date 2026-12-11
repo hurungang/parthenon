@@ -239,3 +239,126 @@ async def test_client_bound_to_single_agent_type(db_session):
     ).scalar_one()
     assert any(c.id == client.id for c in refreshed.clients)
     assert client.agent_type_id == agent_type.id
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# expand-cc-assistant-tool-coverage — router adopted onto agent::clients (S32)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def test_router_permissions_are_the_manifest_pair() -> None:
+    """The router guards `agent::clients` (read vs manage), not bare `agent`."""
+    from app.api.deps import require_permission
+    from app.api.v1 import agent_clients as router
+    from app.core.resource_types import RT_AGENT_CLIENTS
+
+    assert RT_AGENT_CLIENTS == "agent::clients"
+    assert router._PERMISSION is require_permission(RT_AGENT_CLIENTS, "read")
+    assert router._MANAGE_PERMISSION is require_permission(RT_AGENT_CLIENTS, "manage")
+    assert router._PERMISSION is not router._MANAGE_PERMISSION
+    # The old bare ``agent`` manage guard must be gone.
+    assert router._MANAGE_PERMISSION is not require_permission("agent", "manage")
+
+
+def test_route_dependencies_split_read_and_manage() -> None:
+    from fastapi import FastAPI
+    from fastapi.routing import APIRoute
+
+    from app.api.v1 import agent_clients as router
+
+    app = FastAPI()
+    app.include_router(router.AdminAgentClientRouter)
+
+    found: dict[tuple[str, str], set[int]] = {}
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        path = route.path
+        for method in route.methods or set():
+            found[(path, method)] = {id(d.call) for d in route.dependant.dependencies}
+
+    # GET list uses the READ dependency; every mutation uses MANAGE.
+    assert id(router._PERMISSION) in found[("/clients", "GET")]
+    for method in ("POST",):
+        assert id(router._MANAGE_PERMISSION) in found[("/clients", method)]
+    for (path, method), deps in found.items():
+        if method == "GET" and path == "/clients":
+            continue
+        assert id(router._MANAGE_PERMISSION) in deps, (method, path)
+
+
+@pytest.mark.asyncio
+async def test_read_only_holder_cannot_create_but_can_list() -> None:
+    """A read-only `agent::clients` holder 403s on create; list still works."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from fastapi import FastAPI, HTTPException
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v1 import agent_clients as router
+    from app.db.session import get_db
+
+    app = FastAPI()
+    app.include_router(router.AdminAgentClientRouter)
+
+    async def _read_allowed():
+        return {"sub": "read-only-user"}
+
+    def _manage_denied():
+        raise HTTPException(status_code=403, detail="permission denied")
+
+    app.dependency_overrides[router._PERMISSION] = _read_allowed
+    app.dependency_overrides[router._MANAGE_PERMISSION] = _manage_denied
+
+    db = AsyncMock()
+    result = MagicMock()
+    result.scalars.return_value.unique.return_value.all.return_value = []
+    db.execute = AsyncMock(return_value=result)
+
+    async def _db_override():
+        yield db
+
+    app.dependency_overrides[get_db] = _db_override
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        listed = await client.get("/clients")
+        created = await client.post(
+            "/clients",
+            json={
+                "name": "x",
+                "agent_type_id": str(uuid.uuid4()),
+                "key_type": "secret",
+            },
+        )
+
+    assert listed.status_code == 200, listed.text
+    assert listed.json() == []
+    assert created.status_code == 403
+
+
+def test_serializer_never_exposes_the_client_credential() -> None:
+    from app.api.v1.agent_clients import _to_read
+    from app.db.models.agent_client import (
+        AgentClient,
+        AgentClientKeyType,
+        AgentClientStatus,
+    )
+
+    client = AgentClient(
+        id=uuid.uuid4(),
+        tenant_id=uuid.uuid4(),
+        name="cdn",
+        slug="cdn",
+        agent_type_id=uuid.uuid4(),
+        key_type=AgentClientKeyType.secret,
+        key_hash="hash-value-that-must-not-leak",
+        key_prefix="phn_cl_sk_ab",
+        status=AgentClientStatus.active,
+        created_at=datetime.now(timezone.utc),
+    )
+    payload = _to_read(client)
+    blob = payload.model_dump_json()
+    assert "hash-value-that-must-not-leak" not in blob
+    assert "phn_cl_sk_ab" in blob  # non-secret display prefix only

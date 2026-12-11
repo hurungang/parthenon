@@ -180,7 +180,7 @@ export async function loginViaUI(
   
   // Navigate to app root - should redirect to /login
   await page.goto('/')
-  await page.waitForLoadState('networkidle')
+  await page.waitForLoadState('load')
   
   // Wait for /login page to load
   await page.waitForURL('**/login', { timeout: 5000 })

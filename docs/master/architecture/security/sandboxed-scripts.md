@@ -1,8 +1,8 @@
 # Sandboxed Scripts — Security
 
 Model-authored scripts execute in a fail-closed sandbox inside Agent
-Runtime. See [Sandboxed Scripting](../modules/sandboxed-scripting.md) for
-the execution model.
+Runtime. This page is the security view only — the execution model lives in
+[Sandboxed Scripting](../modules/sandboxed-scripting.md).
 
 ## Invariants
 
@@ -22,6 +22,31 @@ the execution model.
   Communication Hub and never handed to script code. A **secret-shape
   guard** at validation rejects credential-shaped strings in script
   source before anything runs.
+
+## Failure Modes and Their Bounds
+
+```mermaid
+flowchart TB
+    IN["Model-authored script source"]
+    REJ["Rejected before execution<br/>stays draft · reason recorded"]
+    SEC["Secret-shape guard<br/>credential-shaped content"] --> REJ
+    IN --> C{"Restricted compile<br/>and safety scan pass?"}
+    C -->|no| REJ
+    C -->|yes| R["Audited baseline + documented guards<br/>no imports · no dynamic evaluation"]
+    R --> E{"Attempt outside the<br/>capability contract?"}
+    E -->|"filesystem · network<br/>subprocess · database"| X2["Fails closed<br/>typed violation"]
+    E -->|"cap breach<br/>CPU · memory · wall time"| X3["Safe termination<br/>service and event loop stay healthy"]
+    E -->|no| OK["Tool call only, through Communication Hub<br/>per-call token injected · never handed to script"]
+    X2 --> FB["Unconditional LLM fallback<br/>a run never fails because a script failed"]
+    X3 --> FB
+    FB --> LOG["Recorded outcome<br/>+ human-readable log line"]
+    OK --> LOG
+```
+
+Each failure is bounded the same way: nothing escapes the sandbox, the
+owning run continues on the LLM path, and the reason is attributed in one
+recorded shape. There is no degraded mode in which a violating script
+continues.
 
 ## Sandbox Choice Rationale
 

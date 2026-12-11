@@ -18,6 +18,7 @@ Conversation Management ensures that all interactions—across users, agents, an
 - Lists all user's conversation sessions in a Sessions tab within the agent type view, with an active/ended filter, a default recent time window that can be narrowed by date range, and pagination
 - Provides a four-action session bar in every conversational chat — View All Sessions, New Session, End Session, Exit — where Exit only closes the view (the session stays active and resumes with full history on reopen) and End closes the session and stops any work still in flight
 - Serves the management-scoped [Control Center Assistant](control-center-assistant.md) as a consumer of the same conversational infrastructure
+- Records credential-minting operations (such as creating an agent API key or an agent client secret) as the operation, its preview and its outcome — never the minted value, which is collected only from the secure UI surface
 - Shows continuously updated current-session token usage in conversational session views
 - Allows active conversations to continue when only token budget thresholds are reached
 - Shows a clear thinking indicator while the primary conversational agent is processing
@@ -100,6 +101,7 @@ Conversation Management ensures that all interactions—across users, agents, an
 - The response and the resumed (or resolved) outcome each appear once, in order, in conversation history and in replay
 - Optimization conversations are retained as a channel of the owning agent, separate from its business conversations, with their questions, answers, approvals, and results reviewable
 - The persisted activity state contains only status information — never identity tokens, credentials, or other sensitive material — and is scoped per conversation (and per tenant when multi-tenancy is enabled)
+- A conversation that creates a credential records the operation, its preview and its outcome, but never the minted secret value; history and replay show that the secret was collected from the secure UI surface
 
 ## Out of Scope
 - Agent execution engine internals and model reasoning

@@ -80,7 +80,7 @@ test.describe('Three-Service Architecture — Mocked Tests', () => {
     )
 
     await page.goto('/dashboard')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // The health check passes — app loads without error
     await expect(page).not.toHaveURL('/error')
@@ -106,7 +106,7 @@ test.describe('Three-Service Architecture — Mocked Tests', () => {
     )
 
     await page.goto('/dashboard')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Dashboard renders without crashing
     await expect(page.locator('body')).toBeVisible()
@@ -143,7 +143,8 @@ test.describe('Three-Service Architecture — Mocked Tests', () => {
     )
 
     await page.goto('/dashboard')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // Session appears in dashboard
     const body = await page.locator('body').textContent()
@@ -167,7 +168,7 @@ test.describe('Three-Service Architecture — Mocked Tests', () => {
     )
 
     await page.goto('/dashboard')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // App loads without error even with extended health response
     await expect(page.locator('body')).toBeVisible()
@@ -181,7 +182,8 @@ test.describe('Three-Service Architecture — Mocked Tests', () => {
     )
 
     await page.goto('/dashboard')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     // No crash or unhandled promise rejection
     const errors: string[] = []
@@ -394,7 +396,7 @@ test.describe('Full Workflow E2E — Three-Service Stack', () => {
 
     // Navigate to login directly without mocking
     await page.goto('/login')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
 
     // Page loads (authentication may redirect, but no crash)
     const title = await page.title()
@@ -409,7 +411,8 @@ test.describe('Full Workflow E2E — Three-Service Stack', () => {
     }
 
     await page.goto('/health')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+    await expect(page.locator('#root > *').first()).toBeVisible()
 
     const body = await page.locator('body').textContent()
     expect(body).toBeTruthy()

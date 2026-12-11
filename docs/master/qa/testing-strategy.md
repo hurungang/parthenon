@@ -189,24 +189,24 @@ Changes involving certificate issuance, validation, or revocation require:
 - MCP Demo App (standalone): `mcp-demo-app/tests/` — unit and integration tests for the demo MCP server; uses its own pytest configuration with mocked Keycloak identities
 - SDK suites: `sdk/parthenon-python/test/` (pytest) and `sdk/parthenon-js/` — keep client SDKs in sync with the gateway contract (added by `third-party-agent-integration`)
 
-## Agent Data Types & Typed Outputs Testing
+## Agent Data Types & Typed Outputs
 
 Changes involving the Agent Data Type registry, typed output persistence, schema validation, or the `query_result` system tool require:
 
 **Pre-test checklist:**
 1. Applied migrations verified: `agent_data_types` table, `agent_outputs` table with FKs, `AgentOutputValidationStatus` enum, `agent_types.output_data_type_id` column, `agent_jobs.output_id` column all exist
-2. All 5 field types (string, number, boolean, date, enum) have corresponding validators in `SchemaValidationService`
-3. `save_result` path handles both typed (calls validation + `OutputService.save_typed`) and untyped (legacy `ResultRecord`) branches
+2. All 7 field types (string, number, boolean, date, datetime, enum, multi-line text) have corresponding validators in `SchemaValidationService`
+3. Typed outputs are validated then persisted through `OutputService`; legacy untyped `ResultRecord` rows remain readable; intermediate saves use `save_data` and the final result comes from the completion flow
 
 **Backend integration tests must:**
 - Cover full CRUD lifecycle for data types: create, read, update, delete, duplicate detection, delete guard
-- Validate all 5 field types individually and in combination
+- Validate all 7 field types individually and in combination
 - Test the two-phase output persistence: validate then persist, with correct handling of both valid and invalid outputs
 - Verify `query_result` system tool routing through Communication Hub to Control Center
 - Confirm backward compatibility: existing untyped agent execution paths unchanged
 
 **Frontend component tests must:**
-- Verify `TypedOutputRenderer` handles all 5 field types with type-aware formatting
+- Verify `TypedOutputRenderer` handles all 7 field types with type-aware formatting
 - Verify `OutputTypeResultTab` detects typed vs untyped outputs and renders accordingly
 - Test `DataTypeFormDialog` field editor: add, remove, configure fields; validation errors
 
@@ -217,7 +217,7 @@ Changes involving the Agent Data Type registry, typed output persistence, schema
 
 Refer to individual test plans for module-specific coverage and test file references.
 
-## Universal Agent Result Envelope & Contract Consistency Testing (unified-agent-io-contract)
+## Agent I/O Contracts — Result Envelope & Cross-Surface Consistency
 
 A single **Agent Result Envelope** (status, declared result type, payload, contract metadata, validation status, error) is now produced on every execution path — LLM, fully-scripted, delegated, conversational, failed/terminated — and consumed by every result surface. The registry **data type** is the single input and output contract. This changes the bar for any change that touches results, data types, agent-type configuration, scripts, decision tools or third-party delivery:
 
@@ -318,6 +318,10 @@ Changes involving the dashboard operational metrics (stat cards, time-sensitive 
 - At least one real-backend test (no mocks) validating JSON response shape and real counts
 - Permission-denied scenarios with mocked `permission_flags`
 
+**Count semantics:** derived counts must exclude system-managed entities the user does not own —
+the MCP Servers card counts only user-registered servers (never the `system` / `decision` / `cc`
+built-ins), asserted with a built-ins-only workspace (0) and one user server plus built-ins (1).
+
 Refer to `dashboard-test-plan.md` for module-specific coverage and test file references.
 
 ## Namespaced Resource Types & Migration Testing
@@ -325,14 +329,14 @@ Refer to `dashboard-test-plan.md` for module-specific coverage and test file ref
 Changes involving the `::`-delimited resource type system, policy authoring with namespaced identifiers, or the Alembic data migration require:
 
 **Pre-test checklist:**
-1. All registered resource types mirrored in both `backend/app/core/resource_types.py` (29 entries, including the bare `agent`) and `frontend/src/constants/resourceTypes.ts` (28 namespaced entries)
+1. All registered resource types mirrored in both `backend/app/core/resource_types.py` (31 entries: 30 namespaced + the bare `agent`) and `frontend/src/constants/resourceTypes.ts`
 2. Alembic migration generated and reviewed for correct mapping of 15 legacy values to the namespaced identifiers (17 at introduction; the manifest has since grown)
 3. All `require_permission()` call sites updated to use new `RT_*` constants
 
 **Backend tests must:**
-- Verify the manifest contains every registered resource type across its module groups (currently 29: `agent` 15, `integration` 3, `system` 5, `platform` 3, `tenant` 2, plus the bare `agent`)
+- Verify the manifest contains every registered resource type across its module groups (currently 31: `agent` 16, `integration` 3, `system` 5, `platform` 3, `tenant` 3, plus the bare `agent`)
 - Test `::` delimiter parsing: correct splitting, flat-value rejection, three-layer rejection, empty-value rejection
-- Test wildcard expansion: `agent::*` → 12 concrete submodules, `*::*` → all 17
+- Test wildcard expansion: `agent::*` → 16 concrete submodules, `*::*` → all 30 namespaced types
 - Verify permission engine `_match_module()` uses manifest-aware expansion (not string prefix matching)
 - Test batch save endpoint (`PUT /api/v1/user-roles/{id}/policies/batch`) for atomicity: single invalid policy rejects entire batch
 
@@ -380,6 +384,52 @@ Changes involving the three-tier auth pipeline (super admin → OIDC user → OI
 
 Refer to `refine-oidc-integration-test-plan.md` for module-specific coverage and test file references.
 
+## Platform Email & Account Lifecycle Testing
+
+Changes that add a platform-owned outbound mail path, email verification, or password reset/change
+for platform-issued accounts require:
+
+**Pre-test checklist:**
+1. `alembic current` equals the newest revision; `upgrade head` applied (platform email tables,
+   `platform_users.email_status`/`email_verified_at`, `password_reset_requests`, credential columns,
+   enum members)
+2. Downgrade one revision then `upgrade head` round-trips on a scratch database
+3. Pre-existing `platform_users` rows are backfilled `verified` with `email_verified_at` populated
+4. The new secret-registry locations resolve through `secret_registry.require()` (platform scope =
+   null tenant id)
+5. `/start-app` healthy before E2E; a 500 on a platform-email route is almost always an unapplied
+   migration or route ordering
+
+**Non-negotiable test rules:**
+- **No real email.** Every layer stubs the provider boundary (SMTP/SendGrid/Resend provider contract
+  or an outbound double). The one real-backend E2E uses a local capture mailbox/stub provider so the
+  real HTTP + migrated-database path is exercised without outbound mail.
+- **Hard gate, not advisory.** A self-serve registration returns no access token and no session; an
+  `unverified` account cannot sign in. Assert the *absence* of any token/session artifact on every
+  registration, resend and confirm response — not only the failure branches.
+- **Refuse before write.** A closed registration gate is asserted with zero rows created (account,
+  tenant, membership, verification request).
+- **One availability resolver.** The operator card and the visitor-facing gate are read from the same
+  deployment state and must agree.
+- **Redaction on the real row.** The persisted delivery record is inspected directly (no body, link,
+  token or credential), not through a mock.
+- **Enumeration checks are byte-identical.** Known, unknown and silently throttled addresses must
+  produce the same status, body and next step.
+
+**Backend tests must:** cover provider-family validation, credential preserve/patch, availability
+precedence (including the equal-timestamp failure tie-break and disabled short-circuit), dispatcher
+typed outcomes with no row into tenant notification tables, token digest determinism and purpose
+separation, TTL/supersede/single-use, throttle derivation, `credential_version` invalidation, and
+admission/gate decisions.
+
+**Frontend tests must:** assert the four availability states, no credential echo, React Query
+invalidation after each dialog (no manual reload), no token written to memory/local/session storage
+on any verification path, and distinct honest copy per result state (success / expired / used /
+superseded / missing token / not-configured).
+
+Refer to `platform-email-and-account-lifecycle-test-plan.md` for module-specific coverage and test
+file references.
+
 ## Production-Ready Configuration Testing
 
 Changes involving startup dependency validation, environment-variable-based configuration resolution, or the consolidated setup tool require:
@@ -404,7 +454,7 @@ Changes involving startup dependency validation, environment-variable-based conf
 
 Refer to `production-ready-configuration-test-plan.md` for module-specific coverage and test file references.
 
-## LLM Mock Layer for Agent-Execution Testing (sandboxed-scripting-and-llm-mocking)
+## Sandboxed Scripting & LLM Mocking
 
 Agent-execution tests must not depend on real LLM APIs. A deterministic mock layer (`backend/app/services/agents/llm_mock_provider.py` — `MockChatModel`, a LangChain `BaseChatModel` subclass selected by `LangChainModelFactory` when `LLM_MOCK_MODE` is active; production default **off**) makes the full agent loop and script paths testable with zero LLM connectivity and zero cost.
 
@@ -419,9 +469,9 @@ Agent-execution tests must not depend on real LLM APIs. A deterministic mock lay
 
 Refer to `sandboxed-scripting-test-plan.md` for module-specific coverage and test file references.
 
-### Restart, failover and exactly-once verification (resumable-agent-turn-persistence)
+### Conversational Turn Durability — Restart, Failover & Exactly-Once Verification
 
-Durable-state behaviour cannot be proven by a single-process test, so these changes add two required
+Durable-state behaviour cannot be proven by a single-process test, so these changes add four required
 patterns:
 
 **1. Three-way state agreement.** A pause/resume scenario must assert agreement between (a) the

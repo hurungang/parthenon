@@ -2,7 +2,7 @@
 
 [← Data model overview](../../overview.md)
 
-All entities below carry a **mandatory tenant binding**: every row belongs to exactly one tenant (when multi-tenancy is disabled, everything binds to the root tenant — never tenant-less). Retrieval, dispatch, and query paths match the exact calling tenant only; there is no shared/global slot and no fallback.
+All entities below carry a **mandatory tenant binding**: every row belongs to exactly one tenant (when multi-tenancy is disabled, everything binds to the root tenant — never tenant-less). Retrieval, dispatch, and query paths match the exact calling tenant only; there is no shared/global slot and no fallback. The **Platform Email** section is the one deliberate exception: those records are platform-scoped and carry no tenant.
 
 > **Schedules:** cron schedules and their execution history (`ScheduledJob`, `JobExecution`) are shown here for relationship context; the **Scheduling** module ([`../scheduling/entities.md`](../scheduling/entities.md)) is their authoritative home, including business rules and status transitions.
 
@@ -116,6 +116,94 @@ erDiagram
 **Result reading:** only **typed** results produce a dedicated output record (`AgentOutput`, Agents module); text, markdown and JSON results are read from the agent session's **result envelope** (declared result type, payload and validation status), so not every result has an output row.
 
 **Dispatch tenant binding:** notification dispatch resolves the recipient group and its channel mappings within the calling tenant only. The global NULL-tenant "shared slot" is no longer a dispatch target, and channel lookup by id also verifies tenant containment.
+
+## Platform Email (platform-scoped — not a notification channel)
+
+Account lifecycle mail — registration verification, password reset, password-changed
+notice and operator test sends — is sent by **one platform-scoped integration**, not by a
+tenant notification channel. It happens **before any workspace exists** or while one
+account spans several workspaces, so this family carries **no tenant reference** and is
+never reachable through a tenant-scoped read path. It works identically with
+multi-tenancy on or off.
+
+```mermaid
+erDiagram
+    PlatformEmailIntegration {
+        uuid id
+        string singleton_key "fixed sentinel; at most one integration row"
+        enum provider_family "smtp | sendgrid | resend — same families as tenant channels"
+        string sender_address "From address for all platform mail"
+        string sender_name
+        boolean enabled "operator switch; independent of the tenancy switch"
+        datetime last_tested_at
+        datetime last_success_at
+        datetime last_failure_at
+        string last_failure_reason "provider reason only; never a credential"
+        uuid updated_by_id "platform admin who last changed it"
+        datetime created_at
+        datetime updated_at
+    }
+    PlatformEmailIntegrationProperty {
+        uuid id
+        uuid integration_id
+        string key "one row per configuration key"
+        string encrypted_value "protected under the PLATFORM scope; no tenant"
+        boolean is_secret "disclosure only, not a storage claim"
+        datetime created_at
+        datetime updated_at
+    }
+    PlatformEmailDelivery {
+        uuid id
+        uuid integration_id "historical; null once the integration is removed"
+        enum consumer "registration_verification | password_reset | password_changed | test_send"
+        string recipient_address "address the attempt was made to"
+        string sender_address "sender in force at send time (null if none)"
+        enum status "pending | delivered | failed"
+        string error "failure reason; never a body, link, token or credential"
+        uuid platform_user_id "nullable; the address may have no account"
+        uuid correlation_id "loose reference to the request carried; not a hard dependency"
+        datetime created_at
+        datetime delivered_at
+    }
+    PlatformUser {
+        uuid id
+        string email
+    }
+    EmailVerificationRequest {
+        uuid id
+        enum status "pending | used | expired | superseded | revoked"
+    }
+
+    PlatformEmailIntegration ||--o{ PlatformEmailIntegrationProperty : "is configured by"
+    PlatformEmailIntegration |o--o{ PlatformEmailDelivery : "carries sends for (retained after removal)"
+    PlatformUser |o--o{ PlatformEmailDelivery : "is the account mail concerns (nullable)"
+    EmailVerificationRequest |o..o{ PlatformEmailDelivery : "is carried by (loose correlation)"
+```
+
+**Source**: `backend/app/db/models/platform_email_integration.py`
+**Source**: `backend/app/db/models/platform_email_delivery.py`
+
+| Entity | Description |
+|---|---|
+| **PlatformEmailIntegration** | The singleton sender: provider family, sender identity, the operator `enabled` switch and the health facts of the last real send (a test send counts like any other). Its existence *is* the configuration state — there is deliberately **no stored status**. |
+| **PlatformEmailIntegrationProperty** | One row per configuration key for the integration (mirrors the tenant `ChannelProperty` shape). Every value is protected at rest under the **platform scope** (no tenant, no tenant parent); `is_secret` states disclosure policy only. Removing the integration destroys its properties and the credential. |
+| **PlatformEmailDelivery** | Immutable, **metadata-only** evidence of one send attempt: consumer, recipient, sender, outcome, failure reason and a loose correlation id. There is no body, subject, link, token or credential column anywhere. |
+
+**Availability is derived, never stored** — the four-value vocabulary is computed from
+`enabled` plus recorded attempt outcomes: **not configured** (no row, or disabled) /
+**configured — not yet verified** (no successful send ever) / **working** (latest terminal
+attempt succeeded) / **failing** (latest terminal attempt failed; at equal timestamps the
+failure wins). Only terminal attempts count. Registration and verification-resend are
+offered only when the integration can send, so this must stay a computation — a stored
+status field would let a state be asserted that no attempt earned.
+
+**Boundary — why these are not notification records:**
+
+- Not a `NotificationChannel`: there is no channel row, no recipient group mapping, and no tenant to own it.
+- Not in `NotificationLog`: that entity's tenant and channel references are mandatory and its body is mandatory text — a rendered platform mail would be a second copy of a verification or reset credential at rest. The platform `consumer` vocabulary (`registration_verification` / `password_reset` / `password_changed` / `test_send`) is its own taxonomy, not a tenant source type.
+- **Delivery evidence outlives the configuration:** removing the integration clears `integration_id` to a historical null while past records stay readable, so "we sent it at the time" remains answerable after a re-configuration.
+- Delivery records are append-only; the only permitted change is `pending → delivered` / `failed` with time and reason. Password-lifecycle evidence (consumer `password_reset` / `password_changed`) lives here too, which is why no password mail, body or token is stored in any tenant record.
+- The integration is invisible to tenants: it is never listed in a tenant's channel set, adopted by, or exported to a tenant.
 
 ## Script Execution & LLM Mock Recording Entities
 

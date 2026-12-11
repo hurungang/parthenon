@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDialogErrorHandler } from '../../hooks/useDialogErrorHandler'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
+import { HelpPopover } from '../../components/common/HelpPopover'
 import { IdentityProviderConfigForm } from '../../components/system/IdentityProviderConfigForm'
 import { SuperAdminConfigSection } from '../../components/system/SuperAdminConfigSection'
 import {
@@ -116,35 +117,54 @@ export function IdentityProvidersConfigPage() {
 
   return (
     <Box>
-      <Typography variant="h4" fontWeight={700} mb={1}>
-        {t('systemConfig.identityProvidersTitle')}
-      </Typography>
-
-      <Alert severity="info" sx={{ mb: 3 }}>
-        <Typography variant="subtitle2" gutterBottom>
-          {t('systemConfig.oidcSetup.title')}
+      <Box display="flex" alignItems="center" gap={1} mb={3} flexWrap="wrap">
+        <Typography variant="h4" fontWeight={700}>
+          {t('systemConfig.identityProvidersTitle')}
         </Typography>
-        <Typography variant="body2" component="div">
-          <ul style={{ margin: '4px 0', paddingLeft: 20 }}>
-            <li><strong>Root URL:</strong> {window.location.origin}</li>
-            <li><strong>Home URL:</strong> {window.location.origin}/dashboard</li>
-            <li><strong>Redirect URIs:</strong>
-              <ul>
-                <li>{window.location.origin}/callback — User OIDC login (PKCE)</li>
-                <li>{window.location.origin}/* — Wildcard for dev environments</li>
-              </ul>
-            </li>
-            <li>
-              <strong>{t('systemConfig.identityProviders.setupUserClientLabel')}</strong>{' '}
+        <HelpPopover
+          ariaLabel={t('common.help')}
+          title={t('systemConfig.oidcSetup.title')}
+          testId="identity-providers-setup-help"
+        >
+          <Box component="ul" sx={{ mt: 0, mb: 0, pl: 2.5 }}>
+            <Typography component="li" variant="body2">
+              <strong>{t('systemConfig.oidcSetup.rootUrl')}:</strong>{' '}
+              {window.location.origin}
+            </Typography>
+            <Typography component="li" variant="body2">
+              <strong>{t('systemConfig.oidcSetup.homeUrl')}:</strong>{' '}
+              {`${window.location.origin}/dashboard`}
+            </Typography>
+            <Typography component="li" variant="body2">
+              <strong>{t('systemConfig.oidcSetup.redirectUris')}:</strong>
+              <Box component="ul" sx={{ pl: 2.5, my: 0.5 }}>
+                <Typography component="li" variant="body2">
+                  {`${window.location.origin}/callback — ${t(
+                    'systemConfig.oidcSetup.redirectCallback',
+                  )}`}
+                </Typography>
+                <Typography component="li" variant="body2">
+                  {`${window.location.origin}/* — ${t(
+                    'systemConfig.oidcSetup.redirectWildcard',
+                  )}`}
+                </Typography>
+              </Box>
+            </Typography>
+            <Typography component="li" variant="body2">
+              <strong>
+                {t('systemConfig.identityProviders.setupUserClientLabel')}
+              </strong>{' '}
               {t('systemConfig.identityProviders.setupUserClientText')}
-            </li>
-            <li>
-              <strong>{t('systemConfig.identityProviders.setupAgentClientLabel')}</strong>{' '}
+            </Typography>
+            <Typography component="li" variant="body2">
+              <strong>
+                {t('systemConfig.identityProviders.setupAgentClientLabel')}
+              </strong>{' '}
               {t('systemConfig.identityProviders.setupAgentClientText')}
-            </li>
-          </ul>
-        </Typography>
-      </Alert>
+            </Typography>
+          </Box>
+        </HelpPopover>
+      </Box>
 
       {dialogError ? (
         <Box mb={2}>

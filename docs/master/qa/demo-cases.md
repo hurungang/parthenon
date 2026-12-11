@@ -3,253 +3,272 @@
 <!-- Use with: /demo-app --cases docs/master/qa/demo-cases.md -->
 <!-- Updated by /es-change-update-master — do not edit grep patterns manually -->
 
-> **Maintenance log:** per-change pattern additions/removals and verification
-> notes live in [`docs/changes/archive/demo-cases-merge-log.md`](../../changes/archive/demo-cases-merge-log.md).
->
-> **Last verified:** 2026-12-08 by `/es-change-update-master` — every grep pattern
-> below matches a real **Playwright** test title in `e2e/tests/`. Patterns are
-> `<describe> > <test>` only; Vitest/pytest-only titles were removed from this
-> section (their Scenario Index rows remain as documentation).
-> Added by `builtin-agent-identities` (6). Removed in this pass (17): 5 bare
-> `mcp-demo-app` pytest names, 4 `ContentRenderer`, 2 `MaximizableContent`,
-> 1 `OutputTypeResultTab`, 1 `Control Center Assistant entry point (AppShell)`,
-> 3 ConversationDialog-family and 1 `InlineInterventionDialog expand` Vitest titles.
-> `encrypt-tenant-secrets` adds no pattern (no browser journey; its operator CLI
-> walkthrough is indexed with a CLI marker).
+> **Maintenance:** this file is maintained by `/es-change-update-master`. Every line in
+> `## Grep Patterns` must match a real **Playwright** test title in `e2e/tests/`; Vitest and
+> pytest titles are not included, but their Scenario Index rows remain as documentation.
+> Each line reads as `<describe> <test name>` (the full title path with a **single space**
+> between describe levels — Playwright matches `--grep` against the space-joined title path,
+> so a `>` separator selects zero tests). Parentheses and other regex metacharacters in a
+> title are escaped so each line matches exactly one test.
 
 ## Grep Patterns
-<!-- Playwright only: one `<describe> > <test>` title per line, each verified against e2e/tests/ -->
+<!-- Playwright only: one `<describe> <test name>` title per line, each verified against e2e/tests/ -->
 <!-- One pattern per line; joined with | at runtime for --grep / regex matching -->
-- Dashboard Operational Metrics > operational metric cards are visible
-- Dashboard Operational Metrics > time-sensitive metrics section is visible
-- Dashboard Operational Metrics > date range picker preset buttons are visible
-- Namespace Resource Types — Full CRUD Lifecycle > resource types endpoint returns the full namespaced manifest (real backend)
-- Namespace Migration Visibility > dashboard remains accessible without specific permission
-- Add Policy Statement > Resource IDs section appears once a resource type is set
-- Edit Policy Statement > Edit button opens the card pre-filled with existing policy data
-- Namespace Validation Errors > POST policy with unknown namespaced type 'agent::nonexistent' is rejected
-- RolePolicyDialog E2E > roles page renders with mocked namespaced data
-- RolePolicyDialog E2E > wildcard module values are accepted by the client validation and saved
-- Login Page States > shows both when both enabled
-- OIDC Callback Flow > callback with valid code exchanges token and lands on /dashboard
-- System Config Page > system config page renders without crash
-- Authentication > unauthenticated request to protected route redirects to login
-- Agent Management > displays list of agent types from API
-- Agent Management > shows create agent type button and opens dialog on click
-- Chat > chat page shows agent type selector or session list
-- Conversation History > clicking a conversation expand button shows its turns
-- Conversation Delegation Visibility > shows delegating label and waiting indicator with inline delegation snippet log
-- Conversation Delegation Visibility > shows timeout_or_failed terminal status in chat
-- Gateway Configuration > gateway page shows agent type names
-- MCP Hub > MCP Hub shows server slugs from API
-- MCP Hub > MCP Hub has a register/add server button
-- MCP Hub — System Entry > MCP server table shows one System entry with Built-in chip
-- MCP Hub — System Entry > server with zero sessions shows sync button disabled with tooltip
-- Real Backend Integration - MCP Default Session > POST /mcp/servers/{id}/sync returns 422 when no sessions exist
-- MCP Session CRUD with new fields > MCP session API response includes identity_binding and credential_config
-- Notification Configuration > notification page shows channel names from API
-- Notification Channel Management > create channel updates list without page reload
-- Recipient Group Management > create group updates list without page reload
-- Notification Log Page > clicking a log row opens the detail view
-- Real Backend Integration - Notifications > notification channels endpoint returns 200
-- Observability Dashboard > observability dashboard shows request rate metric
-- Result Repository > result repository shows result payload text
-- Skills > skills page lists skill names from API
-- Skills > skills page has create skill button
-- Skill editor with instructions and tool binding > skills API response includes instructions field
-- Skill editor with instructions and tool binding > create skill POST payload can include instructions field
-- Skill workflow generation and preview (mocked API) > uses Workflow terminology and not legacy System Instruction in editor
-- Skill workflow generation and preview (mocked API) > preview renders one instruction file and uses latest unsaved workflow text
-- Skill workflow generation and preview (mocked API) > missing model returns user-visible error and does not fallback to generated workflow
-- SOPs > SOPs page lists SOP names from API
-- SOPs > clicking a SOP shows its steps
-- SOP editor with instructions and steps > SOP steps use skill_invocation type (not legacy skill)
-- SOP editor with instructions and steps > SOPs API response includes instructions field
-- SOP editor with instructions and steps > create SOP POST payload can include instructions field
-- SOP workflow generation and preview (mocked API) > uses Workflow terminology and not legacy System Instruction in editor
-- SOP workflow generation and preview (mocked API) > preview renders one SOP instruction file and uses latest unsaved workflow text
-- SOP workflow generation and preview (mocked API) > missing model returns user-visible error and does not fallback to generated SOP workflow
-- Tags Management > renders tag definitions table
-- Roles Management > navigates to Roles tab and shows role data
-- Groups Management > groups tab shows group data
-- User Access Management > users tab shows user data
-- Access Request Flow > access requests tab renders
-- Theme Application > Inter font is applied globally
-- Component Theming > Cards have 12px border radius
-- Accessibility > Color contrast meets WCAG AA standards
-- Group-Optional Access Request Flow > user with no groups sees informational alert in request dialog and can submit with justification only
-- Group-Optional Access Request Flow > admin can assign a group and approve a group-less request
-- Permissions Page > renders tabs for tag/role/group/user/access management
-- Bug Reproduction: Group View Members > View Members button for groups should open members drawer
-- Notification Configuration > notification page shows event log with event types
-- Result Repository > result repository shows tags for results
-- Permission Denied: Snackbar > 403 on agent create triggers permission-denied snackbar
-- Permission Denied: Request Access Flow > user can submit access request with justification and sees confirmation
-- AccessDeniedPage > renders at /access-denied with lock icon and action buttons
-- Group-Role Assignment > ManageGroupRoles dialog opens and shows assigned roles
-- Group-Role Assignment > Admin can assign a role to a group and dialog reflects the change
-- Add Policy Statement > Add Policy opens an editable card with resource type, effect and actions
-- Role Policy JSON View > JSON toggle shows the policy document in a monospace editor
-- CloneRoleDialog > Clone dialog pre-fills source role name with Copy prefix
-- Agent Role Management > renders agent roles page with role list
-- Agent Type Configuration > renders agent type with input_type chip
-- Agent Session Launch > opens launch dialog when the Run Agent action is clicked
-- Agent Session Status > renders completed session with result
-- Agent Realm Bootstrap — Mocked > agent identities page loads when realm is initialized (mocked)
-- Agent Realm Bootstrap — Mocked > realm name column displays configured agent realm
-- Agent Realm Bootstrap — Real Keycloak Integration > agent realm openid-configuration is reachable after bootstrap
-- Real Backend Integration — Agent Runtime Migration > GET /agents/roles returns valid response (validates DB schema)
-- Model Config CRUD > renders model configs page with config list
-- Model Config CRUD > renders provider type chip for openai config
-- Model Config CRUD > renders provider type chip for litellm_proxy config
-- Agent Instance Dashboard > shows status filter dropdown
-- Conversation History Display > renders chat interface for conversational session
-- Real Backend Integration — Agent Runtime Migration > GET /agents/model-configs returns valid response (validates model_configs table with enabled_models)
-- Agent Role Identity Constraints > create role dialog posts name and bindings (allowed_identity_types is not exposed in the UI)
-- Agent Role Identity Constraints > assigning role with incompatible identity type shows validation warning
-- Agent Role Identity Constraints > assigning role with compatible identity type succeeds
-- Identity-First Role Selection > role dropdown lists all roles regardless of the selected identity type
-- Identity-First Role Selection > changing identity selection preserves the previously selected role
-- Agent Log Viewer > Summary panel displays identity and role from system instruction
-- Agent Log Viewer > Agent Working Steps section is collapsed by default
-- Agent Log Viewer > Expand working steps section reveals step rows
-- Agent Log Viewer > Expand individual step detail block
-- Agent Log Viewer > Toggle to raw mode shows monospace raw log block
-- Agent Log Viewer > Raw mode copy button is visible
-- Agent Live Logs Stream > uses live stream endpoint for running non-conversation session and shows live-stream hint
-- Agents nav group > nav group is expanded by default and shows child items
-- Agents nav group > collapses and expands nav group on header click
-- Agent Executions page > selecting agent type filter refetches sessions
-- Agent Type Details Dialog > dialog Details tab shows agent metadata
-- Agent Type Details Dialog > Implementation Plan tab shows plan steps when plan is populated
-- Nav menu order > Agent Roles and Agent Identities appear above Agent Management in the nav
-- Agent Types table columns > Role column shows resolved role name for agent type
-- Agent Types table columns > Identity column shows resolved identity name for agent type
-- Agent Type Details Dialog > clicking identity name in Details tab opens identity view dialog
-- Agent Type Details Dialog > identity view dialog has Edit button that navigates to identities page
-- Agent Type Details Dialog > clicking role name in Details tab opens role view dialog
-- Agent Type Details Dialog > role view dialog is read-only; role edit form opens from the Agent Roles page
-- Passthrough Sessions — Mocked > passthrough session chip displayed in session table
-- Passthrough Sessions — Mocked > creating passthrough session excludes credentials from payload
-- Passthrough Sessions — Mocked > passthrough session auth_type value is correct in API response
-- Real Backend Integration — Passthrough Sessions > passthrough session creation with credentials is rejected by real backend — AC-1 validation
-- Mocked — Certificate Authentication: Issue response excludes identity tokens > certificate issue response has cert/key but never identity tokens
-- Mocked — Metadata Security: zero identity tokens in Agent Runtime boundary > authorization response: identity_token present at Communication Hub boundary (not Agent Runtime)
-- Mocked — Tool Authorization Decision Outcomes > authorized=false: insufficient permissions — no token, includes reason
-- Mocked — Certificate Revocation Response and Downstream Effects > after revocation: tool authorization returns unauthorized with revoked reason
-- Real Backend Integration - Service Segregation Deny Paths > internal authorize endpoint is wired and rejects missing service certificate
-- Real Backend Integration - Service Segregation Deny Paths > internal system-tools endpoint is wired and rejects missing service certificate
-- Real Backend Integration - Service Segregation Deny Paths > revocation contract endpoint uses revoked/{serial_number} path
-- Browser Boundary - Frontend Uses API/WS Boundaries Only > dashboard traffic does not attempt direct database connections
-- Human Intervene > submitting approval response sends API call
-- Real Backend Integration - Conversational Agent Intervention > GET /api/v1/intervene/requests returns data
-- agent-save-data-get-tools > agent context does not expose save_result
-- agent-save-data-get-tools > save_data stores multiple records per session
-- agent-save-data-get-tools > get_data requires at least one filter
-- agent-save-data-get-tools > get_output returns output history by date range
-- GitHub Pages showcase page > renders core sections and switches walkthrough tabs
-- Data Types CRUD > displays list of data types from API
-- Data Types CRUD > create button opens form dialog
-- Data Types CRUD > delete button invokes delete guard for referenced type
-- Agent Outputs Query > displays agent output records with data type names
-- Agent Outputs Query > has export CSV button
-- Agent Outputs Query > shows validation status badges
-- Typed Execution Flow > agent management page shows output data type badge
-- Typed Execution Flow > execution logs page shows typed sessions
-- API Key Management - Mocked Admin CRUD > displays status chips
-- API Key Management - Create Key Flow > can select identity and role then create
-- API Key Management - Revoke Key Flow > revoke dialog shows key name and warning
-- API Key Management - Filtering > status filter has all/active/revoked options
-- Agent Runtime Monitor > presents the view as "Agent Runtime Monitor" and renders the map canvas
-- Agent Runtime Monitor > auto-fits the map and groups each delegation tree into a team container
-- Agent Runtime Monitor > renders a delegation connector between parent and child
-- Agent Runtime Monitor > surfaces a sleeping agent awaiting intervention and opens the intervention dialog
-- Agent Runtime Monitor > selects a node and opens the termination dialog from the detail bubble
-- Agent Runtime Monitor > zooms in and out via the toolbar
-- Agent Runtime Monitor > pans the canvas via drag
-- Agent Runtime Monitor > toggles fullscreen and restores
-- Agent Runtime Monitor > shows a cross-type parent/child delegation connector
-- Agent Runtime Monitor > recovers from the filtered-empty state via "Reset filters"
-- Agent Runtime Monitor > shows trigger provenance as a person entity wired to the execution
-- Agent Runtime Monitor > renders the Communication Hub and tool-call routes to MCP servers
-- Agent Runtime Monitor > renders the System Tools node and skips unknown-slug and a2a tool calls
-- Agent Runtime Monitor > shows schedule creator attribution and no person line for a null-creator schedule
-- Agent Management Panel — CRUD lifecycle > creates an agent from the panel and shows it in sidebar + header immediately (no reload)
-- Agent Management Panel — equipment slots (inline create-and-assign) > role slot: create-new mounts the real Agent Role dialog and assigns the created role
-- Agent Management Panel — live topology > topology updates immediately on draft mutations with zero network requests
-- Agent Type preview — unified panel topology canvas > preview shows the unified zoned panel topology canvas with hub bar
-- Agent Type preview — unified panel topology canvas > zoom controls work in the preview fullscreen (parity with panel)
-- Agent Type preview — unified panel topology canvas > clicking a topology node opens the entity view dialog
-- Agent Management Panel — live topology > panel topology renders every equipped node plus the Communication Hub
-- Agent Management Panel — Communication Hub in existing preview topologies > Agent Types details dialog shows the unified topology canvas for a typed agent
-- Agent Management Panel — permissions > 403 on the roles list disables only the role slot with a localized explanation
-- Agent Management Panel — CRUD lifecycle > pending-changes tray saves the draft with exactly one agent-type PUT
-- Decision Model Providers (mocked) > settings > navigation and page header show "Decision Model Providers" with no trace of "System One Providers"
-- Decision Model Providers (mocked) > settings > admin creates a decision model provider and sees it appear without reload
-- Decision Model Providers (mocked) > settings > admin deletes an unreferenced provider and can recreate the same name afterwards
-- Decision Model Providers (mocked) > decision tools > model selector lists only enabled models and submits the availability id
-- Real Backend Integration - Decision Model Providers > multi-provider CRUD, availability cascade, delete blocking, DB persistence
-- System One Decision Tools (mocked) > provider config journey enables the decision tool authoring gate
-- System One Decision Tools (mocked) > round-2 form journey: data types → mapping properties → placeholders → AI generate → save
-- System One Decision Tools (mocked) > duplicate tool name shows a structured error and keeps the dialog open
-- System One Decision Tools (mocked) > decision results API contract: persisted result keyed to the tool
-- Agent Type script governance — plan surfaces (mocked) > no Scripts tab — script visibility lives on the Implementation Plan and Optimized Plan tabs
-- Agent Type script governance — plan surfaces (mocked) > version lineage, verification, fallback and repair lists are retired — no registry API is called
-- Agent Type script governance — plan surfaces (mocked) > Implementation Plan links a script-backed step to the Optimized Plan tab (E4a)
-- Agent Type script governance — plan surfaces (mocked) > requires-fix alert surfaces in the Optimized Plan tab (auto-feedback dump retired)
-- Agent Type script governance — plan surfaces (mocked) > optimized plan lifecycle: a ready plan retires into the retired state
-- Agent Type script governance — plan surfaces (mocked) > script viewer shows the model-authored source and step description
-- Agent Type script governance — plan surfaces (mocked) > permission-gated retire surfaces via the dialog error pattern without crashing
-- Control Center Assistant (mocked) > clicking the assistant FAB opens the conversational surface
-- Control Center Assistant (mocked) > Agent Types list marks system agent types and disables edit/delete
-- Real Backend Integration - Control Center Assistant > OAuth token establishes a session and lists management tools
-- Real Backend Integration - Control Center Assistant > unauthenticated MCP request is rejected (401)
-- External MCP client parity - Control Center Assistant > tools/list filters and tools/call authorizes with parity
-- MCP Session re-auth state > shows a "Needs re-authentication" status for a session flagged requires_reauth
-- Agent Clients - Mocked Management > lists clients with agent type and credential type
-- Agent Clients - Mocked Management > shows the publishable soft warning in the create dialog
-- Agent Clients - Mocked Management > creates a client and shows the credential once
-- Control Center Assistant — agent-type update journey (mocked WS/API) > preview is presented, approval is sent, and the list reflects the update
-- Optimize gate — blocks then enables the separate Optimize action > a completed run satisfies the gate and Optimize becomes enabled without a reload
-- Optimized plan — requires-fix alert and re-optimization journey > optimize → ready plan → fallback marks requires_fix → re-optimize from the alert refreshes the tab
-- Agent Plan Mode — explicit-only generation (mocked) > explicit Generate plan authors the plan and it renders without a page reload
-- System Config — plan & workflow authoring model > unset authoring model: reminder is visible, and saving a model clears it
-- Agent Plan Mode — explicit-only generation (mocked) > conversational agent: no plan-generation affordances, only the explanation
-- Conversational optimizer — conversation journey (mocked) > typed agent: entry → scoped chat → single status indicator → plan refresh without a reload
-- Conversational optimizer — conversation journey (mocked) > conversational agent: same entry, informational empty state, no work started
-- Conversational optimizer — conversation journey (mocked) > in-chat ask/decide: the question pauses the turn and is answered once
-- Conversational optimizer — conversation journey (mocked) > an out-of-scope request is declined in the conversation with zero writes
-- Conversational optimizer — conversation journey (mocked) > a business conversation on the same agent type keeps the ordinary chat
-- Live-test approval — approve runs the approved script once > review script → approve → running → executed run record → plan ready
-- Live-test approval — approve runs the approved script once > deny runs nothing, keeps replay-only and does not retry
-- Live-test approval — approve runs the approved script once > expiry is a distinct terminal state — nothing ran and no retry
-- System Config — optimizer model (workspace-scoped) > a stale saved value stays visible, blocks Save, and can be re-selected
-- Optimizer model missing — entry annotated, chat blocked, System Config path > the Optimized Plan entry explains the reason and the chat blocks on the model
-- Conversational Activity State (Mocked) > chat surface renders status bubbles for the full activity lifecycle
-- Conversational Activity State (Mocked) > reload hydration restores the persisted waiting status
-- Resumable Paused Turn Recovery (Mocked) > pending → approve → resumed and continuing → resolved (input re-enabled)
-- Resumable Paused Turn Recovery (Mocked) > pending → deny → resolved without a terminal card
-- Resumable Paused Turn Recovery (Mocked) > no-longer-resumable turn renders one reason-specific terminal card
-- Resumable Paused Turn Recovery (Mocked) > a stale approval on a terminal turn is never sent
-- Resumable Paused Turn Recovery (Mocked) > reload hydration restores the waiting state and the terminal message
-- Delegation Depth Configuration (mocked API) > create dialog accepts a depth above 32 and submits it unchanged
-- Delegation Depth Configuration (mocked API) > Agent Properties panel accepts a depth above 32 and persists it unchanged
-- Execution Log Scoping (mocked API) > parent log shows direct delegation only and the peek hides the child’s own delegation
-- Execution Log Scoping (mocked API) > View Execution Logs drills into the child log, which shows the child’s own delegation
-- Delegation Depth Status Display (mocked API) > shows the configured maximum for each agent type (3 and 7), not a fixed 1
-- Unified IO — data type editor > create a data type with a list-of-child field
-- Unified IO — agent contract form > typed input and typed result enforce their data-type contracts
-- Unified IO — agent contract form > conversational agents fix the result type to markdown with no selector
-- Unified IO — structured launch > repeatable child rows block an invalid launch and submit a valid one
-- Unified IO — envelope result rendering > markdown delegated result shows the badge and the semantic-step hint
-- Unified IO — envelope result rendering > a failed run renders the failure reason without a result payload
-- Built-in identities — create with no provider > create a built-in identity, see it in the list with kind + quota strip update
-- Built-in identities — role assignment > assign a role via the shared dialog
-- Built-in identities — agent-type binding credential refusal > saving a built-in identity bound to a per-identity server shows the refusal banner
-- Built-in identities — retire > retiring keeps the row and shows Deprovisioned
-- Built-in identities — delete lifecycle > delete is blocked while an agent type references it, then succeeds
-- Built-in identities — quota 403 in dialog > a 403 at creation renders the structured QuotaBlockedAlert in the dialog
 
+- Dashboard Operational Metrics operational metric cards are visible
+- Dashboard Operational Metrics time-sensitive metrics section is visible
+- Dashboard Operational Metrics date range picker preset buttons are visible
+- Namespace Resource Types — Full CRUD Lifecycle resource types endpoint returns the full namespaced manifest \(real backend\)
+- Namespace Migration Visibility dashboard remains accessible without specific permission
+- Add Policy Statement Resource IDs section appears once a resource type is set
+- Edit Policy Statement Edit button opens the card pre-filled with existing policy data
+- Namespace Validation Errors POST policy with unknown namespaced type 'agent::nonexistent' is rejected
+- RolePolicyDialog E2E roles page renders with mocked namespaced data
+- RolePolicyDialog E2E wildcard module values are accepted by the client validation and saved
+- Login Page States shows both when both enabled
+- OIDC Callback Flow callback with valid code exchanges token and lands on /dashboard
+- System Config Page system config page renders without crash
+- Authentication unauthenticated request to protected route redirects to login
+- Agent Management displays list of agent types from API
+- Agent Management shows create agent type button and opens dialog on click
+- Chat chat page shows agent type selector or session list
+- Conversation History clicking a conversation expand button shows its turns
+- Conversation Delegation Visibility shows delegating label and waiting indicator with inline delegation snippet log
+- Conversation Delegation Visibility shows timeout_or_failed terminal status in chat
+- Gateway Configuration gateway page shows agent type names
+- MCP Hub MCP Hub shows server slugs from API
+- MCP Hub MCP Hub has a register/add server button
+- MCP Hub — System Entry MCP server table shows one System entry with Built-in chip
+- MCP Hub — System Entry server with zero sessions shows sync button disabled with tooltip
+- Real Backend Integration - MCP Default Session POST /mcp/servers/\{id\}/sync returns 422 when no sessions exist
+- MCP Session CRUD with new fields MCP session API response includes identity_binding and credential_config
+- Notification Configuration notification page shows channel names from API
+- Notification Channel Management create channel updates list without page reload
+- Recipient Group Management create group updates list without page reload
+- Notification Log Page clicking a log row opens the detail view
+- Real Backend Integration - Notifications notification channels endpoint returns 200
+- Observability Dashboard observability dashboard shows request rate metric
+- Result Repository result repository shows result payload text
+- Skills skills page lists skill names from API
+- Skills skills page has create skill button
+- Skill editor with instructions and tool binding skills API response includes instructions field
+- Skill editor with instructions and tool binding create skill POST payload can include instructions field
+- Skill workflow generation and preview \(mocked API\) uses Workflow terminology and not legacy System Instruction in editor
+- Skill workflow generation and preview \(mocked API\) preview renders one instruction file and uses latest unsaved workflow text
+- Skill workflow generation and preview \(mocked API\) missing model returns user-visible error and does not fallback to generated workflow
+- SOPs SOPs page lists SOP names from API
+- SOPs clicking a SOP shows its steps
+- SOP editor with instructions and steps SOP steps use skill_invocation type \(not legacy skill\)
+- SOP editor with instructions and steps SOPs API response includes instructions field
+- SOP editor with instructions and steps create SOP POST payload can include instructions field
+- SOP workflow generation and preview \(mocked API\) uses Workflow terminology and not legacy System Instruction in editor
+- SOP workflow generation and preview \(mocked API\) preview renders one SOP instruction file and uses latest unsaved workflow text
+- SOP workflow generation and preview \(mocked API\) missing model returns user-visible error and does not fallback to generated SOP workflow
+- Tags Management renders tag definitions table
+- Roles Management navigates to Roles tab and shows role data
+- Groups Management groups tab shows group data
+- User Access Management users tab shows user data
+- Access Request Flow access requests tab renders
+- Theme Application Inter font is applied globally
+- Component Theming Cards have 12px border radius
+- Accessibility Color contrast meets WCAG AA standards
+- Group-Optional Access Request Flow user with no groups sees informational alert in request dialog and can submit with justification only
+- Group-Optional Access Request Flow admin can assign a group and approve a group-less request
+- Permissions Page renders tabs for tag/role/group/user/access management
+- Bug Reproduction: Group View Members View Members button for groups should open members drawer
+- Notification Configuration notification page shows event log with event types
+- Result Repository result repository shows tags for results
+- Permission Denied: Snackbar 403 on agent create triggers permission-denied snackbar
+- Permission Denied: Request Access Flow user can submit access request with justification and sees confirmation
+- AccessDeniedPage renders at /access-denied with lock icon and action buttons
+- Group-Role Assignment ManageGroupRoles dialog opens and shows assigned roles
+- Group-Role Assignment Admin can assign a role to a group and dialog reflects the change
+- Add Policy Statement Add Policy opens an editable card with resource type, effect and actions
+- Role Policy JSON View JSON toggle shows the policy document in a monospace editor
+- CloneRoleDialog Clone dialog pre-fills source role name with Copy prefix
+- Agent Role Management renders agent roles page with role list
+- Agent Type Configuration renders agent type with input_type chip
+- Agent Session Launch opens launch dialog when the Run Agent action is clicked
+- Agent Session Status renders completed session with result
+- Agent Realm Bootstrap — Mocked agent identities page loads when realm is initialized \(mocked\)
+- Agent Realm Bootstrap — Mocked realm name column displays configured agent realm
+- Agent Realm Bootstrap — Real Keycloak Integration agent realm openid-configuration is reachable after bootstrap
+- Real Backend Integration — Agent Runtime Migration GET /agents/roles returns valid response \(validates DB schema\)
+- Model Config CRUD renders model configs page with config list
+- Model Config CRUD renders provider type chip for openai config
+- Model Config CRUD renders provider type chip for litellm_proxy config
+- Agent Instance Dashboard shows status filter dropdown
+- Conversation History Display renders chat interface for conversational session
+- Real Backend Integration — Agent Runtime Migration GET /agents/model-configs returns valid response \(validates model_configs table with enabled_models\)
+- Agent Role Identity Constraints create role dialog posts name and bindings \(allowed_identity_types is not exposed in the UI\)
+- Agent Role Identity Constraints assigning role with incompatible identity type shows validation warning
+- Agent Role Identity Constraints assigning role with compatible identity type succeeds
+- Identity-First Role Selection role dropdown lists all roles regardless of the selected identity type
+- Identity-First Role Selection changing identity selection preserves the previously selected role
+- Agent Log Viewer Summary panel displays identity and role from system instruction
+- Agent Log Viewer Agent Working Steps section is collapsed by default
+- Agent Log Viewer Expand working steps section reveals step rows
+- Agent Log Viewer Expand individual step detail block
+- Agent Log Viewer Toggle to raw mode shows monospace raw log block
+- Agent Log Viewer Raw mode copy button is visible
+- Agent Live Logs Stream uses live stream endpoint for running non-conversation session and shows live-stream hint
+- Agents nav group nav group is expanded by default and shows child items
+- Agents nav group collapses and expands nav group on header click
+- Agent Executions page selecting agent type filter refetches sessions
+- Agent Type Details Dialog dialog Details tab shows agent metadata
+- Agent Type Details Dialog Implementation Plan tab shows plan steps when plan is populated
+- Nav menu order Agent Roles and Agent Identities appear above Agent Management in the nav
+- Agent Types table columns Role column shows resolved role name for agent type
+- Agent Types table columns Identity column shows resolved identity name for agent type
+- Agent Type Details Dialog clicking identity name in Details tab opens identity view dialog
+- Agent Type Details Dialog identity view dialog has Edit button that navigates to identities page
+- Agent Type Details Dialog clicking role name in Details tab opens role view dialog
+- Agent Type Details Dialog role view dialog is read-only; role edit form opens from the Agent Roles page
+- Passthrough Sessions — Mocked passthrough session chip displayed in session table
+- Passthrough Sessions — Mocked creating passthrough session excludes credentials from payload
+- Passthrough Sessions — Mocked passthrough session auth_type value is correct in API response
+- Real Backend Integration — Passthrough Sessions passthrough session creation with credentials is rejected by real backend — AC-1 validation
+- Mocked — Certificate Authentication: Issue response excludes identity tokens certificate issue response has cert/key but never identity tokens
+- Mocked — Metadata Security: zero identity tokens in Agent Runtime boundary authorization response: identity_token present at Communication Hub boundary \(not Agent Runtime\)
+- Mocked — Tool Authorization Decision Outcomes authorized=false: insufficient permissions — no token, includes reason
+- Mocked — Certificate Revocation Response and Downstream Effects after revocation: tool authorization returns unauthorized with revoked reason
+- Real Backend Integration - Service Segregation Deny Paths internal authorize endpoint is wired and rejects missing service certificate
+- Real Backend Integration - Service Segregation Deny Paths internal system-tools endpoint is wired and rejects missing service certificate
+- Real Backend Integration - Service Segregation Deny Paths revocation contract endpoint uses revoked/\{serial_number\} path
+- Browser Boundary - Frontend Uses API/WS Boundaries Only dashboard traffic does not attempt direct database connections
+- Human Intervene submitting approval response sends API call
+- Real Backend Integration - Conversational Agent Intervention GET /api/v1/intervene/requests returns data
+- agent-save-data-get-tools agent context does not expose save_result
+- agent-save-data-get-tools save_data stores multiple records per session
+- agent-save-data-get-tools get_data requires at least one filter
+- agent-save-data-get-tools get_output returns output history by date range
+- GitHub Pages showcase page renders core sections and switches walkthrough tabs
+- Data Types CRUD displays list of data types from API
+- Data Types CRUD create button opens form dialog
+- Data Types CRUD delete button invokes delete guard for referenced type
+- Agent Outputs Query displays agent output records with data type names
+- Agent Outputs Query has export CSV button
+- Agent Outputs Query shows validation status badges
+- Typed Execution Flow agent management page shows output data type badge
+- Typed Execution Flow execution logs page shows typed sessions
+- API Key Management - Mocked Admin CRUD displays status chips
+- API Key Management - Create Key Flow can select identity and role then create
+- API Key Management - Revoke Key Flow revoke dialog shows key name and warning
+- API Key Management - Filtering status filter has all/active/revoked options
+- Agent Runtime Monitor presents the view as "Agent Runtime Monitor" and renders the map canvas
+- Agent Runtime Monitor auto-fits the map and groups each delegation tree into a team container
+- Agent Runtime Monitor renders a delegation connector between parent and child
+- Agent Runtime Monitor surfaces a sleeping agent awaiting intervention and opens the intervention dialog
+- Agent Runtime Monitor selects a node and opens the termination dialog from the detail bubble
+- Agent Runtime Monitor zooms in and out via the toolbar
+- Agent Runtime Monitor pans the canvas via drag
+- Agent Runtime Monitor toggles fullscreen and restores
+- Agent Runtime Monitor shows a cross-type parent/child delegation connector
+- Agent Runtime Monitor recovers from the filtered-empty state via "Reset filters"
+- Agent Runtime Monitor shows trigger provenance as a person entity wired to the execution
+- Agent Runtime Monitor renders the Communication Hub and tool-call routes to MCP servers
+- Agent Runtime Monitor renders the System Tools node and skips unknown-slug and a2a tool calls
+- Agent Runtime Monitor shows schedule creator attribution and no person line for a null-creator schedule
+- Agent Management Panel — CRUD lifecycle creates an agent from the panel and shows it in sidebar \+ header immediately \(no reload\)
+- Agent Management Panel — equipment slots \(inline create-and-assign\) role slot: create-new mounts the real Agent Role dialog and assigns the created role
+- Agent Management Panel — live topology topology updates immediately on draft mutations with zero network requests
+- Agent Type preview — unified panel topology canvas preview shows the unified zoned panel topology canvas with hub bar
+- Agent Type preview — unified panel topology canvas zoom controls work in the preview fullscreen \(parity with panel\)
+- Agent Type preview — unified panel topology canvas clicking a topology node opens the entity view dialog
+- Agent Management Panel — live topology panel topology renders every equipped node plus the Communication Hub
+- Agent Management Panel — Communication Hub in existing preview topologies Agent Types details dialog shows the unified topology canvas for a typed agent
+- Agent Management Panel — permissions 403 on the roles list disables only the role slot with a localized explanation
+- Agent Management Panel — CRUD lifecycle pending-changes tray saves the draft with exactly one agent-type PUT
+- Decision Model Providers \(mocked\) settings > navigation and page header show "Decision Model Providers" with no trace of "System One Providers"
+- Decision Model Providers \(mocked\) settings > admin creates a decision model provider and sees it appear without reload
+- Decision Model Providers \(mocked\) settings > admin deletes an unreferenced provider and can recreate the same name afterwards
+- Decision Model Providers \(mocked\) decision tools > model selector lists only enabled models and submits the availability id
+- Real Backend Integration - Decision Model Providers multi-provider CRUD, availability cascade, delete blocking, DB persistence
+- System One Decision Tools \(mocked\) provider config journey enables the decision tool authoring gate
+- System One Decision Tools \(mocked\) round-2 form journey: data types → mapping properties → placeholders → AI generate → save
+- System One Decision Tools \(mocked\) duplicate tool name shows a structured error and keeps the dialog open
+- System One Decision Tools \(mocked\) decision results API contract: persisted result keyed to the tool
+- Agent Type script governance — plan surfaces \(mocked\) no Scripts tab — script visibility lives on the Implementation Plan and Optimized Plan tabs
+- Agent Type script governance — plan surfaces \(mocked\) version lineage, verification, fallback and repair lists are retired — no registry API is called
+- Agent Type script governance — plan surfaces \(mocked\) Implementation Plan links a script-backed step to the Optimized Plan tab \(E4a\)
+- Agent Type script governance — plan surfaces \(mocked\) requires-fix alert surfaces in the Optimized Plan tab \(auto-feedback dump retired\)
+- Agent Type script governance — plan surfaces \(mocked\) optimized plan lifecycle: a ready plan retires into the retired state
+- Agent Type script governance — plan surfaces \(mocked\) script viewer shows the model-authored source and step description
+- Agent Type script governance — plan surfaces \(mocked\) permission-gated retire surfaces via the dialog error pattern without crashing
+- Control Center Assistant \(mocked\) clicking the assistant FAB opens the conversational surface
+- Control Center Assistant \(mocked\) Agent Types list marks system agent types and disables edit/delete
+- Real Backend Integration - Control Center Assistant OAuth token establishes a session and lists management tools
+- Real Backend Integration - Control Center Assistant unauthenticated MCP request is rejected \(401\)
+- External MCP client parity - Control Center Assistant tools/list filters and tools/call authorizes with parity
+- MCP Session re-auth state shows a "Needs re-authentication" status for a session flagged requires_reauth
+- Agent Clients - Mocked Management lists clients with agent type and credential type
+- Agent Clients - Mocked Management shows the publishable soft warning in the create dialog
+- Agent Clients - Mocked Management creates a client and shows the credential once
+- Control Center Assistant — agent-type update journey \(mocked WS/API\) preview is presented, approval is sent, and the list reflects the update
+- Optimize gate — blocks then enables the separate Optimize action a completed run satisfies the gate and Optimize becomes enabled without a reload
+- Optimized plan — requires-fix alert and re-optimization journey optimize → ready plan → fallback marks requires_fix → re-optimize from the alert refreshes the tab
+- Agent Plan Mode — explicit-only generation \(mocked\) explicit Generate plan authors the plan and it renders without a page reload
+- System Config — plan & workflow authoring model unset authoring model: reminder is visible, and saving a model clears it
+- Agent Plan Mode — explicit-only generation \(mocked\) conversational agent: no plan-generation affordances, only the explanation
+- Conversational optimizer — conversation journey \(mocked\) typed agent: entry → scoped chat → single status indicator → plan refresh without a reload
+- Conversational optimizer — conversation journey \(mocked\) conversational agent: same entry, informational empty state, no work started
+- Conversational optimizer — conversation journey \(mocked\) in-chat ask/decide: the question pauses the turn and is answered once
+- Conversational optimizer — conversation journey \(mocked\) an out-of-scope request is declined in the conversation with zero writes
+- Conversational optimizer — conversation journey \(mocked\) a business conversation on the same agent type keeps the ordinary chat
+- Live-test approval — approve runs the approved script once review script → approve → running → executed run record → plan ready
+- Live-test approval — approve runs the approved script once deny runs nothing, keeps replay-only and does not retry
+- Live-test approval — approve runs the approved script once expiry is a distinct terminal state — nothing ran and no retry
+- System Config — optimizer model \(workspace-scoped\) a stale saved value stays visible, blocks Save, and can be re-selected
+- Optimizer model missing — entry annotated, chat blocked, System Config path the Optimized Plan entry explains the reason and the chat blocks on the model
+- Conversational Activity State \(Mocked\) chat surface renders status bubbles for the full activity lifecycle
+- Conversational Activity State \(Mocked\) reload hydration restores the persisted waiting status
+- Resumable Paused Turn Recovery \(Mocked\) pending → approve → resumed and continuing → resolved \(input re-enabled\)
+- Resumable Paused Turn Recovery \(Mocked\) pending → deny → resolved without a terminal card
+- Resumable Paused Turn Recovery \(Mocked\) no-longer-resumable turn renders one reason-specific terminal card
+- Resumable Paused Turn Recovery \(Mocked\) a stale approval on a terminal turn is never sent
+- Resumable Paused Turn Recovery \(Mocked\) reload hydration restores the waiting state and the terminal message
+- Delegation Depth Configuration \(mocked API\) create dialog accepts a depth above 32 and submits it unchanged
+- Delegation Depth Configuration \(mocked API\) Agent Properties panel accepts a depth above 32 and persists it unchanged
+- Execution Log Scoping \(mocked API\) parent log shows direct delegation only and the peek hides the child’s own delegation
+- Execution Log Scoping \(mocked API\) View Execution Logs drills into the child log, which shows the child’s own delegation
+- Delegation Depth Status Display \(mocked API\) shows the configured maximum for each agent type \(3 and 7\), not a fixed 1
+- Unified IO — data type editor create a data type with a list-of-child field
+- Unified IO — agent contract form typed input and typed result enforce their data-type contracts
+- Unified IO — agent contract form conversational agents fix the result type to markdown with no selector
+- Unified IO — structured launch repeatable child rows block an invalid launch and submit a valid one
+- Unified IO — envelope result rendering markdown delegated result shows the badge and the semantic-step hint
+- Unified IO — envelope result rendering a failed run renders the failure reason without a result payload
+- Built-in identities — create with no provider create a built-in identity, see it in the list with kind \+ quota strip update
+- Built-in identities — role assignment assign a role via the shared dialog
+- Built-in identities — agent-type binding credential refusal saving a built-in identity bound to a per-identity server shows the refusal banner
+- Built-in identities — retire retiring keeps the row and shows Deprovisioned
+- Built-in identities — delete lifecycle delete is blocked while an agent type references it, then succeeds
+- Built-in identities — quota 403 in dialog a 403 at creation renders the structured QuotaBlockedAlert in the dialog
+- Control Center Assistant — Integrations coverage journey \(mocked WS/API\) preview is presented, approval is sent, and the channel is visible afterwards
+- Real Backend Integration - assistant tool coverage \(MCP\) notification channel create is idempotent and never leaks a secret value
+- Real Backend Integration - assistant tool coverage \(MCP\) list_dashboard_metrics answers snapshot counts \(read-only observability\)
+- Real Backend Integration - assistant tool coverage \(MCP\) API-key lifecycle: create mints no plaintext and revoke is idempotent
+- Real Backend Integration - assistant tool coverage \(MCP\) destructive and platform-console requests are refused in-band
+- Platform email — operator configures SMTP, shows configured \+ derived availability, never echoes the credential
+- Platform email — operator test send success moves availability to Working
+- Platform email — operator test send failure shows the provider reason and no success copy
+- Platform email — operator renders a derived failing state with the reason and closes registration
+- Platform email — visitor registration is unavailable with one message and no form when the gate is closed
+- Platform email — visitor registration navigates to check-email with no token in storage
+- Platform email — visitor blocked sign-in shows the refusal and resends; a wrong password stays generic
+- Platform email — visitor a valid link verifies, then the same credentials sign in
+- Platform email — verification link states expired, already-used and superseded links each refuse and route to a new link
+- Platform email — tenant boundary a tenant admin deep-linking to platform settings is refused and never reaches the integration
+- Password reset \(mocked\) full journey: request → confirmation → weak blocked → reset → signed out
+- Password reset \(mocked\) expired link shows the reason panel with a new-link action
+- Password reset \(mocked\) used link shows the used panel \(single-use\)
+- Password reset \(mocked\) unverified account: reset succeeds but sign-in stays blocked with a verification route
+- Password change \(mocked\) shows the account-wide notice and keeps this device signed in on success
+- Password change \(mocked\) a wrong current password is inline and does not sign the user out
+- Password change \(mocked\) a federated session is routed to its identity provider
+- Workspace sign-in the plain login signs in directly and offers the workspace finder
+- Workspace sign-in a multi-workspace account chooses a workspace and enters it
+- Workspace sign-in an unknown workspace address fails safe to recovery
 ## Scenario Index
 | # | Feature | What it Shows | Change | Spec File |
 |---|---------|---------------|--------|-----------|
@@ -262,12 +281,12 @@
 | 7 | Gateway | Agent names are shown with their gateway endpoint info | enterprise-ai-harness | gateway.spec.ts |
 | 8 | MCP Hub | Register Server button opens the server configuration dialog | enterprise-ai-harness | mcp-hub.spec.ts |
 | 9 | Notifications | Configured notification channels are listed by name | enterprise-ai-harness | notifications.spec.ts |
-| 10 | Observability | Live request-rate metric value is displayed on the dashboard | enterprise-ai-harness | observability.spec.ts
+| 10 | Observability | Live request-rate metric value is displayed on the dashboard | enterprise-ai-harness | observability.spec.ts |
 | 16 | Tag Management | User views tag definitions table with environment tags | user-permission-management | permissions.spec.ts |
 | 17 | Role Management | User navigates to Roles tab and views role with policy assignments | user-permission-management | permissions.spec.ts |
 | 18 | Group Management | User views groups table showing groups with member and role counts | user-permission-management | permissions.spec.ts |
 | 19 | User Management | User views platform users table showing users with role and group assignments | user-permission-management | permissions.spec.ts |
-| 20 | Access Request Workflow | User views access requests tab showing pending group join requests | user-permission-management | permissions.spec.ts | |
+| 20 | Access Request Workflow | User views access requests tab showing pending group join requests | user-permission-management | permissions.spec.ts |
 | 11 | Result Repository | Stored agent results are visible with their payload text | enterprise-ai-harness | results.spec.ts |
 | 12 | Scheduling | Scheduled job names appear in the schedule manager list | enterprise-ai-harness | scheduling.spec.ts |
 | 13 | Skills — Create | Create Skill button opens the skill editor dialog | enterprise-ai-harness | skills-sops.spec.ts |
@@ -416,10 +435,10 @@
 | 164 | API Key — Create Flow | Full two-step create flow: fill in name, select identity + role from dropdowns, submit form, transition to step 2 showing the one-time key and save warning | api-key-mcp-hub | api-key-management.spec.ts |
 | 165 | API Key — Revoke Flow | Revoke confirmation dialog showing key name, identity/role binding, warning message, and description — complete pre-revoke verification UI | api-key-mcp-hub | api-key-management.spec.ts |
 | 166 | API Key — Status Filtering | Status filter dropdown interaction opening the select and revealing all/active/revoked filter options | api-key-mcp-hub | api-key-management.spec.ts |
-| 167 | Dashboard Operational Metrics | Section heading and all 7 snapshot stat cards render with mock data | implement-dashboard-metrics | dashboard.spec.ts |
+| 167 | Dashboard Operational Metrics | Section heading and all 7 snapshot stat cards render with mock data (the MCP Servers card value comes from the built-in-excluding count) | implement-dashboard-metrics, dashboard-metric-and-skill-tool-help | dashboard.spec.ts |
 | 168 | Dashboard Time-Sensitive Metrics | Date-range-filtered metrics section with 3 time-sensitive cards | implement-dashboard-metrics | dashboard.spec.ts |
 | 169 | Dashboard Date Range Presets | Last Hour, Last 24h, and Last 7d preset shortcut buttons render correctly | implement-dashboard-metrics | dashboard.spec.ts |
-| 170 | Namespace Structure | Backend returns the full namespaced resource-type manifest (29 entries today, 17 at introduction) with `::` delimiters across the module groups; no legacy flat values remain | namespace-resource-types | namespace-resource-types.spec.ts |
+| 170 | Namespace Structure | Backend returns the full namespaced resource-type manifest (31 entries today: 30 namespaced + the bare `agent`) with `::` delimiters across the module groups; no legacy flat values remain | namespace-resource-types | namespace-resource-types.spec.ts |
 | 171 | Namespace Migration Visibility | Dashboard page loads without 403 — proves migration didn't break core pages or add unintended permission gates | namespace-resource-types | namespace-migration-visibility.spec.ts |
 | 172 | Add Policy — Resource IDs | Administrator navigates to Roles, expands a role, clicks "Add Statement", and sees the full dialog with resource type dropdown and resource ID management section | namespace-resource-types | role-policy-management.spec.ts |
 | 173 | Edit Policy — Pre-fill | Administrator expands a role, clicks Edit on an existing policy, and sees the dialog pre-filled with current data (effect, module, actions, resources) | namespace-resource-types | role-policy-management.spec.ts |
@@ -534,3 +553,32 @@
 | 279 | Built-in identity — delete blocked vs delete success | Delete on a referenced identity is refused with the referencing agent type and a re-point instruction; after re-pointing, delete removes the row and frees the quota slot and name | builtin-agent-identities | e2e/tests/builtin-agent-identities.spec.ts |
 | 280 | Built-in identity — quota boundary feedback | Creating past the built-in identity limit renders the actionable tier/limit/usage alert with upgrade-or-connect-provider guidance inside the still-open dialog | builtin-agent-identities | e2e/tests/builtin-agent-identities.spec.ts |
 | 281 | Secret protection — operator CLI walkthrough | **CLI (no browser test)** — the value-free secrets audit and rotation-status reads enumerate every protected location; backfill and rotation dry-runs write nothing; the database shows envelopes, and production refuses an unsafe key. No browser journey exists for this change; the walkthrough runs against the dev stack | encrypt-tenant-secrets | CLI (no browser test) — `backend/app/cli.py` (secret audit / backfill / KEK- and tenant-rotation sub-commands) |
+| 282 | Assistant new-family confirm-before-write | Administrator asks for a notification channel in integrations scope; the conversation renders the canonical preview table and approving it sends `approval_value: true`, after which "Ops Alerts" (Slack) is visible in Notification Configuration | expand-cc-assistant-tool-coverage | e2e/tests/control-center-assistant-tool-coverage.spec.ts |
+| 283 | Assistant write family end-to-end (notification channel) | Through the real MCP server the assistant lists before creating, reads the channel back (name, type, active state) and returns configuration indicators only — idempotent and never a secret value | expand-cc-assistant-tool-coverage | e2e/tests/control-center-assistant-tool-coverage.spec.ts |
+| 284 | Assistant read-only observation (dashboard) | `list_dashboard_metrics` answers snapshot counts as numeric facts — observation only, nothing altered | expand-cc-assistant-tool-coverage | e2e/tests/control-center-assistant-tool-coverage.spec.ts |
+| 285 | Assistant credential minting + revoke (API key) | Create reports a one-time delivery notice with the `phn_sk_` prefix only (never plaintext); revoke reports `revoked` and a repeat reports `already_applied: true` | expand-cc-assistant-tool-coverage | e2e/tests/control-center-assistant-tool-coverage.spec.ts |
+| 286 | Assistant in-scope refusal semantics | A delete-shaped call is declined with `deletion_not_supported` and a platform-console call with `out_of_scope` — in-band, no write, no JSON-RPC error | expand-cc-assistant-tool-coverage | e2e/tests/control-center-assistant-tool-coverage.spec.ts |
+| 287 | Platform email — configure + derived availability | Operator saves an SMTP relay (sender, host, port, username, password); the card shows Configured with "Configured — not yet verified" and the credential never appears | platform-email-integration | e2e/tests/platform-email.spec.ts |
+| 288 | Platform email — test send success | A test message reports "Test message delivered" and availability moves to Working | platform-email-integration | e2e/tests/platform-email.spec.ts |
+| 289 | Platform email — test send failure | A provider rejection shows "Test message failed" with the reason and never success copy | platform-email-integration | e2e/tests/platform-email.spec.ts |
+| 290 | Platform email — failing state closes registration | A derivably failing integration renders "Platform email is failing" with the reason and states that self-serve registration is closed | platform-email-integration | e2e/tests/platform-email.spec.ts |
+| 291 | Registration availability gate | With email unavailable a visitor sees one deployment-level "Registration is unavailable" message and no form or submit path | platform-email-integration | e2e/tests/platform-email.spec.ts |
+| 292 | Registration → check-email (no session) | A visitor registers, lands on "Check your email" with the honest send outcome, and no access token is stored in local or session storage | platform-email-integration | e2e/tests/platform-email.spec.ts |
+| 293 | Blocked sign-in + resend | Correct password for an unverified account is refused with "Email not verified — sign-in is locked" plus a resend action; a wrong password stays generic | platform-email-integration | e2e/tests/platform-email.spec.ts |
+| 294 | Verification link success | A valid link shows "Your email address is verified" without signing in; the same credentials then sign in to the dashboard | platform-email-integration | e2e/tests/platform-email.spec.ts |
+| 295 | Verification link terminal states | Expired, already-used and superseded links each render their own refusal panel, offer a new-link route, withhold sign-in and store no session | platform-email-integration | e2e/tests/platform-email.spec.ts |
+| 296 | Platform email tenant boundary | A customer-tenant admin deep-linking to the platform console is refused with "Platform access denied"; the card is never rendered and its endpoints never called | platform-email-integration | e2e/tests/platform-email.spec.ts |
+| 297 | Forgot-password request + reset success | Request from the public page → neutral "Check your email" → open link → weak password blocked → compliant password set → signed out with no session stored | platform-user-password-reset | e2e/tests/password-reset.spec.ts |
+| 298 | Expired reset link | An expired link shows the expired panel with a "request a new link" action instead of a reset | platform-user-password-reset | e2e/tests/password-reset.spec.ts |
+| 299 | Single-use reset link | Redeeming an already-used link renders the "used" panel, proving the link cannot be replayed | platform-user-password-reset | e2e/tests/password-reset.spec.ts |
+| 300 | Reset never verifies an address | A reset on an unverified account succeeds but sign-in stays blocked; both surfaces offer verification resend and no token is stored | platform-user-password-reset | e2e/tests/password-reset.spec.ts |
+| 301 | Signed-in password change | The change form shows the account-wide notice, succeeds, keeps this device signed in with the re-minted token, and reports the mail outcome honestly | platform-user-password-reset | e2e/tests/password-change.spec.ts |
+| 302 | Wrong current password (no sign-out) | An incorrect current password is shown inline and the user is not logged out or navigated away | platform-user-password-reset | e2e/tests/password-change.spec.ts |
+| 303 | Federated user routed to provider | A federated session sees the identity-provider notice instead of a password form, so no dead self-service flow is offered | platform-user-password-reset | e2e/tests/password-change.spec.ts |
+| 304 | Workspace-branded sign-in | Opening `/<workspace>/login` shows the workspace name prominently in alias style | workspace-signin-and-config-clarity | e2e/tests/workspace-signin.spec.ts |
+| 305 | Plain login + workspace finder | The plain login signs a returning user in directly and offers the workspace finder for a forgotten workspace | workspace-signin-and-config-clarity | e2e/tests/workspace-signin.spec.ts |
+| 306 | Multi-workspace chooser | A multi-membership account signs in without a workspace, gets the chooser, and choosing one enters that workspace | workspace-signin-and-config-clarity | e2e/tests/workspace-signin.spec.ts |
+| 307 | Unknown workspace recovery | An unknown or suspended workspace address fails safe to a recovery state that offers sign-in elsewhere | workspace-signin-and-config-clarity | e2e/tests/workspace-signin.spec.ts |
+| 308 | Configuration help popover | Each configuration screen keeps status/selector/action visible with inline blocking warnings, and `?` opens the explanation (component-level; no dedicated E2E spec exists) | workspace-signin-and-config-clarity | frontend/src/__tests__/HelpPopover.test.tsx |
+| 309 | Dashboard MCP count excludes built-ins | A workspace with only `system`/`decision`/`cc` reads 0; one user-registered server reads exactly 1 — no browser journey added (backend service test), the existing dashboard card test still renders the card | dashboard-metric-and-skill-tool-help | backend/tests/test_dashboard_metrics_service.py |
+| 310 | Skill tool picker names-only + `?` help | The skill tool picker shows only tool names; activating a tool's `?` shows that tool's description without changing the checkbox (component-level; no E2E spec) | dashboard-metric-and-skill-tool-help | frontend/src/__tests__/SkillEditor.toolHelp.test.tsx |

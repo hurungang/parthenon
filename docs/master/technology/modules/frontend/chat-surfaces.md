@@ -49,9 +49,11 @@ The status model is persisted-authoritative: `activity_state` on connect and `st
 | Component | Description |
 |-----------|-------------|
 | `openAssistant` | Launcher: resolves the seeded `is_system` agent type, honours the per-agent-type force-new-session flag, otherwise opens the most recent ACTIVE session; the dialog mounts only after resolution |
+| `handleAssistantLaunch` | Model-aware entry point: when the assistant model is unconfigured (no selection or no available option) it navigates to System Config and never opens the dialog; otherwise it opens the assistant. The launcher button is disabled while the model query has not resolved |
 | `assistantSessionState` | `markAssistantSessionEnded` / `consumeForceNewSessionFlag`: a plain exit keeps resume; an explicit End forces the next open to start fresh |
 | `useAssistantModelConfig` | `GET /agents/model-configs/assistant-model` query (enabled flag keeps other surfaces from querying) |
 | Assistant model guidance | In-dialog alert with "Configure model" → `/system-config`; input disabled; also triggered by the `assistant_model_not_configured` chat error |
+| `ConfigureAssistantModelButton` | The "Configure model" action inside the guidance; calls its `onNavigate` hook first (the dialog closes itself) and only then navigates, so the chat is never left open over System Config |
 | `ContentRenderer` (assistant) | Replies render in `auto` mode (sanitised HTML/markdown); user messages stay plain text |
 
 ## Optimization chat surface
@@ -104,10 +106,12 @@ Opened from the agent type's Optimized Plan tab. It is the same conversation dia
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `openAssistant` | handler | Assistant launcher/resolve (latest active session or force-new) | `frontend/src/app/AppShell.tsx` |
-| Assistant launcher (FAB) | component usage | Floating entry point with resolving spinner | `frontend/src/app/AppShell.tsx` |
+| `handleAssistantLaunch` | handler | Model-aware launch: unconfigured model → navigate to System Config with the chat closed; otherwise open the assistant | `frontend/src/app/AppShell.tsx` |
+| Assistant launcher (FAB) | component usage | Floating entry point with resolving spinner; disabled until the model query resolves | `frontend/src/app/AppShell.tsx` |
 | `assistantSessionState` (`markAssistantSessionEnded`, `consumeForceNewSessionFlag`) | utility module | Force-new-session flag and ended marking | `frontend/src/utils/assistantSessionState.ts` |
-| `useAssistantModelConfig` | hook | Assistant model selection query | `frontend/src/hooks/useAssistantModelConfig.ts` |
+| `useAssistantModelConfig` | hook | Assistant model selection query (`selected_model_id` + option list drives the configured check) | `frontend/src/hooks/useAssistantModelConfig.ts` |
 | `ConversationDialog` (assistant) | component behaviour | Model-unconfigured guidance alert + disabled input | `frontend/src/components/agents/ConversationDialog.tsx` |
+| `ConfigureAssistantModelButton` | component | Guidance action that closes the dialog via `onNavigate` before navigating to System Config | `frontend/src/components/agents/ConversationDialog.tsx` |
 
 ### Optimizer
 
@@ -135,5 +139,5 @@ Opened from the agent type's Optimized Plan tab. It is the same conversation dia
 | `useChatSession.interventionGap` / `.finality` / `.activityIndicator` / `.activityState` / `.optimizer` | tests | No blank gap, finality, activity indicator/hydration, optimizer payload parsing | `frontend/src/__tests__/useChatSession.interventionGap.test.ts`, `useChatSession.finality.test.ts`, `useChatSession.activityIndicator.test.ts`, `useChatSession.activityState.test.ts`, `useChatSession.optimizer.test.ts` |
 | `OptimizerChatDialog` / `OptimizerPanels` / `LiveTestApprovalCard` / `OptimizerAskCard` | tests | Optimizer mode chrome, panels, approval card, ask card | `frontend/src/__tests__/OptimizerChatDialog.test.tsx`, `OptimizerPanels.test.tsx`, `LiveTestApprovalCard.test.tsx`, `OptimizerAskCard.test.tsx` |
 | `useOptimizationConversation` / `useOptimizerModelConfig` / `errorUtils.optimizer` / `optimizerI18n` | tests | Optimizer hooks, error extraction, translation completeness | `frontend/src/__tests__/useOptimizationConversation.test.tsx`, `useOptimizerModelConfig.test.tsx`, `errorUtils.optimizer.test.ts`, `optimizerI18n.test.ts` |
-| `ControlCenterAssistantEntry` / `AppShell.assistantSession` / `AssistantModelConfigGuidance` | tests | Launcher, session resume/force-new, model guidance | `frontend/src/__tests__/ControlCenterAssistantEntry.test.tsx`, `AppShell.assistantSession.test.tsx`, `AssistantModelConfigGuidance.test.tsx` |
+| `ControlCenterAssistantEntry` / `AppShell.assistantSession` / `AssistantModelConfigGuidance` | tests | Launcher, session resume/force-new, model guidance and the model-aware launch (unconfigured → System Config, chat closed) | `frontend/src/__tests__/ControlCenterAssistantEntry.test.tsx`, `AppShell.assistantSession.test.tsx`, `AssistantModelConfigGuidance.test.tsx` |
 | `agent-optimizer-conversation.spec.ts` / `agent-optimizer-live-test-approval.spec.ts` / `agent-optimizer-model-config.spec.ts` / `agent-optimizer.real-backend.spec.ts` / `conversation-intervention.spec.ts` | E2E tests | Optimizer conversation, approval, model config, real-backend and HITL round-trips | `e2e/tests/` |

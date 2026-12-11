@@ -242,9 +242,10 @@ describe('SystemOneProviderConfigPage', () => {
     expect(baseUrl.value).toBe('https://api.typesafe.ai/v1/systemone')
     // Editable per tenant — NOT disabled.
     expect(baseUrl).not.toBeDisabled()
-    expect(
-      screen.getByText('systemOne.baseUrlHint'),
-    ).toBeInTheDocument()
+    // The field guidance is behind the dialog's `?` help control.
+    fireEvent.click(screen.getByTestId('system-one-provider-help'))
+    const help = await screen.findByTestId('system-one-provider-help-content')
+    expect(help.textContent).toContain('systemOne.baseUrlHint')
   })
 
   it('sends the typed base_url on create', async () => {

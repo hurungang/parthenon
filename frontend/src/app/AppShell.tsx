@@ -17,6 +17,8 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  Menu,
+  MenuItem,
   Toolbar,
   Typography,
   Avatar,
@@ -37,6 +39,7 @@ import MonitorIcon from '@mui/icons-material/Monitor'
 import PublicIcon from '@mui/icons-material/Public'
 import LogoutIcon from '@mui/icons-material/Logout'
 import SecurityIcon from '@mui/icons-material/Security'
+import LockResetIcon from '@mui/icons-material/LockReset'
 import SettingsIcon from '@mui/icons-material/Settings'
 import StorageIcon from '@mui/icons-material/Storage'
 import ListAltIcon from '@mui/icons-material/ListAlt'
@@ -51,6 +54,7 @@ import GroupIcon from '@mui/icons-material/Group'
 import { useAuthStore } from '../stores/authStore'
 import { usePlatformAccess } from '../hooks/usePlatformAccess'
 import { useAgentTypes } from '../hooks/useAgentTypes'
+import { useAssistantModelConfig } from '../hooks/useAssistantModelConfig'
 import { consumeForceNewSessionFlag } from '../utils/assistantSessionState'
 import { PermissionErrorSnackbar } from '../components/permissions/PermissionErrorSnackbar'
 import { TenantSessionGate } from '../components/auth/TenantSessionGate'
@@ -124,7 +128,6 @@ const NAV_GROUPS: NavGroup[] = [
       { labelKey: 'nav.skills', path: '/skills', icon: <BuildIcon /> },
       { labelKey: 'nav.decisionTools', path: '/agents/decision-tools', icon: <TuneIcon /> },
       { labelKey: 'nav.sops', path: '/sops', icon: <AccountTreeIcon /> },
-      { labelKey: 'nav.modelConfigs', path: '/agents/model-configs', icon: <TuneIcon /> },
       { labelKey: 'nav.schedules', path: '/schedules', icon: <ScheduleIcon /> },
       { labelKey: 'nav.agentTrails', path: '/agent-trails', icon: <TimelineIcon /> },
       { labelKey: 'nav.humanIntervene', path: '/agents/intervene', icon: <PanToolIcon /> },
@@ -151,6 +154,7 @@ const NAV_GROUPS: NavGroup[] = [
     children: [
       { labelKey: 'nav.observability', path: '/observability', icon: <MonitorIcon /> },
       { labelKey: 'nav.permissions', path: '/user-permissions', icon: <SecurityIcon /> },
+      { labelKey: 'nav.modelConfigs', path: '/agents/model-configs', icon: <TuneIcon /> },
       { labelKey: 'nav.systemConfig', path: '/system-config', icon: <SettingsIcon /> },
       { labelKey: 'nav.systemOneProviders', path: '/system/system-one', icon: <SettingsIcon /> },
       // Decision Tools moved to the Agent module group (round 2).
@@ -277,12 +281,24 @@ export function AppShell() {
   const [expandedGroups, setExpandedGroups] =
     useState<Record<string, boolean>>(DEFAULT_EXPANDED_GROUPS)
   const [interveneMetrics, setInterveneMetrics] = useState<InterveneMetrics | null>(null)
+  // Account menu anchor (avatar). The "Account settings" entry is shown only
+  // for platform-issued account tokens (`platform_account` claim); there is
+  // deliberately NO verification banner anywhere in the shell.
+  const [accountMenuAnchor, setAccountMenuAnchor] = useState<HTMLElement | null>(null)
   // Control Center Assistant: resolve the seeded system agent type (is_system)
   // once via the existing agent-types query; the assistant surfaces as a
   // floating action button opening the reused ConversationDialog.
   const { data: agentTypes } = useAgentTypes()
   const [assistantOpen, setAssistantOpen] = useState(false)
   const assistantType = (Array.isArray(agentTypes) ? agentTypes : []).find((at) => at.is_system) ?? null
+  // Workspace assistant model: an unconfigured (or catalogue-empty) workspace
+  // cannot converse, so the launch entry routes to System Config instead of
+  // opening an unusable chat.
+  const { data: assistantModelConfig } = useAssistantModelConfig(assistantType != null)
+  const assistantModelConfigured =
+    assistantModelConfig != null &&
+    assistantModelConfig.selected_model_id != null &&
+    (assistantModelConfig.options?.length ?? 0) > 0
   // Session persistence: while `assistantResolving` is true we are fetching the
   // user's most recent ACTIVE conversation session for the assistant agent type
   // so the dialog can resume it instead of always starting a new session.
@@ -324,6 +340,21 @@ export function AppShell() {
       setAssistantResolving(false)
     }
   }, [assistantType])
+
+  /**
+   * Assistant launch: with a usable model configured (or while the check is
+   * still loading) open the conversation; when the workspace has no model
+   * configured, send the operator to System Config and close any open chat.
+   */
+  const handleAssistantLaunch = useCallback(() => {
+    if (assistantModelConfig != null && !assistantModelConfigured) {
+      setAssistantOpen(false)
+      setAssistantSessionId(null)
+      navigate('/system-config')
+      return
+    }
+    void openAssistant()
+  }, [assistantModelConfig, assistantModelConfigured, navigate, openAssistant])
   // Phase 11 (task 11.5): the Tenant Admin group renders for ALL tenants
   // (root included) whenever the session is tenant-bound; the Platform
   // console group renders ONLY on a granted backend permission probe
@@ -502,15 +533,70 @@ export function AppShell() {
             )}
           </Typography>
           <Tooltip title={claims?.email ?? claims?.sub ?? ''}>
-            <Avatar sx={{ width: 32, height: 32, mr: 1, fontSize: 14 }}>
-              {(claims?.name ?? claims?.preferred_username ?? 'U')[0].toUpperCase()}
-            </Avatar>
-          </Tooltip>
-          <Tooltip title={t('nav.logout')}>
-            <IconButton color="inherit" onClick={logout} size="small">
-              <LogoutIcon />
+            <IconButton
+              size="small"
+              edge="end"
+              aria-label={t('account.menuLabel')}
+              aria-haspopup="menu"
+              aria-expanded={accountMenuAnchor ? 'true' : undefined}
+              onClick={(event) => setAccountMenuAnchor(event.currentTarget)}
+              data-testid="account-menu-button"
+            >
+              <Avatar sx={{ width: 32, height: 32, fontSize: 14 }}>
+                {(claims?.name ?? claims?.preferred_username ?? 'U')[0].toUpperCase()}
+              </Avatar>
             </IconButton>
           </Tooltip>
+          <Menu
+            anchorEl={accountMenuAnchor}
+            open={accountMenuAnchor !== null}
+            onClose={() => setAccountMenuAnchor(null)}
+            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+            transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+          >
+            {/* Verified-only account view: only a platform-issued account
+                token carries the typed marker; federated/super-admin tokens
+                have no platform account surface here. */}
+            {claims?.platform_account === true && (
+              <MenuItem
+                onClick={() => {
+                  setAccountMenuAnchor(null)
+                  navigate('/account')
+                }}
+                data-testid="account-menu-settings"
+              >
+                {t('account.menuEntry')}
+              </MenuItem>
+            )}
+            {/* Credential change is only meaningful for platform-issued
+                accounts — provider-owned sessions change it with their IdP. */}
+            {claims?.platform_account === true && (
+              <MenuItem
+                onClick={() => {
+                  setAccountMenuAnchor(null)
+                  navigate('/settings/security')
+                }}
+                data-testid="account-menu-change-password"
+              >
+                <ListItemIcon>
+                  <LockResetIcon fontSize="small" />
+                </ListItemIcon>
+                <ListItemText>{t('changePassword.menuEntry')}</ListItemText>
+              </MenuItem>
+            )}
+            <MenuItem
+              onClick={() => {
+                setAccountMenuAnchor(null)
+                logout()
+              }}
+              data-testid="account-menu-logout"
+            >
+              <ListItemIcon>
+                <LogoutIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText>{t('nav.logout')}</ListItemText>
+            </MenuItem>
+          </Menu>
         </Toolbar>
       </AppBar>
 
@@ -568,7 +654,7 @@ export function AppShell() {
           color="primary"
           aria-label={t('assistant.launch')}
           data-testid="assistant-fab"
-          onClick={() => void openAssistant()}
+          onClick={handleAssistantLaunch}
           sx={{ position: 'fixed', right: 24, bottom: 24, zIndex: (theme) => theme.zIndex.fab }}
         >
           {assistantResolving ? <CircularProgress size={24} color="inherit" /> : <SmartToyIcon />}

@@ -46,6 +46,12 @@ import { TenantSettingsPage } from '../pages/tenant/TenantSettingsPage'
 import { OnboardingPage } from '../pages/tenant/OnboardingPage'
 import { MembersPage } from '../pages/tenant/MembersPage'
 import { InvitationAcceptPage } from '../pages/tenant/InvitationAcceptPage'
+import { CheckEmailPage } from '../pages/auth/CheckEmailPage'
+import { VerifyEmailPage } from '../pages/auth/VerifyEmailPage'
+import { ForgotPasswordPage } from '../pages/auth/ForgotPasswordPage'
+import { ResetPasswordPage } from '../pages/auth/ResetPasswordPage'
+import { AccountSettingsPage } from '../pages/account/AccountSettingsPage'
+import { ChangePasswordPage } from '../pages/settings/ChangePasswordPage'
 import { PlatformAdminRoute } from './PlatformAdminRoute'
 import { PlatformRoutes } from './PlatformRoutes'
 
@@ -62,7 +68,22 @@ export function AppRouter() {
       <Routes>
         {/* Public routes */}
         <Route path="/login" element={<LoginPage />} />
+        {/* Shareable workspace sign-in: `/<workspace>/login`. The static
+            `/login` route above wins for the bare path (React Router ranks
+            static segments first); this only claims two-segment addresses'
+            `login` leaf. Public and hard-reload safe (history fallback). */}
+        <Route path="/:slug/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignUpPage />} />
+        {/* Post-registration check-email screen — registration issues no
+            session, so this is public and never renders behind AppShell. */}
+        <Route path="/check-email" element={<CheckEmailPage />} />
+        {/* Public verification result page opened from the emailed link
+            (`/verify-email?token=...`). Issues no session. */}
+        <Route path="/verify-email" element={<VerifyEmailPage />} />
+        {/* Public reset entry point and single-use redemption. Neither issues
+            a session; the raw reset token lives only in the reset page. */}
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/callback" element={<OidcCallback />} />
         <Route path="/access-denied" element={<AccessDeniedPage />} />
         <Route path="/invitations/accept" element={<InvitationAcceptPage />} />
@@ -115,6 +136,11 @@ export function AppRouter() {
           <Route path="/agents/:agentTypeId/chat/:sessionId" element={<ChatPage />} />
           <Route path="/api-keys" element={<ApiKeyListPage />} />
           <Route path="/clients" element={<AgentClientsPage />} />
+          <Route path="/account" element={<AccountSettingsPage />} />
+          {/* Signed-in credential change (Security). Linked from the account
+              menu only for platform-issued sessions; the server refuses a
+              federated session that reaches it directly. */}
+          <Route path="/settings/security" element={<ChangePasswordPage />} />
           <Route path="/permissions/access-requests" element={<AccessRequestsPage />} />
           <Route path="/user-permissions/*" element={<PermissionsPage />} />
 

@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agent Identities — Parthenon</title>
+<link rel="stylesheet" href="../shared/styles.css">
+<style>
+/* ── Agent identities: built-in vs provider-backed (builtin-agent-identities) ── */
+#view-agent-identities .table-wrap{overflow-x:auto}
+.id-name{font-weight:600;font-size:13.5px}
+.id-sub{font-size:11px;color:var(--text-secondary);margin-top:1px}
+.quota-strip{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:10px 16px;margin-bottom:14px}
+.quota-left{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:13px}
+.quota-left .q-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary)}
+.quota-meter{display:flex;align-items:center;gap:8px}
+.quota-bar{width:120px;height:6px;border-radius:999px;background:#E2E8F0;overflow:hidden}
+.quota-bar>span{display:block;height:100%;background:var(--primary);border-radius:999px}
+.quota-bar>span.full{background:var(--error)}
+.quota-free{font-size:12px;color:var(--text-secondary)}
+.opt-card{border:1.5px solid var(--border);border-radius:var(--radius);padding:12px 14px;cursor:pointer;transition:all .15s ease;background:var(--surface)}
+.opt-card + .opt-card{margin-top:10px}
+.opt-card:hover{border-color:#93C5FD;background:#FBFDFF}
+.opt-card.selected{border-color:var(--primary);background:#F5FAFF;box-shadow:0 0 0 3px var(--primary-light)}
+.opt-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.opt-head input[type=radio]{accent-color:var(--primary);width:15px;height:15px;flex-shrink:0}
+.opt-head strong{font-size:13.5px}
+.opt-desc{font-size:12px;color:var(--text-secondary);margin-top:4px;line-height:1.55;padding-left:24px}
+.opt-extra{font-size:11.5px;color:#1D4ED8;margin-top:4px;padding-left:24px;font-weight:500}
+.limits-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--border);background:#FBFCFD;border-radius:var(--radius-sm);padding:7px 10px;margin-top:12px;font-size:11.5px;color:var(--text-secondary)}
+.help-icon{width:20px;height:20px;border-radius:50%;border:1px solid var(--border);background:#fff;color:var(--text-secondary);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0;line-height:1;transition:all .15s ease}
+.help-icon:hover{border-color:var(--primary);color:var(--primary);background:var(--primary-light)}
+.quiet-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid var(--border);background:#FBFCFD;border-radius:var(--radius);padding:9px 12px;font-size:12px;color:var(--text-secondary);margin-bottom:12px}
+.quiet-note strong{color:var(--text-primary);font-weight:600}
+.kind-compare{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.kind-col{border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;background:#FCFCFD}
+.kind-col h4{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);margin-bottom:8px}
+.kind-col ul{list-style:none;display:flex;flex-direction:column;gap:6px}
+.kind-col li{font-size:12px;line-height:1.5;color:#334155;padding-left:14px;position:relative}
+.kind-col li::before{content:'•';position:absolute;left:2px;top:0;color:#94A3B8;font-weight:700}
+.kind-close{font-size:12px;color:var(--text-secondary);line-height:1.55;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
+.quota-panel{border:1px solid #FCD34D;background:#FFFBEB;border-radius:var(--radius);padding:14px 16px;margin-top:14px}
+.quota-panel h4{font-size:13px;font-weight:700;color:#92400E;display:flex;align-items:center;gap:6px;margin-bottom:10px}
+.quota-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:#FDE68A;border:1px solid #FDE68A;border-radius:6px;overflow:hidden;margin-bottom:11px}
+.quota-cell{background:#FFFDF5;padding:8px 10px}
+.quota-cell .qk{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#A16207}
+.quota-cell .qv{font-size:13px;font-weight:700;color:#78350F;margin-top:2px}
+.quota-path{font-size:12px;color:#78350F;line-height:1.6;margin-bottom:10px}
+.quota-path strong{color:#92400E}
+.quota-actions{display:flex;gap:8px;flex-wrap:wrap}
+.proto-control{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px dashed #CBD5E1;background:#F8FAFC;border-radius:var(--radius-sm);padding:6px 10px;margin-bottom:12px;font-size:11px;color:var(--text-secondary)}
+.proto-control .pc-label{font-weight:700;text-transform:uppercase;letter-spacing:.4px;font-size:10px;color:#64748B}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:999px;overflow:hidden;background:#fff}
+.seg button{background:#fff;border:none;padding:3px 10px;font-size:11px;color:#475569;font-weight:500}
+.seg button.on{background:#0F172A;color:#fff;font-weight:600}
+.btn-retire{background:#FFF7ED;color:#C2410C;border:1px solid #FDBA74}.btn-retire:hover{background:#FFEDD5;border-color:#FB923C}
+.btn:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}
+.id-kv-row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;padding:9px 0;border-bottom:1px solid #F1F5F9;font-size:13px;align-items:center}
+.id-kv-row:last-child{border-bottom:none}
+.id-kv-key{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text-secondary)}
+.id-role-row{display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid #F1F5F9}
+.id-role-row:last-child{border-bottom:none}
+.id-role-row input[type=checkbox]{accent-color:var(--primary);width:15px;height:15px;margin-top:2px;flex-shrink:0}
+.id-role-name{font-size:12.5px;font-weight:600;font-family:'Courier New',monospace}
+.id-role-desc{font-size:11.5px;color:var(--text-secondary);line-height:1.4}
+.id-linked{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #F1F5F9;font-size:12.5px}
+.id-linked:last-child{border-bottom:none}
+.id-linked .li-name{font-weight:600}
+.id-linked .li-sub{font-size:11px;color:var(--text-secondary)}
+</style>
+</head>
+<body data-page="agent-identities" data-default-view="agent-identities">
+
+<div class="app-shell">
+
+<!-- ═══════════════════════════════ SIDEBAR ═══════════════════════════════ -->
+<nav class="sidebar" aria-label="Primary navigation">
+  <div class="sidebar-logo">
+    <h1>⚡ Parthenon</h1>
+    <small>Enterprise AI Harness</small>
+  </div>
+
+  <!-- Dashboard -->
+  <a class="nav-item" data-view="dashboard" href="../index.html#view-dashboard"><span class="nav-icon">🏠</span>Dashboard</a>
+
+  <!-- Project Showcase -->
+  <a class="nav-item" data-view="project-showcase" href="../index.html#view-project-showcase"><span class="nav-icon">🌐</span>Project Showcase</a>
+
+  <div class="nav-parent-group" id="nav-agents" data-group="agents">
+    <a class="nav-parent-group-label" href="agents.html#view-agent-roles" role="button" aria-expanded="true">
+      <span>🤖 Agents</span>
+      <span class="toggle-icon" aria-hidden="true">▼</span>
+    </a>
+    <div class="nav-children">
+      <a class="nav-item sub-item" data-view="agent-roles" data-group="agents" href="agents.html#view-agent-roles"><span class="nav-icon">👤</span>Agent Roles</a>
+      <a class="nav-item sub-item" data-view="agent-identities" data-group="agents" href="#view-agent-identities"><span class="nav-icon">🆔</span>Agent Identities</a>
+      <a class="nav-item sub-item" data-view="agents" data-group="agents" href="agents.html#view-agents"><span class="nav-icon">🤖</span>Agent Types</a>
+      <a class="nav-item sub-item" data-view="agent-management-panel" data-group="agents" href="agent-panel.html#view-agent-management-panel"><span class="nav-icon">🎛️</span>Agent Management Panel</a>
+      <a class="nav-item sub-item" data-view="agent-executions" data-group="agents" href="executions.html#view-agent-executions"><span class="nav-icon">▶️</span>Agent Executions</a>
+      <a class="nav-item sub-item" data-view="runtime-monitor" data-group="agents" href="executions.html#view-runtime-monitor"><span class="nav-icon">🕸️</span>Agent Runtime Monitor</a>
+      <a class="nav-item sub-item" data-view="agent-trails" data-group="agents" href="executions.html#view-agent-trails"><span class="nav-icon">📋</span>Agent Trails</a>
+      <a class="nav-item sub-item" data-view="skills" data-group="agents" href="skills-sops.html#view-skills"><span class="nav-icon">🔧</span>Skills</a>
+      <a class="nav-item sub-item" data-view="sops" data-group="agents" href="skills-sops.html#view-sops"><span class="nav-icon">📋</span>SOPs</a>
+      <a class="nav-item sub-item" data-view="schedules" data-group="agents" href="schedules.html#view-schedules"><span class="nav-icon">📅</span>Schedules</a>
+      <a class="nav-item sub-item" data-view="chat" data-group="agents" href="chat.html#view-chat"><span class="nav-icon">💬</span>Chat Sessions</a>
+      <a class="nav-item sub-item" data-view="conversational-intervention" data-group="agents" href="chat.html#view-conversational-intervention"><span class="nav-icon">💬</span>Conversational Intervention</a>
+      <a class="nav-item sub-item" data-view="intervene-requests" data-group="agents" href="chat.html#view-intervene-requests"><span class="nav-icon">🛑</span>Intervene Requests</a>
+      <a class="nav-item sub-item" data-view="data-types" data-group="agents" href="data-results.html#view-data-types"><span class="nav-icon">📐</span>Data Types</a>
+      <a class="nav-item sub-item" data-view="agent-outputs" data-group="agents" href="data-results.html#view-agent-outputs"><span class="nav-icon">📤</span>Agent Outputs</a>
+      <a class="nav-item sub-item" data-view="agent-logs" data-group="agents" href="executions.html#view-agent-logs"><span class="nav-icon">🧾</span>Agent Logs</a>
+    </div>
+  </div>
+
+  <div class="nav-parent-group" id="nav-results" data-group="results">
+    <a class="nav-parent-group-label" href="data-results.html#view-results" role="button" aria-expanded="true">
+      <span>📊 Results</span>
+      <span class="toggle-icon" aria-hidden="true">▼</span>
+    </a>
+    <div class="nav-children">
+      <a class="nav-item sub-item" data-view="results" data-group="results" href="data-results.html#view-results"><span class="nav-icon">📊</span>Result Repository</a>
+    </div>
+  </div>
+
+  <div class="nav-parent-group locked-open" id="nav-integrations" data-group="integrations">
+    <a class="nav-parent-group-label" href="integrations.html#view-mcp-hub" role="button" aria-expanded="true">
+      <span>🌐 Integrations</span>
+      <span class="toggle-icon" aria-hidden="true">▼</span>
+    </a>
+    <div class="nav-children">
+      <a class="nav-item sub-item" data-view="mcp-hub" data-group="integrations" href="integrations.html#view-mcp-hub"><span class="nav-icon">🔌</span>MCP Hub</a>
+      <a class="nav-item sub-item" data-view="notifications" data-group="integrations" href="integrations.html#view-notifications"><span class="nav-icon">🔔</span>Notification Integration</a>
+      <a class="nav-item sub-item" data-view="api-keys" data-group="integrations" href="integrations.html#view-api-keys"><span class="nav-icon">🔑</span>API Keys</a>
+      <a class="nav-item sub-item" data-view="agent-clients" data-group="integrations" href="integrations.html#view-agent-clients"><span class="nav-icon">🤝</span>Agent Client</a>
+      <a class="nav-item sub-item" data-view="gateway" data-group="integrations" href="integrations.html#view-gateway"><span class="nav-icon">🛰️</span>Agent Gateway</a>
+    </div>
+  </div>
+
+  <div class="nav-parent-group" id="nav-system" data-group="system">
+    <a class="nav-parent-group-label" href="system.html#view-observability" role="button" aria-expanded="true">
+      <span>⚙️ System</span>
+      <span class="toggle-icon" aria-hidden="true">▼</span>
+    </a>
+    <div class="nav-children">
+      <a class="nav-item sub-item" data-view="observability" data-group="system" href="system.html#view-observability"><span class="nav-icon">📊</span>Observability</a>
+      <a class="nav-item sub-item" data-view="permissions" data-group="system" href="system.html#view-permissions"><span class="nav-icon">🔐</span>Permissions</a>
+      <a class="nav-item sub-item" data-view="model-configs" data-group="system" href="system.html#view-model-configs"><span class="nav-icon">🧩</span>Model Configs</a>
+      <a class="nav-item sub-item" data-view="system-config" data-group="system" href="system.html#view-system-config"><span class="nav-icon">⚙️</span>System Config</a>
+      <a class="nav-item sub-item" data-view="decision-tools" data-group="system" href="decision.html#view-decision-tools"><span class="nav-icon">⚖️</span>Decision Tools</a>
+      <a class="nav-item sub-item" data-view="sysone-providers" data-group="system" href="decision.html#view-sysone-providers"><span class="nav-icon">🧠</span>Decision Model Providers</a>
+      <a class="nav-item sub-item" data-view="security-audit" data-group="system" href="system.html#view-security-audit"><span class="nav-icon">🛡️</span>Security Audit</a>
+    </div>
+  </div>
+
+  <div class="nav-parent-group" id="nav-tenant-admin" data-group="tenant-admin">
+    <a class="nav-parent-group-label" href="tenancy.html#view-tenant-settings" role="button" aria-expanded="true">
+      <span>🏢 Tenant Admin</span>
+      <span class="toggle-icon" aria-hidden="true">▼</span>
+    </a>
+    <div class="nav-children">
+      <a class="nav-item sub-item" data-view="tenant-settings" data-group="tenant-admin" href="tenancy.html#view-tenant-settings"><span class="nav-icon">⚙️</span>Tenant Settings</a>
+      <a class="nav-item sub-item" data-view="tenant-members" data-group="tenant-admin" href="tenancy.html#view-tenant-members"><span class="nav-icon">👥</span>Members</a>
+      <a class="nav-item sub-item" data-view="tenant-identity-providers" data-group="tenant-admin" href="tenancy.html#view-tenant-identity-providers"><span class="nav-icon">🔑</span>Identity Providers</a>
+    </div>
+  </div>
+
+  <div class="nav-parent-group" id="nav-platform" data-group="platform" style="display:none">
+    <a class="nav-parent-group-label" href="tenancy.html#view-platform-settings" role="button" aria-expanded="true">
+      <span>🛡️ Platform</span>
+      <span class="toggle-icon" aria-hidden="true">▼</span>
+    </a>
+    <div class="nav-children">
+      <a class="nav-item sub-item" data-view="platform-settings" data-group="platform" href="tenancy.html#view-platform-settings"><span class="nav-icon">⚙️</span>Platform Settings</a>
+      <a class="nav-item sub-item" data-view="platform-tenants" data-group="platform" href="tenancy.html#view-platform-tenants"><span class="nav-icon">🏢</span>Tenants</a>
+      <a class="nav-item sub-item" data-view="platform-audit" data-group="platform" href="tenancy.html#view-platform-audit"><span class="nav-icon">🛡️</span>Platform Security Audit</a>
+    </div>
+  </div>
+
+</nav>
+<!-- ═══════════════════════════════ MAIN WRAPPER ═══════════════════════════════ -->
+<div class="main-wrapper">
+  <!-- TOP BAR -->
+  <div class="topbar">
+    <div class="topbar-title" id="topbar-title">Agent Identities</div>
+    <div class="topbar-actions">
+      <span class="chip chip-yellow" id="oidc-sa-indicator" style="display:none">🔑 Super Admin</span>
+      <span class="chip chip-blue" id="tenant-ctx-chip" style="display:none">🏢 <span id="tenant-ctx-name"></span></span>
+      <button class="btn-icon" title="Notifications">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
+        <span class="badge">3</span>
+      </button>
+      <div class="avatar" title="Alex Harper — Admin">AH</div>
+    </div>
+  </div>
+
+  <!-- MAIN CONTENT -->
+  <div class="main-content">
+
+<!-- ═══════════════════════════════ VIEW: AGENT IDENTITIES ═══════════════════════════════ -->
+<div id="view-agent-identities" class="view">
+  <div class="view-header">
+    <div><h2>Agent Identities</h2><div class="view-desc">Identities agents assume when they run, and the agent roles they hold — provider-backed or created inside Parthenon</div></div>
+    <button class="btn btn-primary" onclick="idOpenCreate()">+ Create Identity</button>
+  </div>
+
+  <div class="quota-strip">
+    <div class="quota-left">
+      <span class="q-label">Built-in identities</span>
+      <span id="id-quota-counter"><strong>3 of 5</strong></span>
+      <div class="quota-meter">
+        <div class="quota-bar"><span id="id-quota-fill" style="width:60%"></span></div>
+        <span class="quota-free" id="id-quota-free">Free tier · 2 remaining</span>
+      </div>
+    </div>
+    <span class="quota-free" id="id-quota-note">Tier limit · 5 by default</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:30%">Name</th><th>Kind</th><th>Status</th><th>Roles</th><th>Created</th><th style="width:140px;text-align:right">Actions</th></tr></thead>
+      <tbody id="id-rows"></tbody>
+    </table>
+  </div>
+
+  <p class="text-secondary" style="font-size:11.5px;line-height:1.6;margin-top:12px">
+    Built-in identities run agents, hold agent roles and appear in execution logs exactly like provider-backed identities.
+    They hold no credentials and cannot authenticate to MCP servers or third-party APIs that require per-identity credentials.
+    When the license sets no explicit built-in limit, the tier default applies; only an explicit 0 disables the dimension.
+  </p>
+</div>
+
+  </div><!-- /main-content -->
+</div><!-- /main-wrapper -->
+</div><!-- /app-shell -->
+
+<!-- IDENTITY DETAIL MODAL (built-in and provider-backed) -->
+<div class="modal-overlay" id="identityViewModal" onclick="closeModalIfOverlay(event,'identityViewModal')">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <h3 id="id-detail-title">Agent Identity</h3>
+      <button class="modal-close" onclick="closeModal('identityViewModal')">×</button>
+    </div>
+    <div class="modal-body" id="id-detail-body"></div>
+    <div class="modal-footer" id="id-detail-footer"></div>
+  </div>
+</div>
+
+<!-- CREATE IDENTITY MODAL (identity kind choice) -->
+<div class="modal-overlay" id="modal-identity-create" onclick="closeModalIfOverlay(event,'modal-identity-create')">
+  <div class="modal modal-lg" style="max-height:92vh">
+    <div class="modal-header">
+      <div>
+        <h3 id="id-create-title">Create agent identity</h3>
+        <div class="text-secondary" style="font-size:12px;margin-top:2px">An identity is what an agent acts as when it runs: it holds the roles and permissions used for every execution.</div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-identity-create')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="proto-control">
+        <span class="pc-label">Prototype control</span>
+        <span>Quota state</span>
+        <div class="seg">
+          <button id="id-seg-under" class="on" onclick="idSetQuotaSim(false)">Under limit</button>
+          <button id="id-seg-at" onclick="idSetQuotaSim(true)">At limit</button>
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-bottom:10px"><label>How should this identity authenticate?</label></div>
+
+      <div class="opt-card" id="id-opt-oidc" onclick="idSetKind('oidc')">
+        <div class="opt-head">
+          <input type="radio" name="id-kind" id="id-kind-oidc" value="oidc" onclick="event.stopPropagation();idSetKind('oidc')">
+          <strong>Connect identity provider</strong>
+        </div>
+        <div class="opt-desc">Sign in with an agent account from your own OIDC provider. The identity holds credentials issued by your provider and can authenticate to MCP servers and third-party APIs that accept them.</div>
+        <div class="opt-extra">Access follows your provider's session lifetime, lifecycle and revocation.</div>
+      </div>
+
+      <div class="opt-card selected" id="id-opt-builtin" onclick="idSetKind('builtin')">
+        <div class="opt-head">
+          <input type="radio" name="id-kind" id="id-kind-builtin" value="builtin" checked onclick="event.stopPropagation();idSetKind('builtin')">
+          <strong>Built-in identity</strong>
+        </div>
+        <div class="opt-desc">Created and managed inside Parthenon. No external setup and no credentials — ready to use immediately, and counted against your tier's built-in identity limit.</div>
+      </div>
+
+      <!-- BUILT-IN PANEL -->
+      <div id="id-builtin-panel">
+        <div class="limits-bar">
+          <span class="lb-text">Limitations of built-in agent identity</span>
+          <button class="help-icon" onclick="openModal('modal-identity-limits')" aria-label="Show limitations of built-in agent identity">?</button>
+        </div>
+
+        <div id="id-quota-panel" class="quota-panel" style="display:none">
+          <h4>⛔ Built-in identity limit reached</h4>
+          <div class="quota-grid">
+            <div class="quota-cell"><div class="qk">Tier</div><div class="qv" id="id-quota-tier">Free</div></div>
+            <div class="quota-cell"><div class="qk">Limit</div><div class="qv" id="id-quota-limit">5 built-in</div></div>
+            <div class="quota-cell"><div class="qk">In use</div><div class="qv" id="id-quota-in-use">5 of 5</div></div>
+          </div>
+          <div class="quota-path">
+            You have used all built-in identities included in the Free tier. To create another identity, either
+            <strong>connect your own identity provider</strong> — provider-backed identities are not counted against the built-in
+            identity limit — or <strong>upgrade to Team</strong>, which raises your plan's built-in identity limit.
+          </div>
+          <div class="quota-actions">
+            <button class="btn btn-primary btn-sm" onclick="idConnectIdp()">Connect identity provider</button>
+            <button class="btn btn-secondary btn-sm" onclick="idUpgradeTier()">View plans and upgrade</button>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-top:14px" id="id-name-group">
+          <label for="id-identity-name">Identity name <span style="color:var(--error)">*</span></label>
+          <input class="form-control" id="id-identity-name" type="text" maxlength="40" autocomplete="off" placeholder="e.g. builtin-agent-primary" oninput="idValidateName()" onblur="idValidateName(true)">
+          <div class="form-hint" id="id-name-hint">Lowercase letters, numbers and hyphens. Maximum 40 characters. Must be unique in this workspace.</div>
+          <div class="form-error" id="id-name-error"></div>
+        </div>
+      </div>
+
+      <!-- OIDC PANEL -->
+      <div id="id-oidc-panel" style="display:none">
+        <div class="alert alert-info" style="margin-top:12px">🔑 <div>You'll be taken to your identity provider to sign in the agent account. The identity then holds that account's credentials and appears in this list as <strong>OIDC</strong>.</div></div>
+        <div class="form-group">
+          <label for="id-oidc-name">Display name in this workspace</label>
+          <input class="form-control" id="id-oidc-name" type="text" placeholder="e.g. ado-reviewer-bot">
+          <div class="form-hint">Provider-backed identities are not counted against the built-in identity limit.</div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer" style="justify-content:space-between;align-items:center;gap:16px">
+      <div class="text-secondary" id="id-create-footnote" style="font-size:11px;max-width:60%">Built-in identities hold no credentials and cannot authenticate to MCP servers that require per-identity credentials.</div>
+      <div style="display:flex;gap:10px">
+        <button class="btn btn-secondary" onclick="closeModal('modal-identity-create')">Cancel</button>
+        <button class="btn btn-primary" id="id-create-submit" onclick="idSubmitCreate()">Create built-in identity</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- IDENTITY KIND LIMITATIONS MODAL -->
+<div class="modal-overlay" id="modal-identity-limits" onclick="closeModalIfOverlay(event,'modal-identity-limits')">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <div>
+        <h3>Limitations of built-in agent identity</h3>
+        <div class="text-secondary" style="font-size:12px;margin-top:2px">How the two identity kinds differ — the difference is in credentials, not in permissions.</div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-identity-limits')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="kind-compare">
+        <div class="kind-col">
+          <h4>Built-in identity</h4>
+          <ul>
+            <li>Holds no credentials.</li>
+            <li>Cannot authenticate to MCP servers or third-party APIs that require per-identity credentials.</li>
+            <li>Never expires and needs no re-authentication.</li>
+            <li>Not included in token-expiry monitoring.</li>
+          </ul>
+        </div>
+        <div class="kind-col">
+          <h4>Identity provider identity (OIDC)</h4>
+          <ul>
+            <li>Holds credentials issued by your identity provider.</li>
+            <li>Can authenticate to MCP servers and third-party APIs that accept those credentials.</li>
+            <li>Tokens expire and refresh, and re-authentication may be required.</li>
+            <li>Access follows your provider's lifecycle and revocation.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="kind-close">Both kinds can be assigned roles and bound to agent types, and both appear in execution logs.</p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-identity-limits')">Close</button>
+      <button class="btn btn-secondary" onclick="idConnectIdpFromLimits()">Connect identity provider</button>
+    </div>
+  </div>
+</div>
+
+<!-- DELETE IDENTITY MODAL -->
+<div class="modal-overlay" id="modal-identity-delete" onclick="closeModalIfOverlay(event,'modal-identity-delete')">
+  <div class="modal">
+    <div class="modal-header">
+      <div>
+        <h3>Delete agent identity</h3>
+        <div class="text-secondary" id="id-delete-sub" style="font-size:12px;margin-top:2px"></div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-identity-delete')">×</button>
+    </div>
+    <div class="modal-body" id="id-delete-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-identity-delete')">Cancel</button>
+      <button class="btn btn-danger" id="id-delete-confirm" onclick="idConfirmDelete()">Delete identity</button>
+    </div>
+  </div>
+</div>
+
+<!-- RETIRE IDENTITY MODAL -->
+<div class="modal-overlay" id="modal-identity-retire" onclick="closeModalIfOverlay(event,'modal-identity-retire')">
+  <div class="modal">
+    <div class="modal-header">
+      <div>
+        <h3>Retire agent identity</h3>
+        <div class="text-secondary" id="id-retire-sub" style="font-size:12px;margin-top:2px"></div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-identity-retire')">×</button>
+    </div>
+    <div class="modal-body" id="id-retire-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-identity-retire')">Cancel</button>
+      <button class="btn btn-retire" onclick="idConfirmRetire()">Retire identity</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ CONTROL CENTER ASSISTANT (global floating launcher) ═══ -->
+<button class="asst-fab" id="asst-fab" onclick="asstOpen()" title="Control Center Assistant" aria-label="Control Center Assistant">🤖</button>
+<div class="asst-overlay" id="asst-overlay" onclick="if(event.target===this)asstClose()">
+  <div class="asst-dialog" id="asst-dialog" role="dialog" aria-label="Control Center Assistant conversation">
+    <div class="asst-head">
+      <span style="font-size:20px">🤖</span>
+      <h3 id="asst-title">Control Center Assistant</h3>
+      <span class="chip chip-green" id="asst-conn-chip">Connected</span>
+      <div class="asst-head-right">
+        <button class="btn-icon" id="asst-fs-btn" onclick="asstToggleFullscreen()" title="Toggle fullscreen">⛶</button>
+        <button class="btn-icon" onclick="asstClose()" title="Close">✕</button>
+      </div>
+    </div>
+
+    <div class="asst-body">
+      <div class="asst-alert" id="asst-model-alert" style="display:none">
+        <span>⚠️</span>
+        <div style="flex:1">
+          <b>The assistant needs a model configured for this workspace</b>
+          No model is configured for this workspace yet. An administrator can select one under System Config → Assistant model.
+          <div style="margin-top:8px"><button class="btn btn-secondary btn-sm" onclick="asstGoConfigure()">Configure model</button></div>
+        </div>
+      </div>
+
+      <div class="asst-paper-wrap">
+        <div class="asst-paper" id="asst-messages"></div>
+      </div>
+    </div>
+
+    <div class="asst-input-row">
+      <textarea class="chat-input" id="asst-input" rows="1" placeholder="Type a message… (Enter to send)" onkeydown="asstOnKey(event)" oninput="asstAutoGrow(this)"></textarea>
+      <button class="btn btn-primary" id="asst-send" onclick="asstSend()">Send</button>
+    </div>
+
+    <div class="asst-foot">
+      <button class="btn btn-secondary btn-sm" id="asst-btn-sessions" onclick="asstOpenSessions()">🗂 View All Sessions</button>
+      <button class="btn btn-secondary btn-sm" id="asst-btn-new" onclick="asstNewSession()">＋ New Session</button>
+      <span class="spacer"></span>
+      <button class="btn btn-sm" id="asst-btn-end" style="background:#fff;border:1px solid #FECACA;color:#B91C1C" onclick="asstOpenEnd()">⏹ End Session</button>
+      <button class="btn btn-secondary btn-sm" onclick="asstClose()">Exit</button>
+    </div>
+  </div>
+</div>
+<div class="asst-overlay" id="asst-sessions-overlay" onclick="if(event.target===this)asstCloseSessions()">
+  <div class="asst-dialog" style="width:min(620px,100%);height:auto;max-height:85vh" role="dialog" aria-label="All sessions for this agent">
+    <div class="asst-head">
+      <h3>All sessions for this agent</h3>
+      <div class="asst-head-right"><button class="btn-icon" onclick="asstCloseSessions()" title="Close">✕</button></div>
+    </div>
+    <div class="asst-body" style="overflow-y:auto;padding-bottom:14px">
+      <div class="asst-sess-filters">
+        <label class="toggle"><input type="checkbox" id="asst-show-ended" onchange="asstShowEnded(this.checked)"><span class="toggle-slider"></span><span style="font-size:12px">Show ended sessions</span></label>
+        <label style="display:inline-flex;align-items:center;gap:6px">From <input type="date" class="form-control" id="asst-sess-from" style="width:150px;padding:5px 8px;font-size:12px" onchange="asstDateChange()"></label>
+        <label style="display:inline-flex;align-items:center;gap:6px">To <input type="date" class="form-control" id="asst-sess-to" style="width:150px;padding:5px 8px;font-size:12px" onchange="asstDateChange()"></label>
+      </div>
+      <div id="asst-sessions-list"></div>
+      <div class="asst-pager" style="justify-content:center">
+        <span class="asst-pager-btns" id="asst-sessions-pager"></span>
+      </div>
+    </div>
+    <div class="asst-foot">
+      <span class="spacer"></span>
+      <button class="btn btn-secondary btn-sm" onclick="asstCloseSessions()">Cancel</button>
+    </div>
+  </div>
+</div>
+<div class="asst-overlay" id="asst-preview-overlay" onclick="if(event.target===this)asstClosePreview()">
+  <div class="asst-dialog" style="width:90vw;height:80vh" role="dialog" aria-label="Approval Preview">
+    <div class="asst-head">
+      <h3>Approval Preview</h3>
+      <div class="asst-head-right"><button class="btn-icon" onclick="asstClosePreview()" title="Collapse">⤡</button></div>
+    </div>
+    <div class="asst-body" id="asst-preview-body" style="overflow-y:auto;padding-bottom:14px;display:block;font-size:13px;line-height:1.6"></div>
+    <div class="asst-foot">
+      <button class="btn btn-secondary btn-sm" onclick="asstClosePreview()">Collapse</button>
+      <span class="spacer"></span>
+      <button class="btn btn-sm" style="background:#fff;border:1px solid #FECACA;color:#B91C1C" onclick="asstResolve(false)">✕ Deny</button>
+      <button class="btn btn-sm" style="background:#16A34A;color:#fff" onclick="asstResolve(true)">✓ Approve</button>
+    </div>
+  </div>
+</div>
+<div class="asst-overlay" id="asst-end-overlay" onclick="if(event.target===this)asstCloseEnd()">
+  <div class="asst-dialog" style="width:min(560px,100%);height:auto" role="dialog" aria-label="End Conversation Session">
+    <div class="asst-head">
+      <h3>End Conversation Session</h3>
+      <div class="asst-head-right"><button class="btn-icon" onclick="asstCloseEnd()" title="Close">✕</button></div>
+    </div>
+    <div class="asst-body" style="padding-bottom:16px">
+      <p style="font-size:13px;line-height:1.6">This will close the session. You can still view its history but cannot resume it.</p>
+      <p class="text-sm text-secondary" style="line-height:1.6;margin-top:8px">Any in-flight execution for this session is terminated. The next time you open the assistant it starts a <b>new</b> session instead of resuming this one.</p>
+    </div>
+    <div class="asst-foot">
+      <span class="spacer"></span>
+      <button class="btn btn-secondary btn-sm" onclick="asstCloseEnd()">Cancel</button>
+      <button class="btn btn-sm" style="background:#C62828;color:#fff" onclick="asstConfirmEnd()">End Session</button>
+    </div>
+  </div>
+</div>
+
+<script src="../shared/app.js"></script>
+<script src="../shared/assistant.js"></script>
+<script src="../shared/max-dialog.js"></script>
+<script>
+/* ══════════════════════════════════════════════════════════════
+   AGENT IDENTITIES — built-in vs provider-backed
+   (merged from docs/changes/builtin-agent-identities)
+   Built-in identities hold no credentials and never expire; they
+   share the whole permission model with provider-backed identities.
+   The built-in quota resolves from the tier default unless the
+   tenant license sets an explicit value (an explicit 0 disables it).
+   ══════════════════════════════════════════════════════════════ */
+var ID_DEFAULT_BUILTIN_LIMIT = 5;   /* free-tier default when the license sets no explicit value */
+var ID_LICENSE_BUILTIN_LIMIT = null; /* null = no explicit license value → fall back to the default */
+var ID_AT_LIMIT_SIM = false;
+var ID_KIND = 'builtin';
+var ID_PENDING_DELETE = null;
+var ID_PENDING_RETIRE = null;
+
+var ID_IDENTITIES = [
+  { id:'id-ado',   name:'ado-reviewer-bot', kind:'oidc', status:'active', roles:['agent-reviewer'], created:'28 Oct 2026', realm:'acme-enterprise', linked:[], refreshExpiry:'03 Feb 2027', accessExpiry:'in 42 minutes' },
+  { id:'id-gh',    name:'github-release-bot', kind:'oidc', status:'active', roles:['agent-release'], created:'12 Nov 2026', realm:'acme-enterprise', linked:['release-notes-writer'], refreshExpiry:'21 Jan 2027', accessExpiry:'in 18 minutes' },
+  { id:'id-eval1', name:'builtin-agent-primary', kind:'builtin', status:'active', roles:['agent-runner'], created:'04 Dec 2026', linked:['invoice-auditor','nightly-reporter'] },
+  { id:'id-eval2', name:'builtin-agent-analyst', kind:'builtin', status:'active', roles:['agent-analyst'], created:'05 Dec 2026', linked:['quarterly-digest'] },
+  { id:'id-eval3', name:'builtin-agent-ops', kind:'builtin', status:'active', roles:[], created:'06 Dec 2026', linked:[] }
+];
+/* Simulated rows while the "At limit" prototype control is on. */
+var ID_EXTRA_LIMIT_ROWS = [
+  { id:'id-eval4', name:'builtin-agent-qa', kind:'builtin', status:'active', roles:['agent-reviewer'], created:'06 Dec 2026', linked:[] },
+  { id:'id-eval5', name:'builtin-agent-scout', kind:'builtin', status:'active', roles:[], created:'07 Dec 2026', linked:[] }
+];
+var ID_ROLES = [
+  { id:'agent-runner',   desc:'Run agents, execute skills and SOPs, use enabled MCP tools' },
+  { id:'agent-reviewer', desc:'Review agent outputs and approve follow-up work' },
+  { id:'agent-analyst',  desc:'Query data types and publish results to the Result Repository' },
+  { id:'agent-release',  desc:'Publish agent types and manage release metadata' }
+];
+
+function idEsc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function idAll(){
+  if (!ID_AT_LIMIT_SIM) return ID_IDENTITIES;
+  var builtinNow = ID_IDENTITIES.filter(function(i){ return i.kind === 'builtin'; }).length;
+  var need = Math.max(0, idBuiltinLimit() - builtinNow);
+  return ID_IDENTITIES.concat(ID_EXTRA_LIMIT_ROWS.slice(0, need));
+}
+function idFind(id){ return idAll().filter(function(i){ return i.id === id; })[0] || null; }
+function idBuiltinCount(){ return idAll().filter(function(i){ return i.kind === 'builtin'; }).length; }
+function idBuiltinLimit(){
+  if (ID_LICENSE_BUILTIN_LIMIT === null || ID_LICENSE_BUILTIN_LIMIT === undefined) return ID_DEFAULT_BUILTIN_LIMIT;
+  return ID_LICENSE_BUILTIN_LIMIT;
+}
+function idLimitDisabled(){ return idBuiltinLimit() === 0; }
+function idKindChip(kind){
+  return kind === 'builtin'
+    ? '<span class="chip chip-purple">Built-in</span>'
+    : '<span class="chip chip-blue">OIDC</span>';
+}
+function idStatusChip(status){
+  if (status === 'active') return '<span class="chip chip-green"><span class="status-dot" style="background:var(--success)"></span>Active</span>';
+  if (status === 'suspended') return '<span class="chip chip-yellow"><span class="status-dot" style="background:var(--warning)"></span>Suspended</span>';
+  return '<span class="chip chip-gray"><span class="status-dot" style="background:#94A3B8"></span>Deprovisioned</span>';
+}
+
+function idRenderList(){
+  var rows = document.getElementById('id-rows'); if (!rows) return;
+  rows.innerHTML = idAll().map(function(i){
+    var rolesCell = i.roles.length
+      ? '<strong>' + i.roles.length + '</strong> <span style="font-size:11px;color:var(--text-secondary)">' + i.roles.map(idEsc).join(', ') + '</span>'
+      : '<span style="font-size:11px;color:var(--text-secondary)">No roles assigned</span>';
+    var sub = i.kind === 'builtin'
+      ? 'Internal authorization principal'
+      : 'Realm: ' + idEsc(i.realm || '—');
+    return '<tr>' +
+      '<td><div class="id-name">' + idEsc(i.name) + '</div><div class="id-sub">' + sub + '</div></td>' +
+      '<td>' + idKindChip(i.kind) + '</td>' +
+      '<td>' + idStatusChip(i.status) + '</td>' +
+      '<td>' + rolesCell + '</td>' +
+      '<td style="font-size:11.5px;color:var(--text-secondary)">' + idEsc(i.created) + '</td>' +
+      '<td><div class="actions-cell" style="justify-content:flex-end">' +
+        '<button class="btn btn-xs btn-secondary" onclick="idOpenDetail(\'' + i.id + '\')">View</button>' +
+        '<button class="btn btn-xs btn-ghost" onclick="idOpenDelete(\'' + i.id + '\')" title="Delete identity">Delete</button>' +
+      '</div></td></tr>';
+  }).join('');
+
+  var count = idBuiltinCount(), limit = idBuiltinLimit();
+  var pct = limit > 0 ? Math.min(100, Math.round(count / limit * 100)) : 0;
+  document.getElementById('id-quota-counter').innerHTML = limit > 0
+    ? '<strong>' + count + ' of ' + limit + '</strong>'
+    : '<strong>' + count + '</strong> <span style="font-size:11px;color:var(--text-secondary)">not limited</span>';
+  var fill = document.getElementById('id-quota-fill');
+  fill.style.width = pct + '%';
+  fill.className = (limit > 0 && count >= limit) ? 'full' : '';
+  document.getElementById('id-quota-free').textContent = idLimitDisabled()
+    ? 'Built-in identities not limited by your license'
+    : (count >= limit ? 'Free tier · limit reached' : 'Free tier · ' + (limit - count) + ' remaining');
+  document.getElementById('id-quota-note').textContent = idLimitDisabled()
+    ? 'No built-in limit set'
+    : 'Tier limit · ' + limit + (ID_LICENSE_BUILTIN_LIMIT === null ? ' by default' : '');
+}
+
+/* ── Create dialog ── */
+function idOpenCreate(){
+  document.getElementById('id-identity-name').value = '';
+  document.getElementById('id-identity-name').classList.remove('error');
+  var err = document.getElementById('id-name-error');
+  err.textContent = ''; err.classList.remove('visible');
+  document.getElementById('id-name-hint').style.display = '';
+  idSetKind('builtin');
+  idSetQuotaSim(false);
+  openModal('modal-identity-create');
+  setTimeout(function(){ var n = document.getElementById('id-identity-name'); if (n) n.focus({ preventScroll:true }); }, 60);
+}
+function idSetKind(mode){
+  ID_KIND = mode;
+  document.getElementById('id-kind-builtin').checked = mode === 'builtin';
+  document.getElementById('id-kind-oidc').checked = mode === 'oidc';
+  document.getElementById('id-opt-builtin').classList.toggle('selected', mode === 'builtin');
+  document.getElementById('id-opt-oidc').classList.toggle('selected', mode === 'oidc');
+  document.getElementById('id-builtin-panel').style.display = mode === 'builtin' ? '' : 'none';
+  document.getElementById('id-oidc-panel').style.display = mode === 'oidc' ? '' : 'none';
+  document.getElementById('id-create-submit').textContent = mode === 'builtin' ? 'Create built-in identity' : 'Continue to identity provider';
+  document.getElementById('id-create-footnote').textContent = mode === 'builtin'
+    ? 'Built-in identities hold no credentials and cannot authenticate to MCP servers that require per-identity credentials.'
+    : 'Provider-backed identities hold credentials from your provider and are not counted against the built-in identity limit.';
+  idSyncQuotaPanel();
+}
+function idSetQuotaSim(at){
+  ID_AT_LIMIT_SIM = at;
+  document.getElementById('id-seg-under').classList.toggle('on', !at);
+  document.getElementById('id-seg-at').classList.toggle('on', at);
+  idSyncQuotaPanel();
+  idRenderList();
+}
+function idSyncQuotaPanel(){
+  var panel = document.getElementById('id-quota-panel'); if (!panel) return;
+  var show = ID_AT_LIMIT_SIM && ID_KIND === 'builtin';
+  panel.style.display = show ? '' : 'none';
+  if (show) {
+    document.getElementById('id-quota-in-use').textContent = idBuiltinCount() + ' of ' + idBuiltinLimit();
+    document.getElementById('id-quota-limit').textContent = idBuiltinLimit() + ' built-in';
+  }
+  var submit = document.getElementById('id-create-submit');
+  if (submit) submit.disabled = show;
+}
+function idNameExists(name){
+  return idAll().some(function(i){ return i.name.toLowerCase() === name.toLowerCase(); });
+}
+function idValidateName(forceShow){
+  if (ID_KIND !== 'builtin') return true;
+  var input = document.getElementById('id-identity-name');
+  var err = document.getElementById('id-name-error');
+  var value = input.value.trim(), message = '';
+  if (!value) message = forceShow ? 'Identity name is required.' : '';
+  else if (!/^[a-z0-9][a-z0-9-]*$/.test(value)) message = 'Use lowercase letters, numbers and hyphens only, starting with a letter or number.';
+  else if (idNameExists(value)) message = 'An identity named "' + value + '" already exists in this workspace. Choose a different name.';
+  if (message) {
+    input.classList.add('error'); err.textContent = message; err.classList.add('visible');
+    document.getElementById('id-name-hint').style.display = 'none';
+    return false;
+  }
+  input.classList.remove('error'); err.textContent = ''; err.classList.remove('visible');
+  document.getElementById('id-name-hint').style.display = '';
+  return true;
+}
+function idSubmitCreate(){
+  if (ID_KIND === 'oidc') {
+    closeModal('modal-identity-create');
+    toast('Opening your identity provider sign-in. The real flow continues in a secure popup window.', 'info');
+    return;
+  }
+  if (ID_AT_LIMIT_SIM) {
+    toast('Built-in identity limit reached. Connect an identity provider or upgrade to continue.', 'error');
+    return;
+  }
+  if (!idValidateName(true)) { document.getElementById('id-identity-name').focus(); return; }
+  var name = document.getElementById('id-identity-name').value.trim();
+  ID_IDENTITIES.push({ id:'id-new-' + Date.now(), name:name, kind:'builtin', status:'active', roles:[], created:'08 Dec 2026', linked:[] });
+  idRenderList();
+  closeModal('modal-identity-create');
+  toast('Built-in identity "' + name + '" created. Assign an agent role before using it in an agent type.', 'success');
+}
+function idConnectIdp(){
+  closeModal('modal-identity-create');
+  closeModal('modal-identity-limits');
+  window.location.href = 'tenancy.html#view-tenant-identity-providers';
+}
+function idConnectIdpFromLimits(){ idConnectIdp(); }
+function idUpgradeTier(){ toast('Open Plans and Billing to upgrade from the Free tier to Team.', 'info'); }
+
+/* ── Detail ── */
+function idOpenDetail(id){
+  var it = idFind(id); if (!it) return;
+  idRenderDetail(it);
+  openModal('identityViewModal');
+}
+function idRenderDetail(it){
+  var isBuiltin = it.kind === 'builtin';
+  var linked = it.linked || [];
+  document.getElementById('id-detail-title').innerHTML = idEsc(it.name) + ' ' + idKindChip(it.kind) + ' ' + idStatusChip(it.status);
+
+  var note = isBuiltin
+    ? '<div class="quiet-note"><strong>No credentials · never expires · no re-authentication</strong>' +
+      '<button class="help-icon" style="margin-left:auto" onclick="openModal(\'modal-identity-limits\')" aria-label="Show limitations of built-in agent identity">?</button></div>'
+    : '<div class="alert alert-info" style="display:block"><div style="display:flex;align-items:center;gap:8px;margin-bottom:3px"><strong style="margin:0">Provider-backed identity</strong><span class="chip chip-blue">OIDC · ' + idEsc(it.realm || 'acme-enterprise') + '</span></div>Credentials are issued by your identity provider, refreshed automatically, and used for pass-through authentication to your MCP servers.</div>';
+
+  var details =
+    '<div class="id-kv-row"><div class="id-kv-key">Identity name</div><div>' + (isBuiltin ? '<input class="form-control" id="id-detail-name" type="text" maxlength="40" value="' + idEsc(it.name) + '" style="max-width:340px">' : '<span class="font-mono">' + idEsc(it.name) + '</span>') + '</div></div>' +
+    '<div class="id-kv-row"><div class="id-kv-key">Kind</div><div>' + (isBuiltin ? 'Built-in (created in Parthenon)' : 'OIDC (provider-backed)') + '</div></div>' +
+    '<div class="id-kv-row"><div class="id-kv-key">Status</div><div>' + (isBuiltin
+      ? (it.status === 'deprovisioned'
+          ? idStatusChip(it.status) + '<span style="font-size:11px;color:var(--text-secondary);margin-left:8px">Retired — retained in history</span>'
+          : '<select class="form-control" id="id-detail-status" style="max-width:200px"><option value="active"' + (it.status === 'active' ? ' selected' : '') + '>Active</option><option value="suspended"' + (it.status === 'suspended' ? ' selected' : '') + '>Suspended</option></select>')
+      : idStatusChip(it.status) + '<span style="font-size:11px;color:var(--text-secondary);margin-left:8px">Managed by identity provider sign-in</span>') + '</div></div>' +
+    '<div class="id-kv-row"><div class="id-kv-key">Tenant</div><div>Acme Corp · workspace <span class="font-mono">acme.parthenon.app</span></div></div>' +
+    '<div class="id-kv-row"><div class="id-kv-key">Created</div><div>' + idEsc(it.created) + '</div></div>';
+
+  var roles =
+    '<div class="card" style="margin-top:16px"><div class="card-header"><h3>Assigned agent roles</h3><span class="chip chip-gray">' + it.roles.length + ' of ' + ID_ROLES.length + '</span></div>' +
+    '<div class="card-body">' + ID_ROLES.map(function(r){
+      var checked = it.roles.indexOf(r.id) !== -1;
+      return '<div class="id-role-row"><input type="checkbox" name="id-role-cb" value="' + r.id + '"' + (checked ? ' checked' : '') + '>' +
+        '<div><div class="id-role-name">' + r.id + '</div><div class="id-role-desc">' + r.desc + '</div></div></div>';
+    }).join('') +
+    '<div style="font-size:11.5px;color:var(--text-secondary);line-height:1.55;margin-top:10px">' +
+      (isBuiltin
+        ? 'A built-in identity resolves permissions through exactly the same identity → agent role → permission chain as a provider-backed identity. Only the credential behaviour differs.'
+        : 'Role assignment is identical for every identity kind. Roles are managed here; credential lifetime is managed by your identity provider.') +
+    '</div></div></div>';
+
+  var linkedCard =
+    '<div class="card" style="margin-top:16px"><div class="card-header"><h3>Linked agent types</h3><span class="chip chip-gray">' + linked.length + '</span></div><div class="card-body">' +
+    (linked.length
+      ? linked.map(function(n){ return '<div class="id-linked"><div><div class="li-name">' + idEsc(n) + '</div><div class="li-sub">Uses this identity for all runs</div></div></div>'; }).join('')
+      : '<div style="font-size:12px;color:var(--text-secondary)">Not bound to any agent type yet.</div>') +
+    '</div></div>';
+
+  var creds = isBuiltin
+    ? '<div class="card" style="margin-top:16px"><div class="card-header"><h3>Credentials &amp; expiry</h3><span class="chip chip-gray">Not applicable</span></div><div class="card-body" style="font-size:12px;color:var(--text-secondary);line-height:1.6">This identity holds no tokens, so there is nothing to refresh, expire or re-authenticate. Tools that rely on platform-held credentials run normally; tools that require per-identity credentials refuse the run up front and point to connecting your own provider.</div></div>'
+    : '<div class="card" style="margin-top:16px"><div class="card-header"><h3>Token health</h3><span class="chip chip-green">Valid</span></div><div class="card-body" style="font-size:12px;color:var(--text-secondary);line-height:1.6">Refresh token expires ' + idEsc(it.refreshExpiry || '—') + ' · access token ' + idEsc(it.accessExpiry || '—') + '. Tokens refresh automatically; re-authentication is required only if your provider revokes the session.</div></div>';
+
+  document.getElementById('id-detail-body').innerHTML = note + details + roles + linkedCard + creds;
+
+  var actions = isBuiltin
+    ? '<button class="btn btn-primary" onclick="idSaveDetail(\'' + it.id + '\')">Save changes</button>' +
+      (it.status === 'deprovisioned' ? '' : '<button class="btn btn-retire" onclick="closeModal(\'identityViewModal\');idOpenRetire(\'' + it.id + '\')">Retire identity</button>') +
+      '<button class="btn btn-secondary" onclick="closeModal(\'identityViewModal\');idOpenDelete(\'' + it.id + '\')">Delete identity</button>'
+    : '<button class="btn btn-secondary" onclick="toast(\'Re-authentication started — the provider window opens next (demo)\',\'info\')">Re-authenticate</button>' +
+      '<button class="btn btn-secondary" onclick="closeModal(\'identityViewModal\');idOpenDelete(\'' + it.id + '\')">Delete identity</button>';
+  document.getElementById('id-detail-footer').innerHTML = '<button class="btn btn-secondary" onclick="closeModal(\'identityViewModal\')">Close</button>' + actions;
+}
+function idSaveDetail(id){
+  var it = idFind(id); if (!it) return;
+  var nameEl = document.getElementById('id-detail-name');
+  if (nameEl && it.kind === 'builtin') {
+    var v = nameEl.value.trim();
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(v)) { toast('Identity name must use lowercase letters, numbers and hyphens only.', 'error'); return; }
+    var clash = idAll().some(function(x){ return x.id !== it.id && x.name.toLowerCase() === v.toLowerCase(); });
+    if (clash) { toast('An identity named "' + v + '" already exists in this workspace.', 'error'); return; }
+    it.name = v;
+  }
+  var boxes = document.querySelectorAll('#id-detail-body input[name=id-role-cb]');
+  if (boxes.length) {
+    var roles = [];
+    for (var i = 0; i < boxes.length; i++) if (boxes[i].checked) roles.push(boxes[i].value);
+    it.roles = roles;
+  }
+  var st = document.getElementById('id-detail-status');
+  if (st) it.status = st.value;
+  idRenderList();
+  closeModal('identityViewModal');
+  toast('Identity "' + it.name + '" updated — the list reflects the change without a reload.', 'success');
+}
+
+/* ── Delete (removes, frees the quota slot, name available again) ── */
+function idOpenDelete(id){
+  var it = idFind(id); if (!it) return;
+  ID_PENDING_DELETE = id;
+  var isBuiltin = it.kind === 'builtin';
+  var linked = it.linked || [];
+  document.getElementById('id-delete-sub').textContent = '"' + it.name + '" · ' + (isBuiltin ? 'Built-in identity' : 'OIDC identity');
+  var btn = document.getElementById('id-delete-confirm');
+  var body;
+  if (isBuiltin && linked.length) {
+    body = '<div class="alert alert-error" style="display:block"><strong style="display:block;margin-bottom:2px">This identity is still referenced by ' + linked.length + ' agent type' + (linked.length > 1 ? 's' : '') + '</strong>' +
+      'Deleting it would leave ' + (linked.length > 1 ? 'those agent types' : 'that agent type') + ' without an authorization principal, so its runs would fail. Unlink it first — or retire it to keep its history.</div>' +
+      '<div class="card" style="margin-top:12px"><div class="card-body" style="padding:6px 16px">' + linked.map(function(n){
+        return '<div class="id-linked"><div><div class="li-name">' + idEsc(n) + '</div><div class="li-sub">Agent type · uses this identity for all runs</div></div></div>';
+      }).join('') + '</div></div>' +
+      '<p style="font-size:11.5px;color:var(--text-secondary);line-height:1.6;margin-top:12px">Once unlinked from every agent type, deletion removes the identity from the list and releases one built-in identity from your quota.</p>';
+    btn.disabled = true;
+  } else if (isBuiltin) {
+    body = '<p style="font-size:13px;line-height:1.6">Delete <strong>' + idEsc(it.name) + '</strong>? This cannot be undone.</p>' +
+      '<div class="alert alert-info" style="display:block;margin-top:12px">This identity is not referenced by any agent type. Deleting it releases one built-in identity from your Free tier quota, and a new identity can be created with the same name.</div>' +
+      '<p style="font-size:11.5px;color:var(--text-secondary);line-height:1.6">Execution logs and audit history keep the identity name for runs that already happened.</p>';
+    btn.disabled = false;
+  } else {
+    body = '<p style="font-size:13px;line-height:1.6">Delete <strong>' + idEsc(it.name) + '</strong>? This cannot be undone.</p>' +
+      '<div class="alert alert-warning" style="display:block;margin-top:12px">Provider-backed identities are managed by your identity provider. Deleting this record does not delete the agent account in ' + idEsc(it.realm || 'your provider') + '; reconnecting it recreates the identity.</div>' +
+      '<p style="font-size:11.5px;color:var(--text-secondary);line-height:1.6">Built-in identities and other provider-backed identities are unaffected.</p>';
+    btn.disabled = false;
+  }
+  document.getElementById('id-delete-body').innerHTML = body;
+  openModal('modal-identity-delete');
+}
+function idConfirmDelete(){
+  var it = idFind(ID_PENDING_DELETE); if (!it) { closeModal('modal-identity-delete'); return; }
+  ID_IDENTITIES = ID_IDENTITIES.filter(function(x){ return x.id !== ID_PENDING_DELETE; });
+  ID_EXTRA_LIMIT_ROWS = ID_EXTRA_LIMIT_ROWS.filter(function(x){ return x.id !== ID_PENDING_DELETE; });
+  if (ID_AT_LIMIT_SIM && idBuiltinCount() < idBuiltinLimit()) {
+    ID_AT_LIMIT_SIM = false;
+    document.getElementById('id-seg-under').classList.add('on');
+    document.getElementById('id-seg-at').classList.remove('on');
+  }
+  idRenderList();
+  closeModal('modal-identity-delete');
+  toast('Identity "' + it.name + '" deleted. The built-in identity quota was released.', 'success');
+  ID_PENDING_DELETE = null;
+}
+
+/* ── Retire (keeps the row, retains history, cannot be newly bound) ── */
+function idOpenRetire(id){
+  var it = idFind(id); if (!it || it.kind !== 'builtin') return;
+  ID_PENDING_RETIRE = id;
+  document.getElementById('id-retire-sub').textContent = '"' + it.name + '" · Built-in identity';
+  document.getElementById('id-retire-body').innerHTML =
+    '<p style="font-size:13px;line-height:1.6">Retire <strong>' + idEsc(it.name) + '</strong>? Retiring moves this identity to <strong>Deprovisioned</strong>: it cannot be newly bound to an agent type. An agent type that is already linked keeps its historical references and must be re-pointed to another identity before it can run.</p>' +
+    '<div style="display:flex;align-items:center;gap:8px;margin-top:12px">' +
+      '<span class="chip chip-green">Active</span><span style="font-size:11px;color:var(--text-secondary)">→</span>' +
+      '<span class="chip chip-yellow">Suspended</span><span style="font-size:11px;color:var(--text-secondary)">→</span>' +
+      '<span class="chip chip-gray">Deprovisioned</span></div>' +
+    '<div class="alert alert-warning" style="display:block;margin-top:12px"><strong style="display:block;margin-bottom:2px">History is kept</strong>A deprovisioned identity is not erased. Its name, roles and lifecycle changes stay visible in execution logs and audit history, so runs that already happened keep a resolvable authorization reference.</div>' +
+    '<p style="font-size:11.5px;color:var(--text-secondary);line-height:1.6">Retire when you want to end use but keep the record. Delete removes the identity entirely, and is only possible once no agent type references it.</p>';
+  openModal('modal-identity-retire');
+}
+function idConfirmRetire(){
+  var it = idFind(ID_PENDING_RETIRE); if (!it) { closeModal('modal-identity-retire'); return; }
+  it.status = 'deprovisioned';
+  idRenderList();
+  closeModal('modal-identity-retire');
+  toast('Identity "' + it.name + '" retired. It is now Deprovisioned and retained in execution and audit history.', 'success');
+  ID_PENDING_RETIRE = null;
+}
+
+idRenderList();
+</script>
+<script>
+/* Deep link from the Agent Type details dialog — open one identity by id. */
+(function(){
+  var m = /[?&]identity=([\w-]+)/.exec(location.search || '');
+  if (m && typeof idOpenDetail === 'function') idOpenDetail(m[1]);
+})();
+</script>
+<script src="../shared/page-init.js"></script>
+</body>
+</html>

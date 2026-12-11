@@ -13,6 +13,23 @@
 - **Permissions & credential security** — provider CRUD restricted to settings-permission admins (403 otherwise); agent-instance certificates get execution scope only, never provider configuration/credentials.
 - **Terminology rename** — "System One Providers" absent from all user-visible UI (nav, titles, dialogs, help, notifications, i18n resources); internal identifiers unchanged.
 
+## Critical Scenarios (WHEN/THEN)
+
+Compact pass/fail statements for the inventory above.
+
+| WHEN | THEN |
+|---|---|
+| An admin creates a provider with valid vendor, endpoint and credentials | The provider appears in the table without a reload and the credential reads back only as a configured indicator |
+| An admin creates a second provider with the same display name for the same vendor | Creation is refused with a duplicate error and the table is unchanged |
+| An admin edits and saves an existing provider without re-entering its credential | The stored credential is preserved and the updated fields are visible immediately |
+| An admin disables a model at the vendor level | All its models become unavailable while previously hand-disabled models keep their manual reason |
+| An agent evaluates a decision through a manually disabled model | The evaluation is blocked with an actionable error and no silent fallback to another vendor |
+| An admin tries to delete a provider a decision tool uses | Deletion is refused and the blocked dialog names the dependent tool |
+| An admin deletes an unreferenced provider and recreates it with the same name | The recreate succeeds, proving a true deletion |
+| A decision evaluation succeeds | The provider and model identity plus usage are recorded on the persisted result |
+| A guardrail or budget is already breached | The evaluation is blocked before any vendor call, with the same outcomes and audit trail as regular model usage |
+| A non-settings-permission user opens the provider settings | Access is refused and no credential or configuration is returned |
+
 ## Test File References (verified present)
 
 Backend:

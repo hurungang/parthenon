@@ -58,7 +58,11 @@ test.describe('Browser Boundary - Frontend Uses API/WS Boundaries Only', () => {
     )
 
     await page.goto('/dashboard')
-    await page.waitForLoadState('networkidle')
+    await page.waitForLoadState('load')
+
+    // Wait until the browser has issued at least one API request before
+    // asserting on the traffic shape (the SPA fires its fetches after `load`).
+    await expect.poll(() => requestUrls.some((u) => u.includes('/api/v1/'))).toBe(true)
 
     expect(requestUrls.some((u) => u.includes('/api/v1/'))).toBe(true)
     expect(requestUrls.some((u) => u.includes('postgres'))).toBe(false)

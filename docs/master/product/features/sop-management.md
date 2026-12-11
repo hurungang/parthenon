@@ -1,7 +1,7 @@
 # SOP Management
 
 ## Overview
-SOP Management enables the creation and orchestration of Standard Operating Procedures (SOPs) by composing multiple Skills into sequenced, auditable workflows. It now includes AI-assisted workflow authoring so users can generate a first draft from selected steps and a short business description, then review and refine the final workflow before publish.
+SOP Management enables the creation and orchestration of Standard Operating Procedures (SOPs) by composing multiple Skills into sequenced, auditable workflows. It includes AI-assisted workflow authoring so users can generate a first draft from selected steps and a short business description, then review and refine the final workflow before publish.
 
 ## Who Uses It
 - Enterprise Admins: Compose and manage SOPs, define workflow logic

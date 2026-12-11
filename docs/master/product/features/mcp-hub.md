@@ -22,7 +22,7 @@ The MCP Hub enables Parthenon to connect with external tool servers, synchronize
 - Each session declares whether its credentials belong to the platform or must belong to the calling identity, so an agent bound to a built-in identity (which holds none) is refused before a run starts, while platform-held sessions run normally (see [Agent Identity](agent-identity.md))
 - Exposes proxied MCP server tools to external MCP clients over the standard MCP protocol (initialize / tools/list / tools/call), in addition to internal Agent Runtime tool calls — both governed by the same role-based permission resolution
 - Exposes user-defined [decision tools](decision-tools.md) as MCP tools under the same permission model; decision tools carry a reserved "decision" naming prefix (mirroring the "system" prefix) and "decision" is reserved as an MCP slug namespace word so no registered server slug can conflict with it
-- Server registration and update can also be performed conversationally through the [Control Center Assistant](control-center-assistant.md), covering the same create/read/update capability set as this module (with the slug fixed after creation and credentials never echoed) — under the same permission, preview-and-approve, and no-deletion rules
+- Server and session management — including adding, renaming and adjusting sessions, binding a session to an identity or role, designating the default session, and toggling passthrough — can also be performed conversationally through the [Control Center Assistant](control-center-assistant.md), covering the same create/read/update capability set as this module (with the slug fixed after creation and credentials never echoed) — under the same permission, preview-and-approve, and no-deletion rules
 - The [MCP Demo App](mcp-demo-app.md) airline scenario adds a second fictional toolset that registers, syncs, and is governed through this existing flow; it changes no MCP Hub behaviour, and slug/tool namespacing, sessions, and permission resolution are exactly as described here
 
 
@@ -59,6 +59,7 @@ The MCP Hub enables Parthenon to connect with external tool servers, synchronize
 - Only the affected session is flagged — other sessions on the same server, and other servers, continue unaffected
 - Ordinary transient refresh failures (temporary provider unavailability, retryable errors) do not flag a session; automatic refresh continues as before
 - No regression in existing session-based workflows
+- Server and session configuration — including session identity/role binding, default-session designation and passthrough — can be completed conversationally at parity with this module's forms, under the same permissions and approval step, with no credential value ever shown in the conversation
 - MCP Demo App is available as a reference for validating dual-identity propagation (both agent and user identities), passthrough session type, per-identity `mcp_role` claim-based tool access control, and tool registration flows
 
 ## Token Health States

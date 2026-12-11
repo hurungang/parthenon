@@ -227,8 +227,8 @@ class TestContextContractSnapshot:
     async def test_conversational_agent_has_no_contracts(
         self, db_session: AsyncSession
     ) -> None:
-        """A conversational agent: markdown, no data-type contract, not a
-        workflow boundary."""
+        """A conversational agent: text, no data-type contract, not a workflow
+        boundary (conversational agents are fixed to text)."""
         agent_type = AgentType(
             name=f"conv-agent-{uuid.uuid4().hex[:8]}",
             input_type=AgentInputType.conversation,
@@ -241,7 +241,7 @@ class TestContextContractSnapshot:
 
         contract = context.contract
         assert contract is not None
-        assert contract["declared_result_type"] == "markdown"
+        assert contract["declared_result_type"] == "text"
         assert contract["conversational"] is True
         assert contract["output_boundary"] == "not_a_boundary"
         assert contract["input_boundary"] == "not_a_boundary"

@@ -1,6 +1,6 @@
 # Identity — Identity Providers & OIDC
 
-[← Identity tech spec hub](tech-spec.md) · [RBAC, permissions & resource types](rbac-and-permissions.md)
+[← Identity tech spec hub](tech-spec.md) · [RBAC & role assignments](rbac.md) · [Permissions & resource types](permissions.md)
 
 Identity-provider bootstrap, the database-backed OIDC provider registry, the
 three-tier authentication pipeline, and super admin.
@@ -75,20 +75,20 @@ Public endpoints for super admin credential-based access:
 | `POST` | `/api/v1/auth/super-admin/login` | None | Super admin credential login; returns short-lived internal JWT |
 | `POST` | `/api/v1/auth/super-admin/refresh` | None | Refresh a super admin JWT before expiry |
 
-### Setup (Modified)
+### Setup
 
-| Method | Path | Auth | Change |
+| Method | Path | Auth | Purpose |
 |--------|------|------|--------|
-| `POST` | `/api/v1/setup/identity` | None | Now writes to DB via `OIDCConfigService` instead of `config/identity.yaml` |
-| `GET` | `/api/v1/setup/identity-status` | None | Now checks DB `IdentityProviderConfig` and `IdentityProviderSetupState` instead of YAML |
-| `POST` | `/api/v1/setup/init` | None | Detection logic updated to check DB configs |
+| `POST` | `/api/v1/setup/identity` | None | Provisions the provider through `OIDCConfigService` — the config is persisted to the database only |
+| `GET` | `/api/v1/setup/identity-status` | None | Reports setup state from `IdentityProviderConfig` and `IdentityProviderSetupState` |
+| `POST` | `/api/v1/setup/init` | None | Seeds the first admin role and identity; setup detection reads the database configs |
 
 ---
 
 ---
 
-## Legacy `config/identity.yaml` (removed)
-OIDC provider configuration is database-backed (`identity_provider_configs`, managed via System Config / Tenant Settings). The former `config/identity.yaml` file no longer exists and is not written or read at runtime; a one-time migration path exists only for upgrades from releases that shipped it. Environment variables always override any file-based value (see [foundation tech-spec — Configuration System](../foundation/tech-spec.md#configuration-system)).
+## Legacy `config/identity.yaml`
+OIDC provider configuration is database-backed (`identity_provider_configs`, managed via System Config / Tenant Settings). `config/identity.yaml` is not part of runtime configuration: no running service writes or reads it, and the startup migration that once imported it has been removed — the file only mattered for releases that shipped file-based identity configuration. Environment variables continue to take precedence over any file-based value (see [foundation tech-spec — Configuration System](../foundation/tech-spec.md#configuration-system)).
 
 ---
 
@@ -101,13 +101,13 @@ OIDC provider configuration is database-backed (`identity_provider_configs`, man
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
 | `SetupRouter` | router | Public setup endpoints: `POST /setup/init`, `GET /setup/identity-status`, `POST /setup/identity` | `backend/app/api/v1/setup.py` |
-| `IdentityBootstrapService` | service | Orchestrates provider detection, provisioning, DB+YAML persistence, and OIDC client reload | `backend/app/services/identity/bootstrap_service.py` |
+| `IdentityBootstrapService` | service | Orchestrates provider detection, provisioning, database persistence, and OIDC client reload | `backend/app/services/identity/bootstrap_service.py` |
 | `IdentityBootstrapService.provision_bundled_keycloak` | method | Provisions bundled Keycloak: validate reachability, create realm, create clients, create admin user, persist to DB | `backend/app/services/identity/bootstrap_service.py` |
 | `IdentityBootstrapService.provision_external_oidc` | method | Registers external OIDC provider: fetch discovery doc, persist to DB, mark setup complete | `backend/app/services/identity/bootstrap_service.py` |
-| `IdentityBootstrapService.check_setup_state` | method | Determines current setup state from DB or YAML fallback | `backend/app/services/identity/bootstrap_service.py` |
-| `RealmManager` | class | Manages agent realm lifecycle in Keycloak — create, validate, apply token policies; `initialize_agent_realm` is now called exclusively by the setup tool, not at runtime startup | `backend/app/services/identity/realm_manager.py` |
+| `IdentityBootstrapService.check_setup_state` | method | Determines current setup state from the `IdentityProviderSetupState` row, falling back to the `identity_setup_complete` setting when the DB is empty | `backend/app/services/identity/bootstrap_service.py` |
+| `RealmManager` | class | Manages agent realm lifecycle in Keycloak — create, validate, apply token policies; `initialize_agent_realm` is called exclusively by the setup tool, never at runtime startup | `backend/app/services/identity/realm_manager.py` |
 | `RealmManager.initialize_agent_realm` | method | Creates agent realm, applies token policies, registers OIDC client — called only by setup tool | `backend/app/services/identity/realm_manager.py` |
-| `RealmManager.validate_agent_realm` | method | **NEW** — checks if agent realm exists via OIDC discovery endpoint; used by Control Center startup validation | `backend/app/services/identity/realm_manager.py` |
+| `RealmManager.validate_agent_realm` | method | Checks whether the agent realm exists via the OIDC discovery endpoint; used by Control Center startup validation | `backend/app/services/identity/realm_manager.py` |
 | `RealmManager.realm_exists` | method | Checks if a specific realm exists in Keycloak (existing, retained) | `backend/app/services/identity/realm_manager.py` |
 | `RealmManagerError` | exception | Typed exception raised when realm operations fail | `backend/app/services/identity/realm_manager.py` |
 | `KeycloakAdminClient` | service | Typed async wrapper for Keycloak Admin REST API with auth, retry, and idempotent helpers; admin credentials restricted to setup-time invocation | `backend/app/services/identity/keycloak_admin_client.py` |
@@ -126,7 +126,7 @@ OIDC provider configuration is database-backed (`identity_provider_configs`, man
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `AppRouter` | component | The removed pre-auth setup wizard route and first-run `/setup` redirect guard; OIDC is configured post-sign-in via System Config / Tenant Settings | `frontend/src/app/AppRouter.tsx` |
+| `AppRouter` | component | Top-level route tree; it registers no pre-auth setup wizard route and no first-run `/setup` redirect — OIDC is configured post-sign-in via System Config / Tenant Settings | `frontend/src/app/AppRouter.tsx` |
 
 ### Identity Bootstrap — Tests
 
@@ -166,7 +166,7 @@ OIDC provider configuration is database-backed (`identity_provider_configs`, man
 | `validate_super_admin_token` | function | Validates super admin JWT token; returns decoded claims dict | `backend/app/services/super_admin_auth_service.py` |
 | `super_admin_enabled` | function | Returns whether super admin auth is enabled via env var | `backend/app/services/super_admin_auth_service.py` |
 | `super_admin_reissue` | function | Re-issues JWT for an existing super admin session | `backend/app/services/super_admin_auth_service.py` |
-| (startup functions) | function | OIDC startup orchestration: `_seed_super_admin()`, `_run_identity_yaml_migration()`, `_initialize_oidc_provider_registry()` | `backend/app/main.py` |
+| (startup functions) | function | OIDC startup orchestration: `_initialize_oidc_provider_registry()` loads the registry, and the fail-fast dependency validators `_validate_oidc_provider()` / `_validate_postgresql_reachable()` / `_validate_redis_reachable()` abort startup instead of provisioning | `backend/app/main.py` |
 
 ### OIDC Configuration & Auth Pipeline — Middleware
 
@@ -178,10 +178,13 @@ OIDC provider configuration is database-backed (`identity_provider_configs`, man
 
 | Symbol | Type | Description | File |
 |--------|------|-------------|------|
-| `SystemConfigRouter` | router | System config API: identity providers CRUD, super admin management, OIDC testing | `backend/app/api/v1/system_config.py` |
+| `SystemConfigRouter` | router | System config API: identity providers CRUD, super admin management, OIDC testing; authenticated tenant routes gate read with `tenant::identity_providers` `read` and writes/probes with `manage`, and authenticate the caller first (`_require_authenticated`) so an unauthenticated call is a clean 401 | `backend/app/api/v1/system_config.py` |
+| `_IDP_READ` / `_IDP_MANAGE` / `_require_authenticated` | constants / dependency | IdP route permission dependencies and the authentication-before-authorization dependency | `backend/app/api/v1/system_config.py` |
+| `list_identity_providers` | endpoint | Public login-page discovery probe — deliberately ungated via the method-aware GET bypass; response stays masked | `backend/app/api/v1/system_config.py` |
+| `test_oidc_connection` / `initiate_test_login` | endpoints | Probe initiators (they persist nothing but make outbound requests to a caller-supplied issuer) — require `manage`; the test-login callback and its status poll stay browser-reached | `backend/app/api/v1/system_config.py` |
 | `AuthRouter` | router | Super admin login + refresh endpoints | `backend/app/api/v1/system_config.py` |
-| `SetupRouter` (modified) | router | Setup wizard endpoints (modified: writes to DB instead of YAML) | `backend/app/api/v1/setup.py` |
-| `IdentityBootstrapService` (refactored) | service | Setup wizard backend (refactored to use `OIDCConfigService` and new model fields) | `backend/app/services/identity/bootstrap_service.py` |
+| `SetupRouter` | router | Setup endpoints for identity provisioning and first-admin seeding (`/api/v1/setup/*`); provider config is written to the database | `backend/app/api/v1/setup.py` |
+| `IdentityBootstrapService` | service | Provisioning backend built on `OIDCConfigService` and the provider config models | `backend/app/services/identity/bootstrap_service.py` |
 
 ### OIDC Configuration & Auth Pipeline — Schemas
 

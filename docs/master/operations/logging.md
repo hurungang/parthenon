@@ -10,7 +10,7 @@ Every Parthenon service emits structured JSON log lines carrying the same correl
 |------------|--------|
 | [logging-platform.md](logging-platform.md) | One row per component; startup validation events; configuration-source resolution; setup tool output; telemetry subsystem |
 | [logging-agents.md](logging-agents.md) | Agent Runtime session, permission, and identity events; guardrail events, canonical reason taxonomy, required fields |
-| [logging-security.md](logging-security.md) | Multi-tenancy events; super admin and OIDC identity; security guardrails; certificate lifecycle; secret protection and key custody; internal API boundary |
+| [logging-security.md](logging-security.md) | Multi-tenancy events; super admin and OIDC identity; platform email and account-lifecycle events and redaction; security guardrails; certificate lifecycle; secret protection and key custody; internal API boundary |
 | [logging-integrations.md](logging-integrations.md) | MCP demo app; API-key auth and management; third-party client integration and its usage audit table |
 | [logging-control-center-assistant.md](logging-control-center-assistant.md) | `cc____` management tools and permissions; MCP OAuth plane; `cc` entity guards; assistant seed; meta-tool dispatch; catalog anomalies |
 | [logging-conversation-turns.md](logging-conversation-turns.md) | Conversation turn lifecycle; interventions (confirmation/HITL); conversation activity and resumable-turn events with grep hints |
@@ -140,6 +140,10 @@ Management-tool, MCP OAuth, `cc` entity, assistant seed, meta-tool, catalog, and
 ### Conversation Activity and Resumable Turn Events
 
 Activity upsert/hydration/touch, checkpoint, claim, resume dispatch, and terminal-resolution events with grep hints → [logging-conversation-turns.md](logging-conversation-turns.md).
+
+### Platform Email and Account Lifecycle Events
+
+`platform_email.*` integration/test/dispatch/verification events, registration-availability and unverified sign-in refusals, `password.reset.*` / `password.change.*` lifecycle events, and the never-log list (credential, body, link query string, token, digest) → [logging-security.md](logging-security.md) (Platform Account Lifecycle Log Events) and [logging-platform.md](logging-platform.md) (Platform Email Log Events). Control Center only; no such events exist in AR or CH logs.
 
 ### Secret Protection and Key Custody Events
 

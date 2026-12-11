@@ -213,6 +213,18 @@ SECRET_LOCATIONS: tuple[SecretLocation, ...] = (
         protection=SecretProtectionClass.envelope,
         aad_location_key="channel_properties.encrypted_value",
     ),
+    # Platform-scoped family: no tenant and no tenant parent. The integration
+    # property value is bound to (platform scope, table, column, record id) and
+    # decrypted only by Control Center at send time.
+    SecretLocation(
+        name="platform_email_integration_property_value",
+        table="platform_email_integration_properties",
+        column="encrypted_value",
+        model="PlatformEmailIntegrationProperty",
+        scope_owner=SecretScopeOwner.platform,
+        protection=SecretProtectionClass.envelope,
+        aad_location_key="platform_email_integration_properties.encrypted_value",
+    ),
     # ------------------------------------------------------------------
     # One-way hashed credentials (asserted, never reversibly protected)
     # ------------------------------------------------------------------
