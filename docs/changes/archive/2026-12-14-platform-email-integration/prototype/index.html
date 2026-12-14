@@ -892,10 +892,11 @@ function renderPlatform() {
     '<p>One platform-wide sender for account lifecycle mail — verification, password reset and password-changed notices. Not a tenant notification channel.</p>'
     + stateBody
     + '<p>Platform email is independent of the tenancy switch — it works the same whether multi-tenancy is on or off, and it is never a tenant notification channel.</p>';
+  window.__peHelpHTML = helpHTML;   /* inline handlers only see globals */
 
   var head = '<div class="card-hd">' +
     '<div class="hd-main"><div class="hd-ic">' + IC_MAIL + '</div><div>' +
-    '<h3 style="display:flex;align-items:center;gap:6px">Email integration <button class="help-q" aria-label="Help" onclick="event.stopPropagation();helpPop(this,\'How platform email works\',helpHTML)">?</button></h3>' +
+    '<h3 style="display:flex;align-items:center;gap:6px">Email integration <button class="help-q" aria-label="Help" onclick="event.stopPropagation();helpPop(this,\'How platform email works\',window.__peHelpHTML)">?</button></h3>' +
     '<p class="card-sub">One platform-wide sender for account lifecycle mail — verification, password reset and password-changed notices. Not a tenant notification channel.</p>' +
     '</div></div>' +
     '<span class="chip ' + meta.cls + '"><span class="dot"></span>' + meta.label + '</span>' +

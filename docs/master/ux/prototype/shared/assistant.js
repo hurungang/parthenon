@@ -337,13 +337,13 @@ var ASST_RESUME_TURNS = [
 
 /* ── open / close ── */
 function asstModelConfigured(){
-  var sel=asstEl('cfg-assistant-model');
-  if(sel) return !!sel.value;
-  /* Pages without the System Config select (chat, agents, …) read the mocked
-     workspace state: `data-assistant-model="none"` = no assistant model
-     configured, so the launcher routes to System Config instead of opening. */
+  /* The mocked workspace flag wins: pages without the System Config select
+     (chat, agents, …) read it, and the System Config empty-catalogue state sets
+     it even though the select still exists in the DOM. */
   var flag=document.body.getAttribute('data-assistant-model');
   if(flag==='none') return false;
+  var sel=asstEl('cfg-assistant-model');
+  if(sel) return !!sel.value;
   return true;
 }
 function asstSyncModelHint(){
@@ -369,7 +369,7 @@ function asstRouteToModelConfig(){
   showView('system-config');
   var section=asstEl('cfg-assistant-section');
   if(section){
-    section.scrollIntoView({block:'center'});
+    if(section.scrollIntoView) section.scrollIntoView({block:'center'});
     section.style.boxShadow='0 0 0 3px var(--primary-light)';
     setTimeout(function(){ section.style.boxShadow=''; },1800);
   }
@@ -428,7 +428,7 @@ function asstGoConfigure(){
   var sel=asstEl('cfg-assistant-model');
   if(sel){ sel.focus(); sel.style.boxShadow='0 0 0 3px var(--primary-light)'; setTimeout(function(){ sel.style.boxShadow=''; },1800); }
   var section=asstEl('cfg-assistant-section');
-  if(section && !sel) section.scrollIntoView({block:'center'});
+  if(section && !sel && section.scrollIntoView) section.scrollIntoView({block:'center'});
   asstToast('Select an assistant model for this workspace.');
 }
 

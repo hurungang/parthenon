@@ -51,6 +51,10 @@ limit.
   by sidebar area rather than moving a view back into the hub.
 - **Styling.** Reuse the design tokens and existing component classes in `shared/styles.css` rather
   than introducing new ones. Page-specific CSS stays a small inline block in that page only.
+- **Configuration clarity.** Configuration surfaces show status, the primary selector/toggle and the
+  primary action inline; the long explanation sits behind the shared `?` control — `class="help-q"`
+  plus `protoHelp(this, title, html)` from `shared/app.js`, which renders `styles.css`'s `.help-pop`.
+  Blocking warnings (something the user must fix) stay inline and are never hidden behind `?`.
 - **Copy.** Keep user-facing text identical to the strings shipped in the product (i18n values), so
   the prototype stays an accurate reference.
 
