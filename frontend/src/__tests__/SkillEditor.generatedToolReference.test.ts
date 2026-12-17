@@ -17,21 +17,21 @@ describe('SkillEditor generated tool reference extraction', () => {
       'Be concise.',
       '',
       '## Tools',
-      '### `system____save_result`',
+      '### `utility____save_result`',
       'Save final output.',
-      '### `system____send_notification`',
+      '### `utility____send_notification`',
       'Send notifications.',
     ].join('\n')
 
     const section = extractGeneratedToolSection(payload)
 
-    expect(section).toContain('system____save_result')
-    expect(section).toContain('system____send_notification')
+    expect(section).toContain('utility____save_result')
+    expect(section).toContain('utility____send_notification')
     expect(section).not.toContain('docs____search')
   })
 
   it('returns full payload when tools section starts at file beginning', () => {
-    const payload = '## Tools\n### `system____save_result`\nSave final output.'
+    const payload = '## Tools\n### `utility____save_result`\nSave final output.'
     expect(extractGeneratedToolSection(payload)).toBe(payload)
   })
 
@@ -44,7 +44,7 @@ describe('SkillEditor generated tool reference extraction', () => {
     const tools = [
       {
         id: 'system-send',
-        name: 'system____send_notification',
+        name: 'utility____send_notification',
         description: 'Send a notification to specified channels',
         input_schema: {
           type: 'object',
@@ -71,7 +71,7 @@ describe('SkillEditor generated tool reference extraction', () => {
     const section = buildGeneratedToolSectionFromSelection(selectedToolIds, tools)
 
     expect(section).toContain('## Tools')
-    expect(section).toContain('system____send_notification')
+    expect(section).toContain('utility____send_notification')
     expect(section).toContain('recipient_group_id')
     expect(section).toContain('docs____search')
     expect(section).toContain('query')

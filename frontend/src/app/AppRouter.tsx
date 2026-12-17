@@ -5,6 +5,9 @@ import { LoginPage } from '../pages/auth/LoginPage'
 import { SignUpPage } from '../pages/auth/SignUpPage'
 import { OidcCallback } from '../pages/auth/OidcCallback'
 import { McpHubPage } from '../pages/mcp/McpHubPage'
+import { ApiIntegrationsListPage } from '../pages/api-integrations/ApiIntegrationsListPage'
+import { ApiIntegrationWizard } from '../pages/api-integrations/ApiIntegrationWizard'
+import { ApiSpecUpgradePage } from '../pages/api-integrations/ApiSpecUpgradePage'
 import { SkillListPage } from '../pages/skills/SkillListPage'
 import { SopListPage } from '../pages/skills/SopListPage'
 import { AgentManagementPage } from '../pages/agents/AgentManagementPage'
@@ -103,6 +106,16 @@ export function AppRouter() {
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/mcp" element={<McpHubPage />} />
+          <Route path="/api-integrations" element={<ApiIntegrationsListPage />} />
+          <Route path="/api-integrations/new" element={<ApiIntegrationWizard mode="create" />} />
+          <Route
+            path="/api-integrations/:integrationId/edit"
+            element={<ApiIntegrationWizard mode="edit" />}
+          />
+          <Route
+            path="/api-integrations/:integrationId/upgrade"
+            element={<ApiSpecUpgradePage />}
+          />
           <Route path="/skills" element={<SkillListPage />} />
           <Route path="/sops" element={<SopListPage />} />
           <Route path="/agents" element={<AgentManagementPage />} />

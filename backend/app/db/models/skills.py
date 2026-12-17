@@ -21,6 +21,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+from app.db.models.mcp_hub import BuiltinKind
 
 
 class Skill(Base):
@@ -50,6 +51,12 @@ class Skill(Base):
     instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: Built-in classification. NULL = user-defined; ``system`` = open built-in
+    #: (Utility/Decision); ``control_center`` = restricted (cc management).
+    builtin_kind: Mapped[BuiltinKind | None] = mapped_column(
+        Enum(BuiltinKind, name="builtin_kind_enum"),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -136,6 +143,14 @@ class Sop(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    #: System-seeded / not user-editable SOPs (e.g. the cc routing SOP).
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: Built-in classification. NULL = user-defined; ``system`` = open built-in;
+    #: ``control_center`` = restricted (cc management).
+    builtin_kind: Mapped[BuiltinKind | None] = mapped_column(
+        Enum(BuiltinKind, name="builtin_kind_enum"),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

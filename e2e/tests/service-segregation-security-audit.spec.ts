@@ -13,7 +13,7 @@ test.describe('Real Backend Integration - Service Segregation Deny Paths', () =>
     const response = await request.post(`${API}/internal/authorize/tool-call`, {
       data: {
         certificate_serial_number: 'e2e-missing-cert-probe',
-        tool_name: 'system____save_result',
+        tool_name: 'utility____save_result',
       },
     })
 

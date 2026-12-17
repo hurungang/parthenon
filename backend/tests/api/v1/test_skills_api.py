@@ -499,7 +499,7 @@ async def test_get_skill_system_tool_reference_uses_canonical_schema_when_db_sch
     skill_id = uuid.uuid4()
     binding = _make_binding_with_tool(
         tool_id=SYSTEM_TOOL_SEND_NOTIFICATION_ID,
-        name="system____send_notification",
+        name="utility____send_notification",
         description="DB description that may be incomplete",
         input_schema=None,
     )
@@ -517,7 +517,7 @@ async def test_get_skill_system_tool_reference_uses_canonical_schema_when_db_sch
     assert resp.status_code == 200
     body = resp.json()
     iwt = body["instructions_with_tools"]
-    assert "system____send_notification" in iwt
+    assert "utility____send_notification" in iwt
     assert "Input Schema" in iwt
     assert "group_slug" in iwt
     assert "channel" in iwt

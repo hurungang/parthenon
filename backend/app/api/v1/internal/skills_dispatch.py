@@ -240,6 +240,7 @@ async def _resolve_skill_for_agent(
 
     from app.db.models.agents import (
         AgentRoleSkill,
+        AgentRoleSOP,
         AgentType,
         AgentTypeSkillBinding,
         AgentTypeSopBinding,
@@ -290,13 +291,20 @@ async def _resolve_skill_for_agent(
         if granted is not None:
             return {"kind": "db", "skill": skill_row, "role_id": agent_type.role_id}
 
-    # Referenced by a bound SOP's skill_invocation step?
-    sop_rows = await db.execute(
+    # Referenced by a bound SOP's skill_invocation step?  Bound SOPs come
+    # from the agent type's DIRECT bindings AND its role's grants (the
+    # role→SOP→skill path is how SOP-composed roles expose skills).
+    sop_id_rows = await db.execute(
         select(AgentTypeSopBinding.sop_id).where(
             AgentTypeSopBinding.agent_type_id == agent_type.id
         )
     )
-    sop_ids = [row[0] for row in sop_rows.fetchall()]
+    sop_ids = [row[0] for row in sop_id_rows.fetchall()]
+    if agent_type.role_id:
+        role_sop_rows = await db.execute(
+            select(AgentRoleSOP.sop_id).where(AgentRoleSOP.role_id == agent_type.role_id)
+        )
+        sop_ids.extend(row[0] for row in role_sop_rows.fetchall())
     if sop_ids:
         step = (
             await db.execute(

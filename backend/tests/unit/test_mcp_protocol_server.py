@@ -72,7 +72,7 @@ async def test_method_not_found(server: McpProtocolServer) -> None:
 
 
 async def test_tools_call_missing_name(server: McpProtocolServer) -> None:
-    session = McpSession(session_id="session-1", permissions=["system____save_data"])
+    session = McpSession(session_id="session-1", permissions=["utility____save_data"])
     result = await server.handle(
         None, {"id": 6, "method": "tools/call", "params": {}}, session
     )
@@ -83,7 +83,7 @@ async def test_tools_call_missing_name(server: McpProtocolServer) -> None:
 async def test_tools_list_returns_catalog(server: McpProtocolServer) -> None:
     session = McpSession(
         session_id="session-1",
-        permissions=["system____save_data"],
+        permissions=["utility____save_data"],
         skills=[],
     )
     result = await server.handle(
@@ -91,4 +91,4 @@ async def test_tools_list_returns_catalog(server: McpProtocolServer) -> None:
     )
     names = [t["name"] for t in result["result"]["tools"]]
     assert "load_skills" in names
-    assert "system____save_data" in names
+    assert "utility____save_data" in names

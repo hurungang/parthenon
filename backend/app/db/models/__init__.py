@@ -3,7 +3,24 @@ from app.db.models.identity import Identity, Permission, Role, RolePermission  #
 from app.db.models.identity_provider_config import IdentityProviderConfig  # noqa: F401
 from app.db.models.identity_provider_config_audit import IdentityProviderConfigAudit  # noqa: F401
 from app.db.models.identity_provider_setup_state import IdentityProviderSetupState  # noqa: F401
-from app.db.models.mcp_hub import McpServer, McpSession, McpTool, ToolPermission  # noqa: F401
+from app.db.models.mcp_hub import (  # noqa: F401
+    McpServer,
+    McpServerKind,
+    McpServerStatus,
+    McpSession,
+    McpTool,
+    ToolPermission,
+)
+from app.db.models.api_integration import (  # noqa: F401
+    ApiIntegrationProfile,
+    ApiIntegrationVersion,
+    ApiOperation,
+    ApiOperationSyncStatus,
+    ApiSpecParseStatus,
+    ApiSpecSourceFormat,
+    ApiVersionStatus,
+    HttpMethod,
+)
 from app.db.models.skills import Skill, SkillToolBinding, Sop, SopStep  # noqa: F401
 from app.db.models.agents import (  # noqa: F401
     AgentIdentity,

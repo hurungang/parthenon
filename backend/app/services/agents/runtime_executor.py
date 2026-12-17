@@ -515,17 +515,15 @@ def _canonicalize_tool_name_for_log(
         return tool_name
 
     if tool_name in SystemToolRegistry.get_names():
-        return build_tool_name("system", tool_name)
+        canonical = SystemToolRegistry.canonicalize_name(tool_name)
+        if canonical is not None:
+            return canonical
 
+    # OpenAI-sanitised OLD namespace form (system__tool) maps to utility.
     if tool_name.startswith("system__"):
         bare = tool_name[len("system__"):]
         if bare:
-            return build_tool_name("system", bare)
-
-    if tool_name.startswith("system_"):
-        bare = tool_name[len("system_"):]
-        if bare:
-            return build_tool_name("system", bare)
+            return build_tool_name("utility", bare)
 
     # OpenAI-sanitized canonical names are represented as ``server__tool``.
     if "__" in tool_name and "____" not in tool_name:
@@ -1801,7 +1799,7 @@ class AgentRuntimeExecutor:
                 continue
             try:
                 server_slug, bare_tool = parse_tool_name(t)
-                if server_slug == "system":
+                if server_slug in ("system", "utility"):
                     continue
                 if server_slug == "decision":
                     decision_tool_names.append(bare_tool)
@@ -2607,7 +2605,7 @@ class AgentRuntimeExecutor:
                 "allowed_tools": allowed_tool_names,
                 "tool_definitions": sorted(tool_def_names),
                 "tool_routes": route_summary,
-                "has_send_notification_tool": build_tool_name("system", "send_notification") in tool_def_names,
+                "has_send_notification_tool": build_tool_name("utility", "send_notification") in tool_def_names,
                 "model_id": context.get("model_id"),
                 "sops": [s.get("name") for s in (context.get("sops") or []) if isinstance(s, dict)],
                 "skills": [s.get("name") for s in (context.get("skills") or []) if isinstance(s, dict)],
@@ -3491,7 +3489,7 @@ class AgentRuntimeExecutor:
             sorted([t for t in conv_tool_names if _tool_route_type(t) == "system"]),
             sorted([t for t in conv_tool_names if _tool_route_type(t) == "agent"]),
             sorted([t for t in conv_tool_names if _tool_route_type(t) == "mcp"]),
-            build_tool_name("system", "send_notification") in conv_tool_names,
+            build_tool_name("utility", "send_notification") in conv_tool_names,
         )
         logger.info(
             "Conversation prompt captured: session=%s system_instruction_length=%d user_prompt_length=%d",

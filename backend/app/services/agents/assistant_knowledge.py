@@ -237,7 +237,7 @@ _KNOWLEDGE_ENTRIES: tuple[dict[str, Any], ...] = (
             "ever removed, unknown tool → 404 with no partial write). "
             "cc____ tools are Control Center management capabilities — "
             "grant them to roles deliberately via the Control Center MCP "
-            "entity, distinct from general system____ tools (save_data, "
+            "entity, distinct from general utility____ tools (save_data, "
             "get_data, human_intervene, script tools, etc.). "
             "ZERO-BINDING GUARD (FIX-20261101-223511): create_skill / "
             "update_skill return a 'warnings' entry when the skill has NO "
@@ -1267,7 +1267,7 @@ _KNOWLEDGE_ENTRIES: tuple[dict[str, Any], ...] = (
             "TENANT IDENTITY PROVIDER (reference fact): each tenant uses ONLY "
             "its own identity provider — one configuration per (tenant, "
             "scope) slot, where scope is 'user' (the sign-in provider) or "
-            "'agent' (the agent realm). A configuration carries the provider "
+            "‘agent’ (the agent realm). A configuration carries the provider "
             "type (oidc_generic, keycloak, azure_entraid), a display name, "
             "the issuer URL, the confidential client id, an optional PUBLIC "
             "client id (required for the user scope — the browser performs "
@@ -1285,6 +1285,126 @@ _KNOWLEDGE_ENTRIES: tuple[dict[str, Any], ...] = (
             "addressable — another tenant's provider behaves exactly like a "
             "missing one, and root/platform provider administration is out of "
             "reach."
+        ),
+    },
+    {
+        "id": "api-integrations",
+        "topic": (
+            "REFERENCE FACT — API integrations: OpenAPI operations exposed as "
+            "shared tools"
+        ),
+        "keywords": [
+            "api integration", "api integrations", "openapi", "rest api",
+            "api tool", "api tools", "operation catalogue", "operation catalog",
+            "expose operation", "curated description", "api session", "api key",
+            "bearer token", "basic auth", "openapi 3", "swagger", "api slug",
+            "api_integration", "api_session", "postman",
+        ],
+        "rule_text": (
+            "API INTEGRATIONS (reference fact): an API integration turns an "
+            "OpenAPI 3.x JSON/YAML specification into ordinary shared tools "
+            "named `<slug>____<operation>` (same registry, permissions, skill "
+            "bindings and lazy loading as MCP tools). Only OpenAPI 3.x is "
+            "accepted (Swagger 2.0 and malformed specs are rejected with "
+            "structured errors and create NO version). Slugs are unique per "
+            "tenant across MCP servers AND API integrations and must not be "
+            "system, decision, cc or start with system-, decision- or cc-. "
+            "Creating the integration (`create_api_integration`) saves basic "
+            "info; an initial `spec_content` or `spec_source_url` import "
+            "creates draft VERSION 1 with the FULL operation catalogue "
+            "persisted (exposed and unexposed; all unexposed by default); the "
+            "resolved source URL is saved on the version and inherited on "
+            "later upgrades. Relative OpenAPI server URLs (e.g. servers[0].url "
+            "= '/api') are resolved against the source URL when imported from a "
+            "URL, so hosted specs with relative servers import cleanly. Slug is "
+            "editable only before any specification "
+            "or projected tools exist. `get_api_integration` accepts "
+            "`test_operation` to try an operation (draft/active/historical) "
+            "against the configured session and returns result/error in "
+            "`test_result`. Curation edits — "
+            "`operation_curation` exposure toggles and curated descriptions — "
+            "update the version IN PLACE and never create a version: on the "
+            "active version the stable tool row appears/disappears "
+            "immediately while grants and skill bindings are preserved; on a "
+            "draft/inactive version the catalogue changes only. Effective "
+            "description = curated_description when non-empty else the API "
+            "description. A tool's stable identity derives from operationId "
+            "else method + path, so renaming operationId or changing "
+            "method/path without operationId creates a different tool row. "
+            "API sessions are children of ONE integration and shared across "
+            "all versions: allowed auth types are API key, bearer token, "
+            "basic auth and none (oauth2 and passthrough are MCP-only and "
+            "rejected); session names are unique per integration; a sole "
+            "session is automatically the default; non-credential credential_config "
+            "supports presets — Bearer ({in:'header', name:'Authorization', "
+            "as_bearer:true}), X-API-Key ({in:'header', name:'X-API-Key'}), "
+            "query ({in:'query', name:'key'}) or Advanced ({in:'header', "
+            "name:'<header>', value_template:'Token <key-placeholder>'}; the "
+            "value_template MUST interpolate the provider's key placeholder); "
+            "credential values are "
+            "UI-only and never accepted or echoed — results report a configured "
+            "indicator only, and omitting a credential on update preserves the "
+            "stored value. Activation requires at least one exposed operation "
+            "with a non-empty effective description and at least one active "
+            "usable session (credentials configured or auth_type none). "
+            "Deletion is not exposed through the assistant."
+        ),
+    },
+    {
+        "id": "api-integration-versions",
+        "topic": (
+            "REFERENCE FACT — API integration versions, upgrade save, "
+            "activation and rollback"
+        ),
+        "keywords": [
+            "api version", "api integration version", "upgrade api",
+            "upgrade specification", "candidate spec", "compare api",
+            "changed operations", "no changes", "activate version",
+            "rollback api", "rollback version", "discard version",
+            "version activation", "api upgrade", "re-import", "openapi upgrade",
+            "activate_api_version",
+        ],
+        "rule_text": (
+            "API INTEGRATION VERSIONS (reference fact): an integration owns "
+            "ordered version snapshots; initial import is version 1; at most "
+            "one version is active (`active_version_id`). Saving an upgraded "
+            "specification (`candidate_spec_content` or "
+            "`candidate_spec_source_url`, update_api_integration; the URL is "
+            "saved on the new version and inherited later) "
+            "compares it with the active version by stable identity and "
+            "returns only ADDED / REMOVED / MODIFIED operations with fact "
+            "labels (path, method, parameters, request body, response schema, "
+            "summary, API description) — unchanged operations are excluded; "
+            "matching operations copy forward exposure and curated "
+            "descriptions, added operations default unexposed. A new DRAFT, "
+            "NON-ACTIVE version is created ONLY when something actually "
+            "changed (spec facts or candidate curation such as exposure / "
+            "description edits); with no changes the result says 'No changes' "
+            "and creates nothing; invalid specs and tenant-wide tool-name "
+            "collisions create nothing and leave the active version untouched. "
+            "Activation (`activate_version` by version id or version_number) "
+            "is the ONLY cutover: it validates prerequisites/collisions, "
+            "demotes the previous active version to inactive, promotes the "
+            "target with activator/timestamp traceability, projects its "
+            "selected operations and hides absent/unselected ones while "
+            "preserving tool rows, permission grants and skill bindings, and "
+            "updates the integration's displayed base URL to the active "
+            "version snapshot. Rollback is simply activating an older version. "
+            "Integration-level lifecycle flags `activate_integration` / "
+            "`deactivate_integration` mirror the UI buttons; `test_operation` "
+            "on get_api_integration tests one operation against the configured "
+            "session. Sessions and credentials are never versioned. Only the active "
+            "version and the latest draft are editable; other inactive "
+            "versions are view-only (edits return a conflict). `discard_version` "
+            "removes an unactivated draft version only — the active version "
+            "can never be discarded. No upgrade is applied automatically and "
+            "no version is activated without explicit confirmation: every "
+            "curation/save/activation write goes through the canonical "
+            "preview table and approval, the preview must enumerate the "
+            "operation changes, the new-version summary (or 'No changes') and "
+            "for activation the version, exposed counts and the preserved "
+            "bindings/sessions note; there is no accept-all or per-change "
+            "approval workflow, and retried confirmed writes are idempotent."
         ),
     },
 )

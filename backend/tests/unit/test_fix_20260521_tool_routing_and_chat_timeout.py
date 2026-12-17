@@ -149,7 +149,7 @@ async def test_delegate_conversation_turn_streams_status_events_to_callback() ->
 @pytest.mark.asyncio
 async def test_system_send_notification_missing_required_args_returns_error() -> None:
     body = tool_routing.ToolCallRequest(
-        tool_name="system____send_notification",
+        tool_name="utility____send_notification",
         tool_args={},
         session_id=str(uuid.uuid4()),
         agent_type_id=str(uuid.uuid4()),
@@ -167,7 +167,7 @@ async def test_system_send_notification_missing_required_args_returns_error() ->
 @pytest.mark.asyncio
 async def test_system_tool_control_center_400_is_not_masked_as_502() -> None:
     body = tool_routing.ToolCallRequest(
-        tool_name="system____send_notification",
+        tool_name="utility____send_notification",
         tool_args={"group_slug": "ops", "body": "hello"},
         session_id=str(uuid.uuid4()),
         agent_type_id=str(uuid.uuid4()),

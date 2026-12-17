@@ -24,8 +24,10 @@ export const RESOURCE_TYPE_MANIFEST = {
   "agent::scripts": { actions: ["read", "manage"] },
   "agent::clients": { actions: ["read", "manage"] },
   "integration::mcp_hub": { actions: ["create", "read", "update", "delete", "execute", "manage"] },
+  "integration::api_integration": { actions: ["read", "manage"] },
   "integration::notifications": { actions: ["read", "manage"] },
-  "integration::control_center": { actions: ["read", "manage"] },
+  "integration::control_center": { actions: ["read", "manage", "execute"] },
+  "integration::system_mcp": { actions: ["read", "execute"] },
   "system::observability": { actions: ["read"] },
   "system::permissions": { actions: ["create", "read", "update", "delete", "manage", "approve", "reject"] },
   "system::system_config": { actions: ["read", "manage"] },
@@ -76,8 +78,10 @@ export const MODULE_GROUPS: Record<string, ModuleGroup> = {
     label: "Integrations",
     submodules: [
       "integration::mcp_hub",
+      "integration::api_integration",
       "integration::notifications",
       "integration::control_center",
+      "integration::system_mcp",
     ],
   },
   system: {

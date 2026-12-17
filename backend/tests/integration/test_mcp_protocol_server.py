@@ -66,7 +66,7 @@ async def test_full_initialize_list_call_flow(bridge: ToolRegistryBridge) -> Non
     session = manager.create_session(
         agent_role_id="role-1",
         agent_identity_id="identity-1",
-        permissions=["system____save_data", "github____list_prs"],
+        permissions=["utility____save_data", "github____list_prs"],
         skills=[
             {
                 "name": "github-skill",
@@ -87,7 +87,7 @@ async def test_full_initialize_list_call_flow(bridge: ToolRegistryBridge) -> Non
     )
     names = [t["name"] for t in listed["result"]["tools"]]
     assert "load_skills" in names
-    assert "system____save_data" in names
+    assert "utility____save_data" in names
     assert "github____list_prs" in names
 
     # 4. tools/call load_skills — result wrapped in MCP text content.
@@ -106,7 +106,7 @@ async def test_full_initialize_list_call_flow(bridge: ToolRegistryBridge) -> Non
             "id": 4,
             "method": "tools/call",
             "params": {
-                "name": "system____save_data",
+                "name": "utility____save_data",
                 "arguments": {"data_name": "x", "data_value": {}},
             },
         },
@@ -133,7 +133,7 @@ async def test_full_initialize_list_call_flow(bridge: ToolRegistryBridge) -> Non
         {
             "id": 6,
             "method": "tools/call",
-            "params": {"name": "system____get_data", "arguments": {}},
+            "params": {"name": "utility____get_data", "arguments": {}},
         },
         session,
     )

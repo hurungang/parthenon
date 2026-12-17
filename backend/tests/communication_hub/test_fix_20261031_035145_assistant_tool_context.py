@@ -32,9 +32,9 @@ from app.db.models.skills import Skill, SkillToolBinding
 from app.db.models.tenant import Tenant
 from app.services.agents.assistant_seeder import (
     ASSISTANT_AGENT_TYPE_NAME,
-    MANAGEMENT_SKILL_NAME,
     AssistantSeeder,
 )
+from app.services.agents.cc_module_taxonomy import CC_MODULE_TOOLS
 from app.services.agents.system_tool_registry import SystemToolRegistry
 
 
@@ -179,12 +179,12 @@ async def test_t1_assistant_context_includes_management_tool_definitions(
     management_names = SystemToolRegistry.get_management_tool_names()
 
     # allowed_tools carries the meta tools with category-aware canonical
-    # names: cc____ for the 4 management meta tools, system____ for
+    # names: cc____ for the 4 management meta tools, utility____ for
     # human_intervene (FIX-20261101-000319).
     for meta in meta_names:
         canonical = f"cc____{meta}"
         if SystemToolRegistry.get(meta).category == "general":
-            canonical = f"system____{meta}"
+            canonical = f"utility____{meta}"
         assert canonical in context.allowed_tools, (
             f"assistant agent_context.allowed_tools missing {canonical}; "
             f"got {context.allowed_tools}"
@@ -199,7 +199,7 @@ async def test_t1_assistant_context_includes_management_tool_definitions(
     ]
 
     def canonical_def(meta: str) -> str:
-        prefix = "cc" if SystemToolRegistry.get(meta).category == "management" else "system"
+        prefix = "cc" if SystemToolRegistry.get(meta).category == "management" else "utility"
         return f"{prefix}____{meta}".replace("____", "__")
 
     expected_defs = {canonical_def(m) for m in meta_names}
@@ -209,9 +209,9 @@ async def test_t1_assistant_context_includes_management_tool_definitions(
     # BARE — name only, no schema (verified below), so no schema leaks.
     from app.services.agents.builtin_skills import get_inherent_tool_names_for
 
-    expected_defs |= {"system__load_skill", "system__use_skill_tool"}
+    expected_defs |= {"utility__load_skill", "utility__use_skill_tool"}
     expected_defs |= {
-        f"system__{bare}" for bare in get_inherent_tool_names_for(False)
+        f"utility__{bare}" for bare in get_inherent_tool_names_for(False)
     }
     assert set(def_names) == expected_defs, (
         f"tool_definitions must contain exactly the meta tools plus the "
@@ -220,7 +220,7 @@ async def test_t1_assistant_context_includes_management_tool_definitions(
     )
     # Progressive disclosure contract: no execution schema leaks into context.
     def bare_of(name: str) -> str:
-        for prefix in ("cc__", "system__"):
+        for prefix in ("cc__", "utility__", "system__"):
             if name.startswith(prefix):
                 return name[len(prefix):]
         return name
@@ -287,28 +287,25 @@ async def test_t2_seeder_self_seeds_per_tenant_management_bindings(
         SystemToolRegistry.get_meta_tool_names()
     )
 
-    # The tenant's management skill has the bindings.
-    skill = (
-        await isolated_db.execute(
-            select(Skill).where(
-                Skill.name == MANAGEMENT_SKILL_NAME,
-                Skill.tenant_id == tenant.id,
-            )
-        )
-    ).scalar_one()
+    # The tenant's module skills have the bindings (split across modules).
     bindings = (
         await isolated_db.execute(
-            select(SkillToolBinding).where(SkillToolBinding.skill_id == skill.id)
+            select(SkillToolBinding)
+            .join(Skill, Skill.id == SkillToolBinding.skill_id)
+            .where(
+                Skill.tenant_id == tenant.id,
+                Skill.name.in_(CC_MODULE_TOOLS.keys()),
+            )
         )
     ).scalars().all()
-    assert bindings, "management skill must have tool bindings after seeding"
+    assert bindings, "module skills must have tool bindings after seeding"
 
     bound_ids = {b.tool_id for b in bindings}
     assert bound_ids >= {t.id for t in tools}, (
-        "every management McpTool row must be bound to the skill"
+        "every management McpTool row must be bound to a module skill"
     )
 
-    # Sampled tool: create_skill is bound.
+    # Sampled tool: create_skill is bound (to the cc-skill module skill).
     create_skill = next(t for t in tools if t.original_name == "create_skill")
     assert create_skill.id in bound_ids
 
@@ -335,20 +332,16 @@ async def test_t2_seeding_is_idempotent_across_restarts(isolated_db) -> None:
     ).scalars().all()
     assert len(tools) == len(SystemToolRegistry.get_management_tool_names())
 
-    skill = (
-        await isolated_db.execute(
-            select(Skill).where(
-                Skill.name == MANAGEMENT_SKILL_NAME,
-                Skill.tenant_id == tenant.id,
-            )
-        )
-    ).scalar_one()
     bindings = (
         await isolated_db.execute(
-            select(SkillToolBinding).where(SkillToolBinding.skill_id == skill.id)
+            select(SkillToolBinding)
+            .join(Skill, Skill.id == SkillToolBinding.skill_id)
+            .where(
+                Skill.tenant_id == tenant.id,
+                Skill.name.in_(CC_MODULE_TOOLS.keys()),
+            )
         )
     ).scalars().all()
-    assert len(bindings) == (
-        len(SystemToolRegistry.get_management_tool_names())
-        + len(SystemToolRegistry.get_meta_tool_names())
+    assert len(bindings) == len(
+        SystemToolRegistry.get_management_tool_names()
     )

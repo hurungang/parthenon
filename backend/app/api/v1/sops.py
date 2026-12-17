@@ -2,7 +2,7 @@
 import uuid
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select, delete
 from sqlalchemy.orm import selectinload
 
@@ -49,6 +49,7 @@ async def _require_workflow_model_id(db: DbSession) -> str:
 @SopRouter.get("", response_model=list[SopRead])
 async def list_sops(
     db: DbSession,
+    request: Request,
     _: dict = Depends(require_permission(RT_AGENT_SOPS, "read")),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -61,7 +62,13 @@ async def list_sops(
         .offset(offset)
         .limit(limit)
     )
-    return list(result.scalars().all())
+    sops = list(result.scalars().all())
+    # Built-in components are invisible by default (cc-assistant-sop-role-
+    # permission): the cc routing SOP needs control_center read to show.
+    from app.api.deps import filter_builtin_rows, visible_builtin_kinds
+
+    kinds = await visible_builtin_kinds(request, db)
+    return filter_builtin_rows(sops, kinds)
 
 
 @SopRouter.post("", response_model=SopRead, status_code=status.HTTP_201_CREATED)

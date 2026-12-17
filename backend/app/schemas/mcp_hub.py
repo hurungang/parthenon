@@ -9,9 +9,38 @@ from typing import Annotated
 from app.db.models.mcp_hub import (
     SYSTEM_MANAGED_SERVER_SLUGS,
     CredentialRequirement,
+    McpServerKind,
     McpServerStatus,
     McpSessionAuthType,
 )
+
+
+def _safe_enum(
+    value: Any, enum_cls: Any, default: Any
+) -> Any:
+    """Coerce a raw/enum/mock value to *enum_cls*, falling back to *default*."""
+    if isinstance(value, enum_cls):
+        return value
+    if hasattr(value, "value"):
+        value = value.value
+    if isinstance(value, str):
+        try:
+            return enum_cls(value)
+        except (ValueError, TypeError):
+            return default
+    return default
+
+
+def _safe_loaded_attr(obj: Any, attr: str) -> Any:
+    """Read a relationship only when loaded (never triggers async lazy I/O)."""
+    try:
+        from sqlalchemy import inspect as _sa_inspect
+
+        if attr in _sa_inspect(obj).unloaded:
+            return None
+    except Exception:  # noqa: BLE001 — plain/mocked objects
+        pass
+    return getattr(obj, attr, None)
 
 
 def _validate_server_base_url(value: str | None) -> str | None:
@@ -93,6 +122,9 @@ class McpServerRead(BaseModel):
     slug: str
     description: str | None
     base_url: str
+    #: Source kind discriminator (shared tool server registry). Existing MCP
+    #: rows default to ``mcp``; API integrations never surface on MCP routes.
+    kind: McpServerKind = McpServerKind.mcp
     #: Non-secret OAuth discovery parameters only — the confidential
     #: ``client_secret`` key is stripped even for not-yet-backfilled rows.
     oauth_config: dict[str, Any] | None
@@ -159,6 +191,9 @@ class McpServerRead(BaseModel):
             slug=server.slug,
             description=server.description,
             base_url=server.base_url,
+            kind=_safe_enum(
+                getattr(server, "kind", None), McpServerKind, McpServerKind.mcp
+            ),
             oauth_config=config or None,
             status=server.status,
             last_synced_at=server.last_synced_at,
@@ -323,6 +358,13 @@ class McpToolRead(BaseModel):
     server_id: uuid.UUID
     server_slug: str | None = None
     server_name: str | None = None
+    #: Owner metadata derived from the owning shared tool server.
+    server_kind: McpServerKind = McpServerKind.mcp
+    server_status: McpServerStatus | None = None
+    #: Operation/tool availability applicable to the active version:
+    #: ``available`` or ``unavailable``.
+    availability: str = "available"
+    is_available: bool = True
     name: str
     original_name: str
     description: str | None
@@ -334,6 +376,26 @@ class McpToolRead(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @field_validator("server_kind", mode="before")
+    @classmethod
+    def _coerce_server_kind(cls, value: Any) -> Any:
+        return _safe_enum(value, McpServerKind, McpServerKind.mcp)
+
+    @field_validator("server_status", mode="before")
+    @classmethod
+    def _coerce_server_status(cls, value: Any) -> Any:
+        return _safe_enum(value, McpServerStatus, None)
+
+    @field_validator("availability", mode="before")
+    @classmethod
+    def _coerce_availability(cls, value: Any) -> Any:
+        return value if isinstance(value, str) else "available"
+
+    @field_validator("is_available", mode="before")
+    @classmethod
+    def _coerce_is_available(cls, value: Any) -> Any:
+        return value if isinstance(value, bool) else True
+
     @classmethod
     def __get_validators__(cls):  # noqa: D105
         yield cls.model_validate
@@ -341,9 +403,37 @@ class McpToolRead(BaseModel):
     @classmethod
     def from_orm_with_server(cls, tool: Any) -> "McpToolRead":
         obj = cls.model_validate(tool)
-        if hasattr(tool, "server") and tool.server is not None:
-            obj.server_slug = tool.server.slug
-            obj.server_name = tool.server.name
+        server = _safe_loaded_attr(tool, "server")
+        if server is not None:
+            obj.server_slug = getattr(server, "slug", None)
+            obj.server_name = getattr(server, "name", None)
+            kind = _safe_enum(
+                getattr(server, "kind", None),
+                McpServerKind,
+                McpServerKind.mcp,
+            )
+            status = _safe_enum(
+                getattr(server, "status", None), McpServerStatus, None
+            )
+            obj.server_kind = kind
+            obj.server_status = status
+            if kind == McpServerKind.api:
+                api_op = _safe_loaded_attr(tool, "api_operation")
+                op_selected = bool(getattr(api_op, "is_selected", False)) if api_op is not None else False
+                available = bool(
+                    getattr(tool, "is_active", False)
+                    and status == McpServerStatus.active
+                    and op_selected
+                )
+            else:
+                available = bool(getattr(tool, "is_active", False))
+            obj.availability = "available" if available else "unavailable"
+            obj.is_available = available
+        else:
+            obj.availability = (
+                "available" if bool(getattr(tool, "is_active", False)) else "unavailable"
+            )
+            obj.is_available = obj.availability == "available"
         return obj
 
 

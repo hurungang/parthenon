@@ -44,7 +44,8 @@ export interface Identity {
 
 // ── MCP Hub ────────────────────────────────────────────────────────────────────
 
-export type McpServerStatus = 'active' | 'inactive' | 'error'
+export type McpServerStatus = 'draft' | 'active' | 'inactive' | 'error'
+export type McpServerKind = 'mcp' | 'api'
 export type McpSessionAuthType = 'api_key' | 'bearer_token' | 'basic_auth' | 'oauth2' | 'none' | 'passthrough'
 /**
  * How an MCP session expects to be given credentials — a configuration-time
@@ -57,6 +58,8 @@ export interface McpServer {
   name: string
   slug: string
   description: string | null
+  /** Source kind of the shared tool server (mcp | api). */
+  kind?: McpServerKind
   base_url: string
   status: McpServerStatus
   last_synced_at: string | null
@@ -88,11 +91,18 @@ export interface McpSession {
   updated_at: string
 }
 
+export type ToolAvailability = 'available' | 'unavailable'
+
 export interface McpTool {
   id: string
   server_id: string
   server_slug?: string
   server_name?: string
+  /** Owner metadata for the shared tool registry (MCP server or API integration). */
+  server_kind?: McpServerKind
+  server_status?: McpServerStatus
+  availability?: ToolAvailability
+  is_available?: boolean
   name: string
   original_name: string
   description: string | null
@@ -1837,4 +1847,365 @@ export interface EquipmentSlotDefinition {
   hintKey: string
   /** Slots that hold multiple values (skills, SOPs). */
   multi: boolean
+}
+
+// ── API Integrations ────────────────────────────────────────────────────────────
+
+export type ApiIntegrationStatus = McpServerStatus
+export type ApiIntegrationKind = McpServerKind
+export type ApiVersionStatus = 'draft' | 'active' | 'inactive'
+export type ApiSpecSourceFormat = 'json' | 'yaml'
+export type ApiSpecParseStatus = 'valid' | 'valid_with_warnings' | 'invalid'
+export type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete' | 'head' | 'options'
+export type ApiOperationSyncStatus = 'pending' | 'active' | 'inactive'
+export type ApiSessionAuthType = 'api_key' | 'bearer_token' | 'basic_auth' | 'none'
+export type WizardStage = 'basic_info' | 'spec_import' | 'operations' | 'sessions' | 'review'
+
+export interface ApiChangeSummary {
+  added?: string[]
+  removed?: string[]
+  modified?: string[]
+  changed_operation_keys?: string[]
+  added_count?: number
+  removed_count?: number
+  modified_count?: number
+  unchanged_count?: number
+  total_changed?: number
+  counts?: {
+    added?: number
+    removed?: number
+    modified?: number
+    unchanged?: number
+  }
+  [key: string]: unknown
+}
+
+export interface ApiOperation {
+  id?: string
+  /** Stable identity (operationId when present else normalized method + path). */
+  operation_key: string
+  operation_id?: string | null
+  method: HttpMethod
+  path: string
+  summary?: string | null
+  /** Spec-provided description. */
+  api_description?: string | null
+  /** Administrator override (wins as the effective description when non-empty). */
+  curated_description?: string | null
+  /** Derived effective description when provided by the API. */
+  effective_description?: string | null
+  input_schema?: Record<string, unknown> | null
+  response_schema?: Record<string, unknown> | null
+  tool_name: string
+  is_selected: boolean
+  sync_status?: ApiOperationSyncStatus
+  availability?: string
+  is_available?: boolean
+  version_id?: string
+  editable?: boolean
+  skill_binding_count?: number
+  created_at?: string
+  updated_at?: string
+}
+
+export interface ApiIntegrationVersionSummary {
+  id: string
+  integration_id?: string
+  version_number: number
+  status: ApiVersionStatus
+  source_format?: ApiSpecSourceFormat
+  spec_title?: string | null
+  spec_version?: string | null
+  base_url?: string | null
+  source_url?: string | null
+  parse_status?: ApiSpecParseStatus
+  parse_errors?: Array<string | Record<string, unknown>>
+  warnings?: Array<string | Record<string, unknown>>
+  content_hash?: string | null
+  base_version_id?: string | null
+  change_summary?: ApiChangeSummary | null
+  created_by_id?: string | null
+  created_by_name?: string | null
+  created_at?: string | null
+  activated_by_id?: string | null
+  activated_by_name?: string | null
+  activated_at?: string | null
+  operation_count?: number
+  total_operations?: number
+  catalogue_count?: number
+  exposed_count?: number
+  exposed_operations?: number
+  editable?: boolean
+  is_active?: boolean
+  operations?: ApiOperation[]
+}
+
+export interface ApiIntegrationVersion extends ApiIntegrationVersionSummary {
+  operations?: ApiOperation[]
+  source_document?: Record<string, unknown> | null
+  content_hash?: string
+}
+
+export interface ApiIntegrationVersionDetail extends ApiIntegrationVersion {
+  operations: ApiOperation[]
+  editable: boolean
+}
+
+export interface ApiIntegrationSummary {
+  id: string
+  name: string
+  slug: string
+  description?: string | null
+  kind?: ApiIntegrationKind
+  status: ApiIntegrationStatus
+  base_url?: string | null
+  active_version_id?: string | null
+  active_version_number?: number | null
+  active_version?: ApiIntegrationVersionSummary | null
+  latest_version?: ApiIntegrationVersionSummary | null
+  version_count?: number
+  catalogue_count?: number
+  operation_count?: number
+  total_operations?: number
+  exposed_count?: number
+  exposed_operation_count?: number
+  exposed_tool_count?: number
+  session_count?: number
+  wizard_stage?: WizardStage | string | null
+  created_at?: string
+  updated_at?: string
+  last_updated?: string
+  last_updated_at?: string | null
+}
+
+export interface ApiIntegrationDetail extends ApiIntegrationSummary {
+  versions?: ApiIntegrationVersionSummary[]
+  /** Backend detail name for the display version's catalogue. */
+  catalogue?: ApiOperation[]
+  catalogue_version_id?: string | null
+  operations?: ApiOperation[]
+  sessions?: ApiSession[]
+  editable_version?: ApiIntegrationVersionSummary | null
+}
+
+export interface ApiIntegrationCreatePayload {
+  name: string
+  slug: string
+  description?: string | null
+}
+
+export interface ApiIntegrationUpdatePayload {
+  name?: string
+  slug?: string
+  description?: string | null
+}
+
+export interface ApiSpecDocumentPayload {
+  content: string
+  format?: ApiSpecSourceFormat
+  source_url?: string
+}
+
+export interface ApiSpecFetchResult {
+  content: string
+  source_url: string
+  source_format: ApiSpecSourceFormat
+}
+
+export interface ApiInitialSpecImportResult {
+  integration_id?: string
+  version?: ApiIntegrationVersionSummary | null
+  created_version?: ApiIntegrationVersionSummary | null
+  catalogue?: ApiOperation[]
+  operations?: ApiOperation[]
+  warnings?: Array<string | Record<string, unknown>>
+  errors?: Array<string | Record<string, unknown>>
+  parse_status?: ApiSpecParseStatus
+  catalogue_count?: number
+  exposed_count?: number
+  spec_title?: string | null
+  spec_version?: string | null
+  base_url?: string | null
+}
+
+export interface ApiChangedOperation {
+  operation_key: string
+  change_type?: 'added' | 'removed' | 'modified'
+  operation_id?: string | null
+  method: HttpMethod
+  path: string
+  summary?: string | null
+  tool_name?: string | null
+  changed_facts?: string[]
+  changed_fields?: string[]
+  facts?: string[]
+  changes?: string[]
+  operation?: ApiOperation | null
+  current_operation?: ApiOperation | null
+}
+
+export interface ApiVersionCompareResult {
+  added?: ApiChangedOperation[]
+  removed?: ApiChangedOperation[]
+  modified?: ApiChangedOperation[]
+  changed_operations?: ApiChangedOperation[]
+  counts?: {
+    added?: number
+    removed?: number
+    modified?: number
+    unchanged?: number
+    changed?: number
+    total_candidate?: number
+    total_base?: number
+  }
+  candidate_operations?: ApiOperation[]
+  candidate_catalogue?: { operations?: ApiOperation[] } | ApiOperation[]
+  catalogue?: ApiOperation[]
+  candidate?: {
+    source_format?: ApiSpecSourceFormat
+    spec_title?: string | null
+    spec_version?: string | null
+    base_url?: string | null
+    content_hash?: string
+    parse_status?: ApiSpecParseStatus
+    warnings?: Array<string | Record<string, unknown>>
+    operations?: ApiOperation[]
+  }
+  candidate_spec?: Partial<ApiIntegrationVersionSummary>
+  base_version_id?: string | null
+  base_version_number?: number | null
+  warnings?: Array<string | Record<string, unknown>>
+  total_changed?: number
+}
+
+export interface ApiVersionOperationUpdateItem {
+  operation_key: string
+  operation_id?: string | null
+  is_selected?: boolean
+  curated_description?: string | null
+}
+
+export interface ApiVersionOperationsUpdateRequest {
+  operations: ApiVersionOperationUpdateItem[]
+}
+
+export interface ApiVersionOperationsResult {
+  exposed_count?: number
+  total_count?: number
+  operation_count?: number
+  catalogue_count?: number
+  operations?: ApiOperation[]
+  availability?: string
+}
+
+export interface ApiVersionSaveRequest {
+  content?: string
+  source_url?: string
+  format?: ApiSpecSourceFormat
+  operations?: ApiVersionOperationUpdateItem[]
+  curation?: ApiVersionOperationUpdateItem[]
+}
+
+export interface ApiVersionSaveResponse {
+  changed?: boolean
+  created?: boolean
+  no_changes?: boolean
+  version?: ApiIntegrationVersionSummary | null
+  created_version?: ApiIntegrationVersionSummary | null
+  change_summary?: ApiChangeSummary | null
+  message?: string | null
+}
+
+export interface ApiVersionActivationResponse {
+  integration_id?: string
+  active_version_id?: string | null
+  active_version_number?: number | null
+  activated_version?: ApiIntegrationVersionSummary | null
+  previous_active_version_id?: string | null
+  previous_active_version_number?: number | null
+  version?: ApiIntegrationVersionSummary | null
+  demoted_version?: ApiIntegrationVersionSummary | null
+  integration_status?: ApiIntegrationStatus
+  exposed_count?: number
+  catalogue_count?: number
+  tool_count?: number
+  message?: string
+}
+
+export interface ApiActivationResponse {
+  integration_id?: string
+  status?: ApiIntegrationStatus
+  active_version_id?: string | null
+  active_version_number?: number | null
+  active_version?: ApiIntegrationVersionSummary | null
+  exposed_count?: number
+  hidden_tool_count?: number
+  message?: string
+  errors?: string[] | Array<{ message?: string; detail?: string }>
+  detail?: string
+}
+
+export interface ApiKeyCredentialConfig {
+  carrier?: 'header' | 'query'
+  header_name?: string
+  query_param?: string
+  /** Backend canonical keys (non-secret carrier metadata). */
+  location?: 'header' | 'query' | 'cookie'
+  name?: string
+  in?: 'header' | 'query' | 'cookie'
+  param_name?: string
+  api_key_header?: string
+  as_bearer?: boolean
+  prefix?: string
+  value_template?: string
+  [key: string]: unknown
+}
+
+export interface ApiSession {
+  id: string
+  integration_id?: string
+  server_id?: string
+  name: string
+  description?: string | null
+  auth_type: ApiSessionAuthType | McpSessionAuthType
+  is_active: boolean
+  is_default: boolean
+  credential_config?: ApiKeyCredentialConfig | null
+  credential_requirement?: CredentialRequirement | null
+  credentials_configured?: boolean
+  has_credentials?: boolean
+  usable_for_activation?: boolean
+  is_configured?: boolean
+  identity_subject?: string | null
+  identity_binding?: Record<string, unknown> | null
+  created_at?: string
+  updated_at?: string
+}
+
+export interface ApiSessionCredentials {
+  api_key?: string
+  token?: string
+  bearer_token?: string
+  username?: string
+  password?: string
+}
+
+export interface ApiSessionCreatePayload {
+  name: string
+  description?: string | null
+  auth_type: ApiSessionAuthType
+  is_active?: boolean
+  is_default?: boolean
+  credential_config?: ApiKeyCredentialConfig | null
+  credentials?: ApiSessionCredentials | null
+}
+
+export interface ApiSessionUpdatePayload {
+  name?: string
+  description?: string | null
+  auth_type?: ApiSessionAuthType
+  is_active?: boolean
+  is_default?: boolean
+  credential_config?: ApiKeyCredentialConfig | null
+  credentials?: ApiSessionCredentials | null
 }

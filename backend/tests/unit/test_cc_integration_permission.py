@@ -41,12 +41,13 @@ CC_SLUG = "cc"
 
 
 def test_manifest_registers_control_center():
-    """The new RT is registered in the backend manifest with read+manage."""
+    """The RT is registered in the backend manifest with read+manage+execute."""
     assert RT_INTEGRATION_CONTROL_CENTER == "integration::control_center"
     assert RT_INTEGRATION_CONTROL_CENTER in ResourceTypeManifest
     assert ResourceTypeManifest[RT_INTEGRATION_CONTROL_CENTER]["actions"] == [
         "read",
         "manage",
+        "execute",
     ]
 
 
@@ -581,7 +582,7 @@ class TestSystemManagedFlag:
         from app.schemas.mcp_hub import McpServerRead
 
         now = datetime.now(timezone.utc)
-        for slug in ("system", "decision"):
+        for slug in ("utility", "decision"):
             read = McpServerRead(
                 id=uuid.uuid4(),
                 name=slug,

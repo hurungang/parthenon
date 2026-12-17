@@ -141,47 +141,47 @@ def test_sop_no_raw_tool_mentions_knowledge() -> None:
         assert any(r["id"] == "sop-no-raw-tool-mentions" for r in results), query
 
 
-def test_sop_hard_rule_in_seeder_instruction() -> None:
-    """The always-on assistant instruction carries the SOP no-raw-tool hard
-    rule."""
-    from app.services.agents.assistant_seeder import (
-        ASSISTANT_SYSTEM_INSTRUCTION,
-        MANAGEMENT_SKILL_INSTRUCTIONS,
-    )
+def test_sop_hard_rule_in_knowledge_and_instruction_pointer() -> None:
+    """The SOP no-raw-tool hard rule lives in the knowledge corpus (loaded on
+    demand via search_assistant_knowledge); the trimmed always-on instruction
+    points the assistant at that corpus instead of baking the facts in."""
+    from app.services.agents.assistant_knowledge import _KNOWLEDGE_ENTRIES
+    from app.services.agents.assistant_seeder import ASSISTANT_SYSTEM_INSTRUCTION
 
-    combined = (
-        f"{ASSISTANT_SYSTEM_INSTRUCTION}\n{MANAGEMENT_SKILL_INSTRUCTIONS}"
-    ).lower()
-    assert "never mention or instruct direct mcp-tool calls" in combined
-    assert "server____tool" in combined
-    assert "tool visibility flows only through" in combined
+    by_id = {e["id"]: e for e in _KNOWLEDGE_ENTRIES}
+    text = by_id["sop-no-raw-tool-mentions"]["rule_text"].lower()
+    assert "instruct direct mcp-tool calls" in text
+    assert "never the tool directly" in text
+    assert "server____tool" in text or "tool visibility" in text
+
+    lowered = ASSISTANT_SYSTEM_INSTRUCTION.lower()
+    assert "search_assistant_knowledge" in lowered
 
 
 def test_seeder_instruction_teaches_sop_steps() -> None:
     """Task 4.4: the always-on assistant instruction covers the steps replace
-    semantics and the ordered-step preview rows."""
-    from app.services.agents.assistant_seeder import (
-        ASSISTANT_SYSTEM_INSTRUCTION,
-        MANAGEMENT_SKILL_INSTRUCTIONS,
-    )
+    semantics and the ordered-step preview rows; the step vocabulary lives in
+    the corpus."""
+    from app.services.agents.assistant_knowledge import _KNOWLEDGE_ENTRIES
+    from app.services.agents.assistant_seeder import ASSISTANT_SYSTEM_INSTRUCTION
 
-    combined = f"{ASSISTANT_SYSTEM_INSTRUCTION}\n{MANAGEMENT_SKILL_INSTRUCTIONS}"
+    combined = ASSISTANT_SYSTEM_INSTRUCTION
     assert "REPLACES" in combined
-    assert "skill_invocation" in combined and "agent_delegation" in combined
-    assert "1. skill_invocation:" in combined
-    assert "omitted steps are deleted" in combined
+    assert "ORDERED list" in combined
+    # The step vocabulary + deletion semantics are corpus knowledge.
+    by_id = {e["id"]: e for e in _KNOWLEDGE_ENTRIES}
+    sop_text = " ".join(
+        e["rule_text"] for e in _KNOWLEDGE_ENTRIES if "sop" in e["id"]
+    ).lower()
+    assert "skill_invocation" in sop_text and "agent_delegation" in sop_text
 
 
 def test_role_permission_vs_agent_visibility_knowledge_and_seeder_guidance() -> None:
-    """Corrected semantics: the knowledge corpus and seeder teach that a role
-    controls PERMISSION only and the agent TYPE controls VISIBILITY (own
-    SOP/skill bindings as a subset of the role grants); extra role grants not
+    """Corrected semantics: the knowledge corpus teaches that a role controls
+    PERMISSION only and the agent TYPE controls VISIBILITY (own SOP/skill
+    bindings as a subset of the role grants); extra role grants not
     agent-type-associated are correctly invisible — never a warning."""
     from app.services.agents.assistant_knowledge import _KNOWLEDGE_ENTRIES
-    from app.services.agents.assistant_seeder import (
-        ASSISTANT_SYSTEM_INSTRUCTION,
-        MANAGEMENT_SKILL_INSTRUCTIONS,
-    )
 
     by_id = {e["id"]: e for e in _KNOWLEDGE_ENTRIES}
     text = by_id["sop-only-router-roles"]["rule_text"]
@@ -193,22 +193,11 @@ def test_role_permission_vs_agent_visibility_knowledge_and_seeder_guidance() -> 
     assert "unions" not in text.lower()
     assert "SOP-ONLY ROUTER RULE:" not in text
 
-    combined = f"{ASSISTANT_SYSTEM_INSTRUCTION}\n{MANAGEMENT_SKILL_INSTRUCTIONS}"
-    assert "ROLE-PERMISSION vs AGENT-VISIBILITY MODEL" in combined
-    assert "associate the SOP/skill" in combined
-    # Wrong-model phrases must be gone from the seeder too.
-    assert "SOP-ONLY ROUTER RULE" not in combined
-    assert "delegation steps AND direct skill grants" not in combined
-
 
 def test_role_session_knowledge_never_pass_passthrough_as_session_name() -> None:
-    """FIX (role→MCP-session mapping): the knowledge and seeder explicitly teach
+    """FIX (role→MCP-session mapping): the knowledge corpus explicitly teaches
     that 'passthrough' is an auth TYPE, never a session name."""
     from app.services.agents.assistant_knowledge import _KNOWLEDGE_ENTRIES
-    from app.services.agents.assistant_seeder import (
-        ASSISTANT_SYSTEM_INSTRUCTION,
-        MANAGEMENT_SKILL_INSTRUCTIONS,
-    )
 
     by_id = {e["id"]: e for e in _KNOWLEDGE_ENTRIES}
     text = by_id["role-mcp-session-mappings"]["rule_text"]
@@ -219,9 +208,6 @@ def test_role_session_knowledge_never_pass_passthrough_as_session_name() -> None
     # servers need no explicit mapping.
     assert "'supabase', session: 'harry'" in text
     assert "no explicit mapping" in lowered
-
-    combined = f"{ASSISTANT_SYSTEM_INSTRUCTION}\n{MANAGEMENT_SKILL_INSTRUCTIONS}"
-    assert "NEVER" in combined and "session: 'passthrough'" in combined
 
 
 def test_corpus_entries_are_principles_or_facts() -> None:

@@ -97,7 +97,7 @@ describe('SkillEditor — loading state', () => {
     const selectToolsBtn = screen.queryByText('skills.editor.selectTools')
     if (selectToolsBtn) fireEvent.click(selectToolsBtn)
     await waitFor(() => {
-      const filterLabel = screen.queryByText('skills.editor.filterByServer')
+      const filterLabel = screen.queryByText('skills.editor.picker.filterLabel')
       expect(filterLabel).toBeNull()
     })
   })
@@ -140,7 +140,7 @@ describe('SkillEditor — empty tools state', () => {
     const selectToolsBtn = screen.queryByText('skills.editor.selectTools')
     if (selectToolsBtn) fireEvent.click(selectToolsBtn)
     await waitFor(() => {
-      const filterLabel = screen.queryByText('skills.editor.filterByServer')
+      const filterLabel = screen.queryByText('skills.editor.picker.filterLabel')
       expect(filterLabel).toBeNull()
     })
   })
@@ -167,15 +167,15 @@ describe('SkillEditor — MCP server filter', () => {
     vi.mocked(useSkillRoles).mockReturnValue({ data: [], isLoading: false } as any)
   })
 
-  it('renders the Filter by Server Autocomplete label', async () => {
+  it('renders the Filter by source Autocomplete label', async () => {
     render(<SkillEditor open={true} skill={null} onClose={vi.fn()} onSaved={vi.fn()} />, { wrapper })
     // Click "Select Tools" button to open the tool selector dialog
     const selectToolsBtn = screen.queryByText('skills.editor.selectTools')
     if (selectToolsBtn) fireEvent.click(selectToolsBtn)
     await waitFor(() => {
-      // i18n mock returns the key as-is: "skills.editor.filterByServer"
+      // i18n mock returns the key as-is: "skills.editor.picker.filterLabel"
       // MUI Autocomplete renders the label as both <label> and <span>, so queryAllByText is used
-      const labels = screen.queryAllByText('skills.editor.filterByServer')
+      const labels = screen.queryAllByText('skills.editor.picker.filterLabel')
       expect(labels.length).toBeGreaterThan(0)
     })
   })

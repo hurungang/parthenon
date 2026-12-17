@@ -235,7 +235,7 @@ class TestToolRoutingForwarding:
     @pytest.mark.parametrize(
         "tool_name,tool_args",
         [
-            ("system____save_data", {"data_name": "x", "data_value": {}}),
+            ("utility____save_data", {"data_name": "x", "data_value": {}}),
             ("save_data", {"data_name": "x", "data_value": {}}),  # legacy bare
         ],
     )
@@ -264,7 +264,7 @@ class TestToolRoutingForwarding:
         captured: list[httpx.Request] = []
         factory = _client_factory(captured)
         body = routing_settings.ToolCallRequest(
-            tool_name="system____save_data",
+            tool_name="utility____save_data",
             tool_args={"data_name": "x", "data_value": {}},
             session_id=str(uuid.uuid4()),
             agent_type_id=str(uuid.uuid4()),
@@ -391,7 +391,7 @@ class TestBridgeForwarding:
             ),
             (
                 lambda b, s: b._call_system_tool(
-                    _fake_request(), s, "system____save_data", {}
+                    _fake_request(), s, "utility____save_data", {}
                 ),
                 "/api/v1/internal/system-tools/save-data",
             ),

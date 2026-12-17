@@ -863,7 +863,7 @@ describe('AgentRuntimeMapCanvas', () => {
       session_id: 'agent-precise',
       tool_calls: [
         { tool_name: 'github____list_prs', mcp_slug: 'github', called_at: '2026-06-01T00:00:05Z' },
-        { tool_name: 'system____save_data', mcp_slug: 'system', called_at: '2026-06-01T00:00:04Z' },
+        { tool_name: 'utility____save_data', mcp_slug: 'system', called_at: '2026-06-01T00:00:04Z' },
       ],
     })
     const sibling = mkNode({

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Alert,
@@ -23,8 +23,10 @@ import type { McpSessionAuthType } from '../../types'
 interface McpSession {
   id: string
   name: string
-  server_id: string
+  server_id?: string
   auth_type: McpSessionAuthType
+  is_default?: boolean
+  is_active?: boolean
 }
 
 interface AgentIdentity {
@@ -40,6 +42,7 @@ interface McpTool {
   description: string | null
   input_schema: Record<string, any> | null
   server_id: string
+  server_kind?: string
 }
 
 interface TestMcpToolDialogProps {
@@ -55,7 +58,9 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
   const [typedInputData, setTypedInputData] = useState<Record<string, any>>({})
   const [rawJsonInput, setRawJsonInput] = useState<string>('{}')
   const [useRawJson, setUseRawJson] = useState(false)
+  const [showSchema, setShowSchema] = useState(false)
   const [testResult, setTestResult] = useState<any>(null)
+  const [resultOpen, setResultOpen] = useState(false)
   const [testing, setTesting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -75,19 +80,40 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
     }
   }
 
-  // Fetch sessions for the tool's server
+  const isApiTool = tool?.server_kind === 'api'
+
+  // Fetch sessions for the tool's server (MCP server or API integration)
   const { data: sessions, isLoading: loadingSessions } = useQuery<McpSession[]>({
-    queryKey: ['mcp', 'servers', tool?.server_id, 'sessions'],
+    queryKey: isApiTool
+      ? ['api-integrations', tool?.server_id, 'sessions']
+      : ['mcp', 'servers', tool?.server_id, 'sessions'],
     queryFn: async () => {
-      const { data } = await apiClient.get<McpSession[]>(`/mcp/servers/${tool!.server_id}/sessions`)
-      return data
+      const path = isApiTool
+        ? `/api-integrations/${tool!.server_id}/sessions`
+        : `/mcp/servers/${tool!.server_id}/sessions`
+      const { data } = await apiClient.get<McpSession[]>(path)
+      return Array.isArray(data) ? data : []
     },
     enabled: open && !!tool,
   })
 
-  // Determine if the server uses passthrough auth (all active sessions are passthrough)
-  const passthroughSession = sessions?.find((s) => s.auth_type === 'passthrough') ?? null
+  // Determine if the server uses passthrough auth (MCP-only; API integrations never do)
+  const passthroughSession = isApiTool
+    ? null
+    : (sessions?.find((s) => s.auth_type === 'passthrough') ?? null)
   const isPassthrough = passthroughSession !== null
+
+  // API sessions default to the designated/sole active session for convenience.
+  useEffect(() => {
+    if (!open || !isApiTool) return
+    const active = (sessions ?? []).filter((s) => s.is_active !== false)
+    if (selectedSessionId && active.some((s) => s.id === selectedSessionId)) return
+    const preferred =
+      active.find((s) => s.is_default) ??
+      (active.length === 1 ? active[0] : null) ??
+      active[0]
+    setSelectedSessionId(preferred?.id ?? '')
+  }, [open, isApiTool, sessions, selectedSessionId])
 
   // Fetch agent identities when the server uses passthrough auth
   const { data: agentIdentities, isLoading: loadingIdentities } = useQuery<AgentIdentity[]>({
@@ -99,6 +125,23 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
     enabled: open && isPassthrough,
   })
 
+  const toggleRawJson = () => {
+    if (!useRawJson) {
+      setRawJsonInput(JSON.stringify(typedInputData ?? {}, null, 2))
+      setUseRawJson(true)
+      return
+    }
+    try {
+      const parsed = JSON.parse(rawJsonInput || '{}')
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        setTypedInputData(parsed as Record<string, any>)
+      }
+    } catch {
+      // Keep the last valid form data when the JSON text is incomplete.
+    }
+    setUseRawJson(false)
+  }
+
   const handleTest = async () => {
     if (!tool) return
     if (!isPassthrough && !selectedSessionId) return
@@ -106,6 +149,7 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
     setTesting(true)
     setError(null)
     setTestResult(null)
+    setResultOpen(false)
 
     try {
       let inputData: Record<string, any>
@@ -114,7 +158,10 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
         try {
           inputData = JSON.parse(rawJsonInput)
         } catch (e) {
-          setError(t('agents.sessions.invalidJson'))
+          const message = t('agents.sessions.invalidJson')
+          setError(message)
+          setTestResult({ success: false, error: message })
+          setResultOpen(true)
           setTesting(false)
           return
         }
@@ -138,8 +185,12 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
       const { data } = await apiClient.post(`/mcp/tools/${tool.id}/test`, payload)
 
       setTestResult(data)
+      setResultOpen(true)
     } catch (err: any) {
-      setError(err.response?.data?.detail || err.message || 'Test failed')
+      const message = err.response?.data?.detail || err.message || 'Test failed'
+      setError(message)
+      setTestResult({ success: false, error: message })
+      setResultOpen(true)
     } finally {
       setTesting(false)
     }
@@ -151,15 +202,18 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
     setTypedInputData({})
     setRawJsonInput('{}')
     setTestResult(null)
+    setResultOpen(false)
     setError(null)
     setUseRawJson(false)
+    setShowSchema(false)
     onClose()
   }
 
   const canTest = isPassthrough || !!selectedSessionId
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="lg" fullWidth>
+    <>
+      <Dialog open={open} onClose={handleClose} maxWidth="lg" fullWidth>
       <DialogTitle>
         Test Tool: {tool?.name}
       </DialogTitle>
@@ -214,21 +268,34 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
               </FormControl>
             </Box>
           ) : (
-            <FormControl fullWidth>
-              <InputLabel>MCP Session</InputLabel>
-              <Select
-                value={selectedSessionId}
-                onChange={(e) => setSelectedSessionId(e.target.value)}
-                label="MCP Session"
-                disabled={loadingSessions}
-              >
-                {(sessions ?? []).map((session) => (
-                  <MenuItem key={session.id} value={session.id}>
-                    {session.name}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+            <Box>
+              <FormControl fullWidth>
+                <InputLabel>
+                  {isApiTool ? t('apiIntegrations.test.apiSessionLabel') : 'MCP Session'}
+                </InputLabel>
+                <Select
+                  value={selectedSessionId}
+                  onChange={(e) => setSelectedSessionId(e.target.value)}
+                  label={isApiTool ? t('apiIntegrations.test.apiSessionLabel') : 'MCP Session'}
+                  disabled={loadingSessions}
+                >
+                  {(sessions ?? [])
+                    .filter((session) => !isApiTool || session.is_active !== false)
+                    .map((session) => (
+                      <MenuItem key={session.id} value={session.id}>
+                        {session.name}
+                      </MenuItem>
+                    ))}
+                </Select>
+              </FormControl>
+              {isApiTool &&
+                !loadingSessions &&
+                (sessions ?? []).filter((session) => session.is_active !== false).length === 0 && (
+                  <Alert severity="info" sx={{ mt: 1 }}>
+                    {t('apiIntegrations.test.noSessions')}
+                  </Alert>
+                )}
+            </Box>
           )}
 
           {/* Input Form */}
@@ -236,13 +303,39 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
             <Box>
               <Box display="flex" justifyContent="space-between" alignItems="center" mb={1}>
                 <Typography variant="subtitle2">Tool Input</Typography>
-                <Button
-                  size="small"
-                  onClick={() => setUseRawJson(!useRawJson)}
-                >
-                  {useRawJson ? t('agents.sessions.useFormInput') : t('agents.sessions.useRawJson')}
-                </Button>
+                <Box display="flex" gap={0.5}>
+                  <Button size="small" onClick={() => setShowSchema((prev) => !prev)}>
+                    {t('apiIntegrations.wizard.operations.viewSchema')}
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={toggleRawJson}
+                  >
+                    {useRawJson ? t('agents.sessions.useFormInput') : t('agents.sessions.useRawJson')}
+                  </Button>
+                </Box>
               </Box>
+
+              {showSchema && (
+                <Box
+                  component="pre"
+                  sx={{
+                    m: 0,
+                    mb: 1.5,
+                    p: 1,
+                    bgcolor: 'action.hover',
+                    borderRadius: 1,
+                    fontSize: '0.75rem',
+                    fontFamily: 'monospace',
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                    maxHeight: 220,
+                    overflow: 'auto',
+                  }}
+                >
+                  {JSON.stringify(tool.input_schema, null, 2)}
+                </Box>
+              )}
 
               {useRawJson ? (
                 <TextField
@@ -266,36 +359,6 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
             <Alert severity="info">No input schema defined for this tool</Alert>
           )}
 
-          {/* Test Result */}
-          {testResult && (
-            <Box>
-              <Typography variant="subtitle2" gutterBottom>
-                Test Result
-              </Typography>
-              {testResult.success ? (
-                <Box>
-                  <Alert severity="success" sx={{ mb: 1 }}>
-                    Tool invocation successful
-                  </Alert>
-                  <TextField
-                    fullWidth
-                    multiline
-                    rows={12}
-                    value={formatMcpResponse(testResult.raw_response || testResult.result)}
-                    InputProps={{ readOnly: true }}
-                    sx={{ fontFamily: 'monospace', fontSize: '0.875rem' }}
-                  />
-                </Box>
-              ) : (
-                <Alert severity="error">
-                  <Typography variant="body2" fontWeight="bold">Error:</Typography>
-                  <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
-                    {testResult.error}
-                  </Typography>
-                </Alert>
-              )}
-            </Box>
-          )}
         </Box>
       </DialogContent>
 
@@ -309,6 +372,51 @@ export function TestMcpToolDialog({ open, tool, onClose }: TestMcpToolDialogProp
           {testing ? 'Testing...' : 'Test Tool'}
         </Button>
       </DialogActions>
-    </Dialog>
+      </Dialog>
+
+      <Dialog
+        open={resultOpen}
+        onClose={() => setResultOpen(false)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle>{t('apiIntegrations.test.resultTitle')}</DialogTitle>
+        <DialogContent dividers>
+          {testResult?.success ? (
+            <Box>
+              <Alert severity="success" sx={{ mb: 1.5 }}>
+                {t('apiIntegrations.test.success')}
+              </Alert>
+              <TextField
+                fullWidth
+                multiline
+                minRows={10}
+                maxRows={24}
+                value={formatMcpResponse(testResult.raw_response || testResult.result)}
+                InputProps={{ readOnly: true }}
+                sx={{ fontFamily: 'monospace', fontSize: '0.875rem' }}
+              />
+            </Box>
+          ) : (
+            <Alert severity="error">
+              <Typography variant="body2" fontWeight="bold">
+                {t('apiIntegrations.test.errorLabel')}:
+              </Typography>
+              <Typography
+                variant="body2"
+                sx={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace' }}
+              >
+                {testResult?.error || error || '—'}
+              </Typography>
+            </Alert>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button variant="contained" onClick={() => setResultOpen(false)}>
+            {t('app.close')}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </>
   )
 }

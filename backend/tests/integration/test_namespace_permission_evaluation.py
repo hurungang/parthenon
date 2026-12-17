@@ -54,10 +54,10 @@ class TestNamespacePermissionEvaluationRealDB:
             "agent", "integration", "system", "platform", "tenant",
         }
         # Correct counts (agent gained agent::scripts and agent::clients;
-        # integration gained integration::control_center — FIX-20261101-014511;
-        # tenant gained tenant::identity_providers).
+        # integration gained integration::control_center and
+        # integration::api_integration; tenant gained tenant::identity_providers).
         assert len(MODULE_GROUPS["agent"]) == 16
-        assert len(MODULE_GROUPS["integration"]) == 3
+        assert len(MODULE_GROUPS["integration"]) == 4
         assert len(MODULE_GROUPS["system"]) == 5
         assert len(MODULE_GROUPS["platform"]) == 3
         assert len(MODULE_GROUPS["tenant"]) == 3
@@ -67,8 +67,8 @@ class TestNamespacePermissionEvaluationRealDB:
                 assert rt in ResourceTypeManifest
 
     async def test_manifest_has_31_entries(self):
-        """Manifest should contain exactly 31 resource types (30 namespaced + bare 'agent')."""
-        assert len(ResourceTypeManifest) == 31
+        """Manifest should contain exactly 32 resource types (31 namespaced + bare 'agent')."""
+        assert len(ResourceTypeManifest) == 32
 
     async def test_all_entries_use_double_colon_delimiter(self):
         """Every namespaced manifest entry must use the :: delimiter; bare 'agent' is the exception."""

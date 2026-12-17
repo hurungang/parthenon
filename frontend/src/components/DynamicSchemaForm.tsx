@@ -9,13 +9,17 @@ import {
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+export interface JsonSchemaField {
+  type?: string | string[]
+  description?: string
+  [key: string]: unknown
+}
+
 export interface JsonSchema {
-  type: 'object'
-  properties?: Record<string, {
-    type: 'string' | 'number' | 'boolean' | 'array' | 'object'
-    description?: string
-  }>
+  type?: string
+  properties?: Record<string, JsonSchemaField>
   required?: string[]
+  [key: string]: unknown
 }
 
 interface DynamicSchemaFormProps {
@@ -25,10 +29,37 @@ interface DynamicSchemaFormProps {
   error?: string | null
 }
 
+function fieldAllowsArray(fieldDef: JsonSchemaField): boolean {
+  const types = Array.isArray(fieldDef.type)
+    ? fieldDef.type
+    : fieldDef.type
+      ? [fieldDef.type]
+      : []
+  if (types.includes('array')) return true
+  for (const key of ['anyOf', 'oneOf', 'allOf']) {
+    const variants = fieldDef[key]
+    if (
+      Array.isArray(variants) &&
+      variants.some(
+        (variant) =>
+          variant &&
+          typeof variant === 'object' &&
+          (variant as { type?: unknown }).type === 'array',
+      )
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 /**
  * Dynamically renders form fields based on a JSON Schema.
- * Supports basic types: string, number, boolean, array, object.
- * 
+ * Supports basic types: string, number, boolean, array, object — and renders a
+ * JSON text field fallback for unions (type: [...]), anyOf/oneOf/allOf, or
+ * properties without an explicit primitive type so required fields are never
+ * silently dropped from the form.
+ *
  * For typed agent input, this provides a user-friendly alternative
  * to raw JSON editing.
  */
@@ -79,7 +110,9 @@ export function DynamicSchemaForm({ schema, value, onChange, error }: DynamicSch
   }
 
   const properties = parsedSchema.properties
-  const requiredFields = parsedSchema.required || []
+  const requiredFields = Array.isArray(parsedSchema.required)
+    ? parsedSchema.required
+    : []
 
   const handleFieldChange = (fieldName: string, fieldValue: any) => {
     onChange({ ...value, [fieldName]: fieldValue })
@@ -92,20 +125,16 @@ export function DynamicSchemaForm({ schema, value, onChange, error }: DynamicSch
           {error}
         </Typography>
       )}
-      
-      {Object.entries(properties)
-        .filter(([_, fieldDef]) => fieldDef && fieldDef.type) // Filter out invalid entries
-        .map(([fieldName, fieldDef]) => {
-        // Additional runtime safety check
-        if (!fieldDef || !fieldDef.type) {
-          console.warn('DynamicSchemaForm: Filtered fieldDef is still undefined:', fieldName)
-          return null
-        }
-        
-        const isRequired = requiredFields.includes(fieldName)
-        const fieldValue = value[fieldName]
 
-        switch (fieldDef.type) {
+      {Object.entries(properties).map(([fieldName, rawFieldDef]) => {
+        const fieldDef: JsonSchemaField =
+          rawFieldDef && typeof rawFieldDef === 'object' ? rawFieldDef : {}
+        const isRequired = requiredFields.includes(fieldName)
+        const fieldValue = value?.[fieldName]
+        const rawType = fieldDef.type
+        const fieldType = typeof rawType === 'string' ? rawType : null
+
+        switch (fieldType) {
           case 'string':
             return (
               <TextField
@@ -121,6 +150,7 @@ export function DynamicSchemaForm({ schema, value, onChange, error }: DynamicSch
             )
 
           case 'number':
+          case 'integer':
             return (
               <TextField
                 key={fieldName}
@@ -165,9 +195,10 @@ export function DynamicSchemaForm({ schema, value, onChange, error }: DynamicSch
               </FormControl>
             )
 
-          case 'array':
-          case 'object':
-            // For complex types, fall back to JSON input
+          default:
+            // Complex types (array/object), unions, anyOf/oneOf/allOf and
+            // untyped properties fall back to a JSON input so the field is
+            // still visible, labelled and required.
             return (
               <Box key={fieldName}>
                 <Typography variant="body2" fontWeight="medium" mb={0.5}>
@@ -200,15 +231,12 @@ export function DynamicSchemaForm({ schema, value, onChange, error }: DynamicSch
                   fullWidth
                   multiline
                   rows={3}
-                  placeholder={fieldDef.type === 'array' ? '[]' : '{}'}
+                  placeholder={fieldAllowsArray(fieldDef) ? '[]' : '{}'}
                   inputProps={{ style: { fontFamily: 'monospace', fontSize: 12 } }}
                   size="small"
                 />
               </Box>
             )
-
-          default:
-            return null
         }
       })}
     </Box>

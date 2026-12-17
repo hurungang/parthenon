@@ -241,8 +241,8 @@ async def test_context_preloads_only_dispatcher_for_bound_skills(isolated_db) ->
     context = await get_agent_context(agent_type_id=agent_type.id, db=isolated_db)
 
     assert "demo____createBooking" not in context.allowed_tools
-    assert "system____load_skill" in context.allowed_tools
-    assert "system____use_skill_tool" in context.allowed_tools
+    assert "utility____load_skill" in context.allowed_tools
+    assert "utility____use_skill_tool" in context.allowed_tools
     skill_defs = [
         td for td in context.tool_definitions
         if (td.get("function") or {}).get("name") == "demo__createBooking"
@@ -301,10 +301,10 @@ async def test_optimization_command_run_keeps_inherent_tools_preloaded(
         agent_type_id=agent_type.id, db=isolated_db, session_id=job.id
     )
     for bare in get_inherent_tool_names():
-        assert f"system____{bare}" in context.allowed_tools, bare
-    assert "system____load_skill" in context.allowed_tools
+        assert f"utility____{bare}" in context.allowed_tools, bare
+    assert "utility____load_skill" in context.allowed_tools
     # Both stable dispatchers are always bound, including command runs.
-    assert "system____use_skill_tool" in context.allowed_tools
+    assert "utility____use_skill_tool" in context.allowed_tools
 
 
 # ── use_skill_tool ───────────────────────────────────────────────────────────

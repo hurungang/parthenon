@@ -201,12 +201,18 @@ RuntimeControlRouter = APIRouter(prefix="/agents/runtime", tags=["Agents"])
 @AgentRoleRouter.get("", response_model=list[AgentRoleRead])
 async def list_agent_roles(
     db: DbSession,
+    request: Request,
     limit: int = Query(1000, ge=1, le=5000),
     offset: int = Query(0, ge=0),
     _: dict = Depends(require_permission(RT_AGENT, "read")),
 ) -> list[AgentRoleRead]:
     roles = await _role_service.list_roles(db, limit=limit, offset=offset)
-    return [AgentRoleRead.model_validate(r) for r in roles]
+    # Built-in components are invisible by default (cc-assistant-sop-role-
+    # permission): the cc-assistant role needs control_center read to show.
+    from app.api.deps import filter_builtin_rows, visible_builtin_kinds
+
+    kinds = await visible_builtin_kinds(request, db)
+    return [AgentRoleRead.model_validate(r) for r in filter_builtin_rows(roles, kinds)]
 
 
 @AgentRoleRouter.post("", response_model=AgentRoleRead, status_code=status.HTTP_201_CREATED)

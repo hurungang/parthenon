@@ -83,7 +83,7 @@ def _sanitized(canonical: str) -> str:
 
 def _inherent_def_names() -> set[str]:
     return {
-        _sanitized(f"system____{name}") for name in get_inherent_tool_names()
+        _sanitized(f"utility____{name}") for name in get_inherent_tool_names()
     }
 
 
@@ -107,7 +107,7 @@ def test_inherent_set_contents() -> None:
     # All derived from the live registry (must stay in sync automatically).
     for name in get_inherent_tool_names():
         assert SystemToolRegistry.get(name) is not None
-    # None of the inherent tools are management tools (they stay system____).
+    # None of the inherent tools are management tools (they stay utility____).
     management = SystemToolRegistry.get_management_tool_names()
     assert not (get_inherent_tool_names() & management)
 
@@ -181,12 +181,12 @@ async def test_roled_agent_context_includes_inherent_tools(isolated_db) -> None:
     )
 
     gated_inherent = get_inherent_tool_names_for(False)
-    assert "system____load_skill" in context.allowed_tools
-    assert "system____use_skill_tool" in context.allowed_tools
+    assert "utility____load_skill" in context.allowed_tools
+    assert "utility____use_skill_tool" in context.allowed_tools
     for bare in gated_inherent:
-        assert f"system____{bare}" in context.allowed_tools, bare
+        assert f"utility____{bare}" in context.allowed_tools, bare
     for bare in WORKFLOW_OPTIMIZATION_AUTHORING_TOOLS:
-        assert f"system____{bare}" not in context.allowed_tools, bare
+        assert f"utility____{bare}" not in context.allowed_tools, bare
 
     # 3. Both inherent skills are surfaced in the skills summary (the catalog
     #    is model-driven now: any skill can be loaded via load_skill).
@@ -202,19 +202,19 @@ async def test_roled_agent_context_includes_inherent_tools(isolated_db) -> None:
         if d.get("type") == "function"
     }
     bare_schema = {"type": "object", "properties": {}}
-    assert "system__load_skill" in defs_by_name
-    assert "system__use_skill_tool" in defs_by_name
+    assert "utility__load_skill" in defs_by_name
+    assert "utility__use_skill_tool" in defs_by_name
     assert "hello__ping" in defs_by_name
     # A role-granted tool with no direct agent-type skill binding stays fully
     # advertised (backward-compatibility rule in get_agent_context).
     assert defs_by_name["hello__ping"]["description"] == "ping tool"
     for bare in gated_inherent:
-        name = _sanitized(f"system____{bare}")
+        name = _sanitized(f"utility____{bare}")
         assert name in defs_by_name, bare
         assert defs_by_name[name]["description"] == "", bare
         assert defs_by_name[name]["parameters"] == bare_schema, bare
     for bare in WORKFLOW_OPTIMIZATION_AUTHORING_TOOLS:
-        assert _sanitized(f"system____{bare}") not in defs_by_name, bare
+        assert _sanitized(f"utility____{bare}") not in defs_by_name, bare
 
 
 async def _create_optimize_session(
@@ -307,7 +307,7 @@ async def test_optimize_and_verify_run_gets_full_inherent_set(isolated_db) -> No
 
     # Full inherent tool set — including the AUTHORING tools.
     for bare in get_inherent_tool_names():
-        assert f"system____{bare}" in context.allowed_tools, bare
+        assert f"utility____{bare}" in context.allowed_tools, bare
 
     # Both inherent skills in the summary.
     skill_names = {s.name for s in context.skills}
@@ -385,12 +385,12 @@ async def test_roleless_assistant_gets_inherent_tools(isolated_db) -> None:
     )
 
     gated_inherent = get_inherent_tool_names_for(False)
-    assert "system____load_skill" in context.allowed_tools
-    assert "system____use_skill_tool" in context.allowed_tools
+    assert "utility____load_skill" in context.allowed_tools
+    assert "utility____use_skill_tool" in context.allowed_tools
     for bare in gated_inherent:
-        assert f"system____{bare}" in context.allowed_tools, bare
+        assert f"utility____{bare}" in context.allowed_tools, bare
     for bare in WORKFLOW_OPTIMIZATION_AUTHORING_TOOLS:
-        assert f"system____{bare}" not in context.allowed_tools, bare
+        assert f"utility____{bare}" not in context.allowed_tools, bare
     skill_names = {s.name for s in context.skills}
     assert "self-context" in skill_names
     assert "workflow-optimization" in skill_names
@@ -403,14 +403,14 @@ async def test_roleless_assistant_gets_inherent_tools(isolated_db) -> None:
     # Meta tools still present (management tools keep their progressive-
     # disclosure surface — exempt from the lazy contract).
     assert "cc__invoke_management_tool" in defs_by_name
-    assert "system__load_skill" in defs_by_name
+    assert "utility__load_skill" in defs_by_name
     bare_schema = {"type": "object", "properties": {}}
     for bare in gated_inherent:
-        name = _sanitized(f"system____{bare}")
+        name = _sanitized(f"utility____{bare}")
         assert name in defs_by_name, bare
         assert defs_by_name[name]["parameters"] == bare_schema, bare
     for bare in WORKFLOW_OPTIMIZATION_AUTHORING_TOOLS:
-        assert _sanitized(f"system____{bare}") not in defs_by_name, bare
+        assert _sanitized(f"utility____{bare}") not in defs_by_name, bare
 
 
 @pytest.mark.asyncio
@@ -446,10 +446,10 @@ async def test_conversational_prepare_gates_workflow_optimization(isolated_db) -
     context = await get_agent_context(agent_type_id=assistant.id, db=isolated_db)
 
     allowed = context.allowed_tools
-    assert "system____load_skill" in allowed
-    assert "system____use_skill_tool" in allowed
+    assert "utility____load_skill" in allowed
+    assert "utility____use_skill_tool" in allowed
     for bare in WORKFLOW_OPTIMIZATION_AUTHORING_TOOLS:
-        assert f"system____{bare}" not in allowed, bare
+        assert f"utility____{bare}" not in allowed, bare
     # ``execute_script`` and the self-context tools remain always available
     # (inherent iteration-saver, by design) — bound on every run.
     retained_inherent = (
@@ -460,7 +460,7 @@ async def test_conversational_prepare_gates_workflow_optimization(isolated_db) -
         "get_execution_log",
     )
     for bare in retained_inherent:
-        assert f"system____{bare}" in allowed, bare
+        assert f"utility____{bare}" in allowed, bare
 
     assert {s.name for s in context.skills} >= {"self-context"}
 
@@ -470,10 +470,10 @@ async def test_conversational_prepare_gates_workflow_optimization(isolated_db) -
         if d.get("type") == "function"
     }
     for bare in WORKFLOW_OPTIMIZATION_AUTHORING_TOOLS:
-        assert _sanitized(f"system____{bare}") not in defs_by_name, bare
+        assert _sanitized(f"utility____{bare}") not in defs_by_name, bare
     # Retained inherent tools are advertised bare (no schema) — still lazy.
     bare_schema = {"type": "object", "properties": {}}
     for bare in retained_inherent:
-        name = _sanitized(f"system____{bare}")
+        name = _sanitized(f"utility____{bare}")
         assert name in defs_by_name, bare
         assert defs_by_name[name]["parameters"] == bare_schema, bare

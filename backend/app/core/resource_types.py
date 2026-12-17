@@ -31,10 +31,20 @@ RT_AGENT_CLIENTS: Final[str] = "agent::clients"
 # Integrations module
 RT_INTEGRATION_MCP_HUB: Final[str] = "integration::mcp_hub"
 RT_INTEGRATION_NOTIFICATIONS: Final[str] = "integration::notifications"
+# API Integrations — REST API integrations projected into the shared tool
+# registry. ``read`` = view integrations/catalogue/versions/sessions;
+# ``manage`` = create/update/delete/import/curation/sessions/version actions.
+RT_INTEGRATION_API_INTEGRATION: Final[str] = "integration::api_integration"
 # FIX-20261101-014511 — entity-view permission for the per-tenant Control
 # Center MCP entity (slug ``cc``): ``read`` = see the entity + its tools,
-# ``manage`` = define/configure around it (grants, sessions, rebinding).
+# ``manage`` = define/configure around it (grants, sessions, rebinding),
+# ``execute`` = invoke one of its tools (test / runtime dispatch).
 RT_INTEGRATION_CONTROL_CENTER: Final[str] = "integration::control_center"
+# Built-in "system"-kind MCP entities (Utility, formerly System, and
+# Decision) and their tools: ``read`` = see them, ``execute`` = invoke/test
+# their tools.  Open to agent-admin roles by design — unlike the restricted
+# control-center kind.
+RT_INTEGRATION_SYSTEM_MCP: Final[str] = "integration::system_mcp"
 
 # API Keys — bound to agent identities for external MCP hub access
 RT_API_KEYS: Final[str] = "agent::api_keys"
@@ -123,8 +133,14 @@ ResourceTypeManifest: Final[dict[str, dict[str, list[str]]]] = {
     RT_INTEGRATION_NOTIFICATIONS: {
         "actions": ["read", "manage"],
     },
-    RT_INTEGRATION_CONTROL_CENTER: {
+    RT_INTEGRATION_API_INTEGRATION: {
         "actions": ["read", "manage"],
+    },
+    RT_INTEGRATION_CONTROL_CENTER: {
+        "actions": ["read", "manage", "execute"],
+    },
+    RT_INTEGRATION_SYSTEM_MCP: {
+        "actions": ["read", "execute"],
     },
     RT_SYSTEM_OBSERVABILITY: {
         "actions": ["read"],
@@ -185,7 +201,9 @@ MODULE_GROUPS: Final[dict[str, list[str]]] = {
     "integration": [
         RT_INTEGRATION_MCP_HUB,
         RT_INTEGRATION_NOTIFICATIONS,
+        RT_INTEGRATION_API_INTEGRATION,
         RT_INTEGRATION_CONTROL_CENTER,
+        RT_INTEGRATION_SYSTEM_MCP,
     ],
     "system": [
         RT_SYSTEM_OBSERVABILITY,

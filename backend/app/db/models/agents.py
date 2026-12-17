@@ -21,6 +21,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.models.token_health import TokenHealthState, TokenRefreshOutcome
 from app.db.session import Base
+from app.db.models.mcp_hub import BuiltinKind
 
 
 # ── Enums ─────────────────────────────────────────────────────────────────────
@@ -269,6 +270,14 @@ class AgentRole(Base):
     )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: System-seeded / not user-editable roles (e.g. the cc-assistant role).
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: Built-in classification. NULL = user-defined; ``system`` = open built-in;
+    #: ``control_center`` = restricted (cc management).
+    builtin_kind: Mapped[BuiltinKind | None] = mapped_column(
+        Enum(BuiltinKind, name="builtin_kind_enum"),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

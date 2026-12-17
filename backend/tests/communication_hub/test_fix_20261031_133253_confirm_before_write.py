@@ -15,7 +15,7 @@ Contract pinned here:
    rules.
 3. The seeder instruction carries the confirmation + completeness rules and
    refreshes already-seeded rows (digest branch).
-4. AR→CH→CC routing: ``system____human_intervene`` routes to the existing
+4. AR→CH→CC routing: ``utility____human_intervene`` routes to the existing
    CC ``/internal/system-tools/human-intervene`` endpoint via the same
    signed-tenant-forwarding mechanism as every other system tool.
 """
@@ -38,13 +38,13 @@ os.environ.setdefault("ENVIRONMENT", "test")
 from app.db.session import Base
 from app.db.models.agents import AgentType
 from app.db.models.mcp_hub import McpServer, McpTool
-from app.db.models.skills import Skill, SkillToolBinding
+from app.db.models.skills import Sop, Skill, SkillToolBinding
 from app.db.models.tenant import Tenant
 from app.services.agents.assistant_knowledge import search_knowledge
 from app.services.agents.assistant_seeder import (
     ASSISTANT_AGENT_TYPE_NAME,
     ASSISTANT_SYSTEM_INSTRUCTION,
-    MANAGEMENT_SKILL_NAME,
+    ROUTING_SOP_NAME,
     AssistantSeeder,
 )
 from app.services.agents.system_tool_registry import SystemToolRegistry
@@ -196,44 +196,31 @@ async def test_assistant_context_definitions_include_human_intervene(
         prefix = (
             "cc"
             if SystemToolRegistry.get(meta).category == "management"
-            else "system"
+            else "utility"
         )
         return f"{prefix}____{meta}".replace("____", "__")
 
     # FIX-20261101-000319: definitions carry category-aware sanitised
-    # canonical names (cc__… / system__…).
+    # canonical names (cc__… / utility__…).
     # Phase 9 (lazy tool loading): the always-available ``load_skill``
     # dispatcher is preloaded; inherent (self-context + execute_script)
     # tools are bound on a normal run too but advertised BARE (no schema).
     from app.services.agents.builtin_skills import get_inherent_tool_names_for
 
     expected_defs = {canonical_def(m) for m in meta_names} | {
-        "system__load_skill",
-        "system__use_skill_tool",
+        "utility__load_skill",
+        "utility__use_skill_tool",
     }
     expected_defs |= {
-        f"system__{bare}" for bare in get_inherent_tool_names_for(False)
+        f"utility__{bare}" for bare in get_inherent_tool_names_for(False)
     }
     assert set(def_names) == expected_defs
-    assert "system__human_intervene" in def_names
+    assert "utility__human_intervene" in def_names
     assert len(meta_names) == 5
 
-    # The management skill must also be bound to human_intervene so the
-    # CH-side allowed-tools check admits the call.
-    skill = (
-        await isolated_db.execute(
-            select(Skill).where(
-                Skill.name == MANAGEMENT_SKILL_NAME,
-                Skill.tenant_id == root_tenant.id,
-            )
-        )
-    ).scalar_one()
-    bindings = (
-        await isolated_db.execute(
-            select(SkillToolBinding).where(SkillToolBinding.skill_id == skill.id)
-        )
-    ).scalars().all()
-    bound_tool_ids = {b.tool_id for b in bindings}
+    # human_intervene is ALWAYS-INJECTED in the assistant context (no skill
+    # binding needed); the per-tenant McpTool row still exists so the CH
+    # dispatch can resolve it.
     hi_row = (
         await isolated_db.execute(
             select(McpTool).where(
@@ -243,7 +230,6 @@ async def test_assistant_context_definitions_include_human_intervene(
         )
     ).scalars().first()
     assert hi_row is not None
-    assert hi_row.id in bound_tool_ids
 
 
 # ── 3. Knowledge rules ───────────────────────────────────────────────────────
@@ -325,14 +311,14 @@ def test_seeder_instruction_has_confirmation_and_completeness() -> None:
     assert "human_intervene" in text
     lowered = text.lower()
     assert "markdown" in lowered and "table" in lowered
-    assert "list_agent_identities" in text
-    assert "list_agent_roles" in text
-    assert "list_model_configs" in text
-    assert "non-functional" in text.lower()
-    # FIX-20261102-100704: generic principles, and no fixed case script.
-    assert "completeness principle" in lowered
-    assert "prerequisite ordering" in lowered
-    assert "grant at the right level" in lowered
+    # The agent-creation discovery workflow moved to the knowledge corpus;
+    # the trimmed instruction points at it.
+    assert "search_assistant_knowledge" in text
+    assert "non-functional" in lowered or "complete and functional" in lowered
+    # FIX-20261102-100704: generic principles by name, and no fixed script.
+    assert "resource-completeness" in lowered
+    assert "prerequisite-ordering" in lowered
+    assert "grant-at-the-right-level" in lowered
     assert "reuse-first" in lowered
     assert "create the skill first" not in lowered
     assert "sequence: (1)" not in lowered
@@ -346,33 +332,26 @@ async def test_seeder_refreshes_existing_skill_instructions(isolated_db) -> None
     isolated_db.add(tenant)
     await isolated_db.flush()
 
-    # Simulate a pre-fix skill row (stale digest without the new rules).
-    stale_skill = Skill(
+    # Simulate a pre-existing SOP row (stale instructions without the rules).
+    stale_sop = Sop(
         tenant_id=tenant.id,
-        name=MANAGEMENT_SKILL_NAME,
+        name=ROUTING_SOP_NAME,
         description="old",
         instructions="stale pre-fix instructions without the confirmation rule",
         is_active=True,
         is_system=True,
     )
-    isolated_db.add(stale_skill)
+    isolated_db.add(stale_sop)
     await isolated_db.commit()
 
     await AssistantSeeder().run(isolated_db)
     await isolated_db.commit()
 
-    refreshed = (
-        await isolated_db.execute(
-            select(Skill).where(
-                Skill.name == MANAGEMENT_SKILL_NAME,
-                Skill.tenant_id == tenant.id,
-            )
-        )
-    ).scalar_one()
-    assert refreshed.instructions != "stale pre-fix instructions without the confirmation rule"
-    assert "human_intervene" in refreshed.instructions
-    assert "confirm" in refreshed.instructions.lower()
-    assert "model" in refreshed.instructions.lower()
+    await isolated_db.refresh(stale_sop)
+    assert stale_sop.instructions != "stale pre-fix instructions without the confirmation rule"
+    assert "human_intervene" in stale_sop.instructions
+    assert "confirm" in stale_sop.instructions.lower()
+    assert "routing table" in stale_sop.instructions.lower()
 
 
 # ── 5. AR→CH routing reaches the CC human-intervene endpoint ────────────────
@@ -450,7 +429,7 @@ class TestHumanInterveneRouting:
         captured: list = []
         factory = _client_factory(captured)
         body = routing_settings.ToolCallRequest(
-            tool_name="system____human_intervene",
+            tool_name="utility____human_intervene",
             tool_args={
                 "intervention_type": "approval",
                 "reason": "approve create_agent_type",

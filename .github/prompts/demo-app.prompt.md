@@ -204,6 +204,21 @@ Platform email integration demo cases: `docs/changes/platform-email-integration/
 
 Password reset demo cases: `docs/changes/platform-user-password-reset/demo-cases.md` — run with `--cases docs/changes/platform-user-password-reset/demo-cases.md`. Journeys: neutral request, expired/used link panels, reset then signed out, unverified reset still blocked, change password stays signed in, wrong-current inline error, federated notice.
 
+API Integrations & Skill Tool Picker demo cases: `docs/changes/api-to-mcp-integration/demo-cases.md` — run with `--cases docs/changes/api-to-mcp-integration/demo-cases.md`.
+
+| Feature | Test | What You'll See |
+|---------|------|-----------------|
+| **API Integrations** (api-to-mcp-integration) | | |
+| Integration list | `API Integrations — mocked flows > lists integrations with counts, status chips and active-version indicators` | List summary counts, status/version indicators, row actions, and management surfaces |
+| Create wizard full journey | `API Integrations — mocked flows > create → initial import → curate → sessions → activate` | Basic info → OpenAPI import (version 1) → full-catalogue curation → session (secret never shown) → activation |
+| Catalogue in-place toggling | `API Integrations — mocked flows > operation catalogue toggles exposure in place without creating a version and reports preserved bindings` | Enable/disable operations without re-import or a new version; bindings preserved; availability updates immediately |
+| Upgrade, activation & rollback | `API Integrations — mocked flows > upgrade compare → save new version → Not now → activate v2 → rollback to v1` | Changed-operations-only list, save new version, Activate/Not now prompt, versions list, rollback to v1 |
+| Edit active integration | `API Integrations — mocked flows > editing an active integration updates the current version in place and never replaces the spec` | Read-only spec snapshot with Upgrade entry; edits update current version in place |
+| Delete integration | `API Integrations — mocked flows > deletes an integration with an impact warning and refreshes the list` | Impact confirmation dialog, list refresh without reload, slug-reuse notice |
+| Real-backend version lifecycle | `Real Backend Integration - api integrations > create → import v1 → toggle → session → activate → upgrade save v2 → activate → rollback` | ⚠️ Requires live Control Center :8000 + migrated PostgreSQL; auto-skips otherwise |
+| **Skill Tool Picker** (api-to-mcp-integration) | | |
+| Search, filter, grouping & bulk select | `Skill tool picker — mocked flows > search, owner filter, grouping, description toggle, bulk selection and unavailable bound tools` | Search name/description, owner display-name filter, grouped badges, description toggle without selection change, bulk select, unavailable bound tools |
+
 ## Prerequisites
 
 - App must be running (see `/start-app`)

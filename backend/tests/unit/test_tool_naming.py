@@ -18,8 +18,8 @@ from app.services.agents.tool_naming import (
 
 
 class TestBuildToolName:
-    def test_system_save_data(self) -> None:
-        assert build_tool_name("system", "save_data") == "system____save_data"
+    def test_utility_save_data(self) -> None:
+        assert build_tool_name("utility", "save_data") == "utility____save_data"
 
     def test_mcp_tool(self) -> None:
         assert build_tool_name("hello-world", "helloWorld") == "hello-world____helloWorld"
@@ -38,14 +38,14 @@ class TestBuildToolName:
 
 class TestParseToolName:
     # Canonical format
-    def test_canonical_system_save_data(self) -> None:
-        assert parse_tool_name("system____save_data") == ("system", "save_data")
+    def test_canonical_utility_save_data(self) -> None:
+        assert parse_tool_name("utility____save_data") == ("utility", "save_data")
 
-    def test_canonical_system_send_notification(self) -> None:
-        assert parse_tool_name("system____send_notification") == ("system", "send_notification")
+    def test_canonical_utility_send_notification(self) -> None:
+        assert parse_tool_name("utility____send_notification") == ("utility", "send_notification")
 
-    def test_canonical_system_get_recipient_group(self) -> None:
-        assert parse_tool_name("system____get_recipient_group") == ("system", "get_recipient_group")
+    def test_canonical_utility_get_recipient_group(self) -> None:
+        assert parse_tool_name("utility____get_recipient_group") == ("utility", "get_recipient_group")
 
     def test_canonical_mcp_tool(self) -> None:
         assert parse_tool_name("hello-world____helloWorld") == ("hello-world", "helloWorld")
@@ -56,13 +56,13 @@ class TestParseToolName:
 
     # Legacy bare-name fallback
     def test_legacy_save_data(self) -> None:
-        assert parse_tool_name("save_data") == ("system", "save_data")
+        assert parse_tool_name("save_data") == ("utility", "save_data")
 
     def test_legacy_send_notification(self) -> None:
-        assert parse_tool_name("send_notification") == ("system", "send_notification")
+        assert parse_tool_name("send_notification") == ("utility", "send_notification")
 
     def test_legacy_get_recipient_group(self) -> None:
-        assert parse_tool_name("get_recipient_group") == ("system", "get_recipient_group")
+        assert parse_tool_name("get_recipient_group") == ("utility", "get_recipient_group")
 
     # Error cases
     def test_multiple_separators_raises(self) -> None:
@@ -94,12 +94,12 @@ class TestIsSystemTool:
     @pytest.mark.parametrize(
         "name",
         [
-            "system____save_data",
-            "system____send_notification",
-            "system____get_recipient_group",
+            "utility____save_data",
+            "utility____send_notification",
+            "utility____get_recipient_group",
         ],
     )
-    def test_canonical_system_tools_are_system(self, name: str) -> None:
+    def test_canonical_utility_tools_are_system(self, name: str) -> None:
         assert is_system_tool(name) is True
 
     # Legacy bare names — all should return True
@@ -112,30 +112,6 @@ class TestIsSystemTool:
         ],
     )
     def test_legacy_bare_names_are_system(self, name: str) -> None:
-        assert is_system_tool(name) is True
-
-    # Old display format (system/) — backward compat
-    @pytest.mark.parametrize(
-        "name",
-        [
-            "system/save_data",
-            "system/send_notification",
-            "system/get_recipient_group",
-        ],
-    )
-    def test_old_slash_format_is_system(self, name: str) -> None:
-        assert is_system_tool(name) is True
-
-    # Old OpenAI-sanitised format (system_) — backward compat
-    @pytest.mark.parametrize(
-        "name",
-        [
-            "system_save_data",
-            "system_send_notification",
-            "system_get_recipient_group",
-        ],
-    )
-    def test_old_underscore_prefix_is_system(self, name: str) -> None:
         assert is_system_tool(name) is True
 
     # MCP tools — should return False
@@ -155,14 +131,14 @@ class TestIsSystemTool:
 
 
 class TestGetServerName:
-    def test_canonical_system_tool(self) -> None:
-        assert get_server_name("system____save_data") == "system"
+    def test_canonical_utility_tool(self) -> None:
+        assert get_server_name("utility____save_data") == "utility"
 
     def test_mcp_tool(self) -> None:
         assert get_server_name("hello-world____helloWorld") == "hello-world"
 
     def test_legacy_bare_name(self) -> None:
-        assert get_server_name("save_data") == "system"
+        assert get_server_name("save_data") == "utility"
 
     def test_unknown_raises(self) -> None:
         with pytest.raises(ValueError):
@@ -173,8 +149,8 @@ class TestGetServerName:
 
 
 class TestGetBareToolName:
-    def test_canonical_system_tool(self) -> None:
-        assert get_bare_tool_name("system____save_data") == "save_data"
+    def test_canonical_utility_tool(self) -> None:
+        assert get_bare_tool_name("utility____save_data") == "save_data"
 
     def test_mcp_tool(self) -> None:
         assert get_bare_tool_name("hello-world____helloWorld") == "helloWorld"
@@ -191,8 +167,11 @@ class TestGetBareToolName:
 
 
 class TestReservedServerNames:
-    def test_system_is_reserved(self) -> None:
-        assert "system" in RESERVED_SERVER_NAMES
+    def test_utility_is_reserved(self) -> None:
+        assert "utility" in RESERVED_SERVER_NAMES
+
+    def test_cc_is_reserved(self) -> None:
+        assert "cc" in RESERVED_SERVER_NAMES
 
     def test_frozenset(self) -> None:
         assert isinstance(RESERVED_SERVER_NAMES, frozenset)

@@ -231,6 +231,69 @@ describe('SkillEditor single tool surface (FIX-20261102-062047)', () => {
     expect(screen.queryByLabelText('Remove run_sql')).toBeNull()
   })
 
+  it('keeps an unavailable bound API tool visible as checked-disabled in the picker', async () => {
+    const apiToolId = 't-api-disabled'
+    const apiSkill: Skill = {
+      ...skill,
+      tool_ids: [apiToolId, 't-run'],
+      tool_bindings: [
+        {
+          tool_id: apiToolId,
+          name: 'zendesk____delete_ticket',
+          original_name: 'delete_ticket',
+          server_slug: 'zendesk',
+          server_name: 'Zendesk Support',
+        },
+        {
+          tool_id: 't-run',
+          name: 'supabase____run_sql',
+          original_name: 'run_sql',
+          server_slug: 'supabase',
+          server_name: 'Supabase',
+        },
+      ],
+    }
+    // The disabled API operation is absent from the browsable catalogue.
+    vi.mocked(useAllTools).mockReturnValue({
+      data: [RUN_SQL],
+      isLoading: false,
+    } as unknown as ReturnType<typeof useAllTools>)
+    getMock.mockImplementation(async (url: string) => {
+      if (url === '/skills/s1') return { data: apiSkill }
+      if (url === '/api-integrations') {
+        return {
+          data: [
+            { id: 'srv-zendesk', name: 'Zendesk Support', slug: 'zendesk', status: 'active' },
+          ],
+        }
+      }
+      return { data: [] }
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <SkillEditor open skill={apiSkill} mode="edit" onClose={vi.fn()} onSaved={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    await screen.findByText('delete_ticket')
+    fireEvent.click(screen.getByText('Select Tools'))
+
+    const disabledCheckbox = (await screen.findByRole('checkbox', {
+      name: 'zendesk____delete_ticket',
+    })) as HTMLInputElement
+    expect(disabledCheckbox.checked).toBe(true)
+    expect(disabledCheckbox.disabled).toBe(true)
+    // Owner display name from the integrations metadata is shown in the picker.
+    expect(screen.getAllByText('Zendesk Support').length).toBeGreaterThanOrEqual(1)
+
+    fireEvent.click(screen.getByText('Confirm Selection'))
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(putMock).toHaveBeenCalled())
+    const [, payload] = putMock.mock.calls[0] as [string, { tool_ids: string[] }]
+    expect(payload.tool_ids).toContain(apiToolId)
+    expect(payload.tool_ids).toContain('t-run')
+  })
+
   it('shows the muted empty indicator when nothing is bound', async () => {
     const bare: Skill = { ...skill, tool_ids: [], tool_bindings: [] }
     vi.mocked(useAllTools).mockReturnValue({

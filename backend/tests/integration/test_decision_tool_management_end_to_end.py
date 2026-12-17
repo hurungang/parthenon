@@ -66,10 +66,10 @@ def test_decision_model_provider_knowledge_is_retrievable() -> None:
 def test_seeder_instructions_teach_decision_tools() -> None:
     from app.services.agents.assistant_seeder import (
         ASSISTANT_SYSTEM_INSTRUCTION,
-        MANAGEMENT_SKILL_INSTRUCTIONS,
+        ROUTING_SOP_INSTRUCTIONS,
     )
 
-    combined = f"{ASSISTANT_SYSTEM_INSTRUCTION}\n{MANAGEMENT_SKILL_INSTRUCTIONS}"
+    combined = f"{ASSISTANT_SYSTEM_INSTRUCTION}\n{ROUTING_SOP_INSTRUCTIONS}"
     lowered = combined.lower()
     assert "decision tool" in lowered
     assert "cheaper" in lowered and "typed" in lowered

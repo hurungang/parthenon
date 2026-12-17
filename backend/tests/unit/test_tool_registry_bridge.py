@@ -63,13 +63,13 @@ def test_build_catalog_always_includes_load_skills(bridge: ToolRegistryBridge) -
 def test_build_catalog_includes_only_permitted_system_tools(
     bridge: ToolRegistryBridge,
 ) -> None:
-    session = _session(permissions=["system____save_data"])
+    session = _session(permissions=["utility____save_data"])
     catalog = asyncio.run(bridge.build_catalog(session))
     names = [t["name"] for t in catalog]
     assert LOAD_SKILLS_TOOL_NAME in names
-    assert "system____save_data" in names
-    assert "system____get_data" not in names
-    entry = next(t for t in catalog if t["name"] == "system____save_data")
+    assert "utility____save_data" in names
+    assert "utility____get_data" not in names
+    entry = next(t for t in catalog if t["name"] == "utility____save_data")
     assert entry["description"]
     assert entry["inputSchema"]["type"] == "object"
 
@@ -165,14 +165,14 @@ async def test_dispatch_routes_system_tool(
     bridge: ToolRegistryBridge, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CONTROL_CENTER_URL", "http://control-center")
-    session = _session(permissions=["system____save_data"])
+    session = _session(permissions=["utility____save_data"])
     mock = AsyncMock(return_value={"result": {"saved": True}})
     monkeypatch.setattr(bridge, "_post_cc", mock)
 
     result = await bridge.dispatch(
         None,
         session,
-        "system____save_data",
+        "utility____save_data",
         {"data_name": "x", "data_value": {}},
     )
 
@@ -232,12 +232,12 @@ def test_oauth_catalog_excludes_plain_system_tools(bridge: ToolRegistryBridge) -
     # Even if a plain system tool sneaks into the permitted set, the OAuth
     # catalog must not surface it (management tools only).
     session = _oauth_session(
-        permissions=["cc____create_skill", "system____save_data"]
+        permissions=["cc____create_skill", "utility____save_data"]
     )
     catalog = asyncio.run(bridge.build_catalog(session))
     names = [t["name"] for t in catalog]
     assert "cc____create_skill" in names
-    assert "system____save_data" not in names
+    assert "utility____save_data" not in names
 
 
 def test_oauth_catalog_omits_unpermitted_management_tools(

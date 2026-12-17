@@ -946,7 +946,7 @@ async def test_tool_calls_resolved_with_mcp_slug_in_chronological_order():
 
 @pytest.mark.asyncio
 async def test_system_tool_call_preserved_with_system_slug():
-    """A system tool call maps to the reserved ``system`` slug.
+    """A utility tool call maps to the reserved ``utility`` slug.
     """
     job_id = uuid.uuid4()
     conv_id = uuid.uuid4()
@@ -954,13 +954,13 @@ async def test_system_tool_call_preserved_with_system_slug():
 
     db = _build_db(
         agent_jobs=[job],
-        tool_call_rows=[(conv_id, job_id, "system____save_data", None)],
+        tool_call_rows=[(conv_id, job_id, "utility____save_data", None)],
     )
     projection = await RuntimeTopologyController().get_active_topology(db)
 
     node = projection.nodes[0]
     assert len(node.tool_calls) == 1
-    assert node.tool_calls[0].mcp_slug == "system"
+    assert node.tool_calls[0].mcp_slug == "utility"
 
 
 @pytest.mark.asyncio
@@ -1216,8 +1216,8 @@ async def test_sanitized_tool_name_resolves_mcp_slug():
 
 @pytest.mark.asyncio
 async def test_bare_legacy_tool_name_stays_system_slug():
-    """A bare legacy system tool name (no separator) still resolves to the
-    reserved ``system`` slug — the fallback must not change that contract.
+    """A bare legacy utility tool name (no separator) still resolves to the
+    reserved ``utility`` slug — the fallback must not change that contract.
     """
     job_id = uuid.uuid4()
     job = _make_agent_job(job_id, uuid.uuid4())
@@ -1228,7 +1228,7 @@ async def test_bare_legacy_tool_name_stays_system_slug():
     )
     projection = await RuntimeTopologyController().get_active_topology(db)
 
-    assert projection.nodes[0].tool_calls[0].mcp_slug == "system"
+    assert projection.nodes[0].tool_calls[0].mcp_slug == "utility"
 
 
 @pytest.mark.asyncio
@@ -1303,11 +1303,11 @@ async def test_tool_call_route_type_propagates():
         agent_jobs=[job],
         runtime_tool_call_rows=[
             (job_id, "github____list_prs", "mcp", None),
-            (job_id, "system____save_data", "system", None),
+            (job_id, "utility____save_data", "system", None),
         ],
     )
     projection = await RuntimeTopologyController().get_active_topology(db)
 
     by_name = {c.tool_name: c for c in projection.nodes[0].tool_calls}
     assert by_name["github____list_prs"].route_type == "mcp"
-    assert by_name["system____save_data"].route_type == "system"
+    assert by_name["utility____save_data"].route_type == "system"

@@ -450,7 +450,7 @@ class CommHubToolClient:
             tool_args["turn_idempotency_key"] = _effective_key
 
         payload: dict[str, Any] = {
-            "tool_name": "system____request_live_test",
+            "tool_name": "utility____request_live_test",
             "tool_args": tool_args,
             "session_id": session_id,
             "agent_type_id": agent_type_id,

@@ -162,7 +162,7 @@ describe('Issue 1 — System Tools Displayed Twice (FIX-20260518-140000)', () =>
     // NOTE: The four reproduction tests that documented the broken duplicated state
     // (system server group contains 6 items, system/save_result appears only once, etc.)
     // have been removed. The duplication bug was fixed in Phase 10 (service-decomposition)
-    // by switching to the system____ naming convention and single-source DB seeding.
+    // by switching to the utility____ naming convention and single-source DB seeding.
     // The golden path test below validates the fixed behaviour.
 
     it('correct (deduplicated) API response produces no duplicates — golden path', () => {

@@ -3,12 +3,12 @@
  *
  * Tool names use the canonical `server____tool` format (four underscores).
  * Reserved server slugs cannot be used for custom MCP servers:
- * - `system`   — built-in system tools (`system____save_data`, …)
+ * - `utility` — built-in utility tools (`utility____save_data`, …)
  * - `decision` — user-defined decision tools (`decision____<name>`)
  */
 export const TOOL_SEPARATOR = '____'
 
-export const RESERVED_SERVER_NAMES: readonly string[] = ['system', 'decision']
+export const RESERVED_SERVER_NAMES: readonly string[] = ['utility', 'decision']
 
 export const DECISION_SERVER_SLUG = 'decision'
 
@@ -36,7 +36,7 @@ export function canonicalizeToolName(name: string): string {
   if (!name) return name
 
   if (name === 'save_result' || name === 'send_notification' || name === 'get_recipient_group') {
-    return `system____${name}`
+    return `utility____${name}`
   }
 
   if (name.includes(TOOL_SEPARATOR)) {

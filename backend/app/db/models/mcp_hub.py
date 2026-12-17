@@ -22,22 +22,54 @@ from app.db.models.token_health import TokenHealthState, TokenRefreshOutcome
 from app.db.session import Base
 
 
-class McpServerStatus(str, enum.Enum):
-    """Connection/sync status of an MCP server."""
+class McpServerKind(str, enum.Enum):
+    """Source kind of a shared tool server.
 
+    ``mcp`` — a native MCP server. ``api`` — a REST API integration; its
+    outbound call target is the active version's ``base_url`` snapshot (see
+    ``ApiIntegrationVersion``), while the tool server's own ``base_url`` is a
+    display mirror updated on activation/rollback only.
+    """
+
+    mcp = "mcp"
+    api = "api"
+
+
+class McpServerStatus(str, enum.Enum):
+    """Lifecycle/connection status of a shared tool server.
+
+    MCP servers use ``active`` / ``inactive`` / ``error``. ``draft`` is used by
+    API integrations only (a draft integration exposes nothing).
+    """
+
+    draft = "draft"
     active = "active"
     inactive = "inactive"
     error = "error"
 
 
+class BuiltinKind(str, enum.Enum):
+    """Classification of a platform-built-in component.
+
+    ``system`` — built-in, open: the Utility (formerly System) and Decision
+    MCP entities and their related skills/SOPs/roles.
+    ``control_center`` — built-in, restricted: the Control Center MCP entity
+    and the cc-assistant role / routing SOP / module skills.
+    A NULL column value means user-defined.
+    """
+
+    system = "system"
+    control_center = "control_center"
+
+
 # FIX-20261101-090438 — slugs that denote SYSTEM-MANAGED MCP entities.
-# This is the existing marking convention (the virtual "system"/"decision"
+# This is the existing marking convention (the virtual "utility"/"decision"
 # entities are recognised by slug; creating rows with these slugs is
 # blocked by the router).  The per-tenant Control Center entity (``cc``,
 # seeded by assistant_seeder) is the only DB-backed member: it cannot be
 # edited, deleted, synced, OAuth-configured, and supports NO sessions —
 # the seeder is its only writer; access flows through role/skill grants.
-SYSTEM_MANAGED_SERVER_SLUGS = frozenset({"system", "decision", "cc"})
+SYSTEM_MANAGED_SERVER_SLUGS = frozenset({"utility", "decision", "cc"})
 
 
 class McpServer(Base):
@@ -67,6 +99,23 @@ class McpServer(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     slug: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Source-kind discriminator (shared tool registry across MCP servers and
+    #: API integrations). Existing rows default to ``mcp``.
+    kind: Mapped[McpServerKind] = mapped_column(
+        Enum(McpServerKind, name="mcp_server_kind_enum"),
+        nullable=False,
+        default=McpServerKind.mcp,
+        server_default=McpServerKind.mcp.value,
+    )
+    #: Built-in classification (platform-provided entities). NULL = user-defined.
+    #: ``system`` = Utility/Decision entities (open); ``control_center`` = the
+    #: Control Center entity (restricted). Backfilled from slug at migration time.
+    builtin_kind: Mapped[BuiltinKind | None] = mapped_column(
+        Enum(BuiltinKind, name="builtin_kind_enum"),
+        nullable=True,
+    )
+    #: For ``kind=api`` this is a display mirror updated on activation/rollback;
+    #: the authoritative call target is the active version's ``base_url``.
     base_url: Mapped[str] = mapped_column(String(2000), nullable=False)
     # OAuth configuration for server-level authentication (auto-discovered or
     # manually configured). Holds NON-SECRET discovery parameters only
@@ -104,9 +153,16 @@ class McpServer(Base):
     tools: Mapped[list["McpTool"]] = relationship(
         "McpTool", back_populates="server", cascade="all, delete-orphan"
     )
+    #: One-to-one API-integration profile (present only for ``kind=api``).
+    profile: Mapped["ApiIntegrationProfile | None"] = relationship(
+        "ApiIntegrationProfile",
+        back_populates="tool_server",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self) -> str:
-        return f"<McpServer id={self.id} slug={self.slug}>"
+        return f"<McpServer id={self.id} slug={self.slug} kind={self.kind}>"
 
 
 class McpSessionAuthType(str, enum.Enum):
@@ -142,6 +198,12 @@ class CredentialRequirement(str, enum.Enum):
 
 class McpSession(Base):
     """A named connection configuration on an MCP server with encrypted credentials.
+
+    Structurally unchanged and shared: sessions on a ``kind=api`` tool server
+    are integration-level and shared across all versions (never versioned).
+    For API integrations the allowed ``auth_type`` subset is ``api_key``,
+    ``bearer_token``, ``basic_auth`` and ``none`` (enforced at the service
+    layer); ``oauth2`` and ``passthrough`` remain MCP-only.
 
     ``credential_requirement`` is the authoritative, configuration-time
     declaration of how the server expects credentials. It is written once when
@@ -240,7 +302,14 @@ class McpSession(Base):
 
 
 class McpTool(Base):
-    """A tool synced from an MCP server, namespaced under the server slug.
+    """A tool in the shared registry, namespaced under the server slug.
+
+    Source kind is derived from the owning tool server's ``kind``. For API
+    integrations, a tool row is stable per integration + operation identity
+    across versions: ``api_operation_id`` points at the operation row in the
+    **active version** (re-pointed on activation/rollback, cleared when the
+    operation is absent) and hidden tools keep their row, permission grants
+    and skill bindings. ``server_id`` remains mandatory for both kinds.
 
     Carries a denormalized ``tenant_id`` (defense in depth — tool lookups
     in hot paths do not need to join through the server to prove tenant
@@ -253,6 +322,9 @@ class McpTool(Base):
     __tablename__ = "mcp_tools"
     __table_args__ = (
         UniqueConstraint("server_id", "name", name="uq_mcp_tool_server_name"),
+        UniqueConstraint(
+            "api_operation_id", name="uq_mcp_tools_api_operation_id"
+        ),
         Index("ix_mcp_tools_tenant_id", "tenant_id"),
     )
 
@@ -261,6 +333,18 @@ class McpTool(Base):
     )
     server_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("mcp_servers.id", ondelete="CASCADE"), nullable=False
+    )
+    #: Optional link to the active version's operation row for API-integration
+    #: tools (unset for MCP tools). ``SET NULL`` so removing a version/catalogue
+    #: row never cascades away the stable tool row (and its grants/bindings).
+    api_operation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "api_operations.id",
+            ondelete="SET NULL",
+            name="fk_mcp_tools_api_operation_id",
+        ),
+        nullable=True,
     )
     # Denormalized tenant binding — must always equal the owning server's tenant.
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -292,6 +376,11 @@ class McpTool(Base):
 
     # Relationships
     server: Mapped["McpServer"] = relationship("McpServer", back_populates="tools")
+    api_operation: Mapped["ApiOperation | None"] = relationship(
+        "ApiOperation",
+        back_populates="projected_tool",
+        foreign_keys=[api_operation_id],
+    )
     permissions: Mapped[list["ToolPermission"]] = relationship(
         "ToolPermission", back_populates="tool", cascade="all, delete-orphan"
     )

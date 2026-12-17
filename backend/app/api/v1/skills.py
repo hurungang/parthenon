@@ -8,11 +8,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select, delete
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import require_permission
+from app.api.deps import require_permission, identity_has_permission
 from app.api.v1.mcp_hub import (
     SYSTEM_TOOL_IDS,
 )
-from app.core.resource_types import RT_AGENT_SKILLS
+from app.core.resource_types import (
+    RT_AGENT_SKILLS,
+    RT_INTEGRATION_CONTROL_CENTER,
+    RT_INTEGRATION_SYSTEM_MCP,
+)
 from app.core.tenant_context import get_tenant_context
 from app.db.session import DbSession
 from app.db.models.mcp_hub import McpTool, McpServer
@@ -225,12 +229,34 @@ async def list_skills(
         .limit(limit)
     )
     skills = list(result.scalars().all())
+
+    # Built-in components are invisible by default: control-center-kind
+    # skills only for integration::control_center:read holders, system-kind
+    # only for integration::system_mcp:read holders.
+    cc_read = await identity_has_permission(
+        request, db, RT_INTEGRATION_CONTROL_CENTER, "read"
+    )
+    system_read = await identity_has_permission(
+        request, db, RT_INTEGRATION_SYSTEM_MCP, "read"
+    )
+    if not (cc_read and system_read):
+        visible: list[Any] = []
+        for skill in skills:
+            kind = skill.builtin_kind
+            kind_value = kind.value if hasattr(kind, "value") else kind
+            if kind_value == "control_center" and not cc_read:
+                continue
+            if kind_value == "system" and not system_read:
+                continue
+            visible.append(skill)
+        skills = visible
+
     tenant_id = _tenant_id_from(request)
     return [await _build_skill_read(db, s, tenant_id) for s in skills]
 
 
 async def _validate_tool_ids(
-    db, tool_ids: list[uuid.UUID], tenant_id: uuid.UUID | None
+    db, request: Request, tool_ids: list[uuid.UUID], tenant_id: uuid.UUID | None
 ) -> None:
     """Validate every tool id bound to a skill.
 
@@ -239,21 +265,76 @@ async def _validate_tool_ids(
       ``resolve_virtual_tool_id`` (must exist AND be enabled in the
       caller's tenant — a foreign tenant's decision id 422s).
     - Everything else must be an existing McpTool row.
+
+    Built-in-kind boundary (read + execute required to BIND a tool into a
+    skill): a ``control_center``-kind tool needs
+    ``integration::control_center:read`` AND ``:execute``; a ``system``-kind
+    tool needs ``integration::system_mcp:read`` AND ``:execute``.
     """
+    from app.services.agents.system_tool_registry import SystemToolRegistry
     from app.services.system_one.decision_tool_service import resolve_virtual_tool_id
+
+    def _required_permission(kind: str, action: str) -> HTTPException:
+        resource = (
+            RT_INTEGRATION_CONTROL_CENTER
+            if kind == "control_center"
+            else RT_INTEGRATION_SYSTEM_MCP
+        )
+        label = "Control Center" if kind == "control_center" else "built-in system"
+        return HTTPException(
+            status_code=403,
+            detail=(
+                f"Binding a {label} MCP tool requires {resource}:{action}."
+            ),
+        )
 
     for tool_id in tool_ids:
         if tool_id in SYSTEM_TOOL_IDS:
-            continue
-        decision_tool = await resolve_virtual_tool_id(db, tool_id, tenant_id)
-        if decision_tool is not None:
-            continue
-        tool = await db.get(McpTool, tool_id)
-        if not tool:
-            raise HTTPException(
-                status_code=422,
-                detail=f"MCP tool with id {tool_id} not found",
+            # Virtual registry entry — kind from its category.
+            registry_tool = next(
+                (
+                    t
+                    for t in SystemToolRegistry._tools.values()
+                    if t.mcp_hub_id == tool_id
+                ),
+                None,
             )
+            kind = (
+                "control_center"
+                if registry_tool is not None and registry_tool.category == "management"
+                else "system"
+            )
+        else:
+            decision_tool = await resolve_virtual_tool_id(db, tool_id, tenant_id)
+            if decision_tool is not None:
+                continue
+            row = await db.execute(
+                select(McpTool, McpServer.builtin_kind)
+                .join(McpServer, McpServer.id == McpTool.server_id)
+                .where(McpTool.id == tool_id)
+            ).first()
+            if row is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"MCP tool with id {tool_id} not found",
+                )
+            kind_value = row[1]
+            kind = (
+                kind_value.value if hasattr(kind_value, "value") else kind_value
+            ) if kind_value is not None else None
+
+        if kind == "control_center":
+            for action in ("read", "execute"):
+                if not await identity_has_permission(
+                    request, db, RT_INTEGRATION_CONTROL_CENTER, action
+                ):
+                    raise _required_permission(kind, action)
+        elif kind == "system":
+            for action in ("read", "execute"):
+                if not await identity_has_permission(
+                    request, db, RT_INTEGRATION_SYSTEM_MCP, action
+                ):
+                    raise _required_permission(kind, action)
 
 
 @SkillRouter.post("", response_model=SkillDetailRead, status_code=status.HTTP_201_CREATED)
@@ -264,7 +345,7 @@ async def create_skill(
     _: dict = Depends(require_permission(RT_AGENT_SKILLS, "create")),
 ) -> SkillDetailRead:
     tenant_id = _tenant_id_from(request)
-    await _validate_tool_ids(db, body.tool_ids, tenant_id)
+    await _validate_tool_ids(db, request, body.tool_ids, tenant_id)
     skill = Skill(
         name=body.name,
         description=body.description,
@@ -328,7 +409,7 @@ async def update_skill(
 
     if body.tool_ids is not None:
         # Validate new tool IDs (system + virtual decision tools included)
-        await _validate_tool_ids(db, body.tool_ids, tenant_id)
+        await _validate_tool_ids(db, request, body.tool_ids, tenant_id)
         # Remove old bindings
         await db.execute(delete(SkillToolBinding).where(SkillToolBinding.skill_id == skill_id))
         # The identity map caches the eagerly-loaded collection — expire it so

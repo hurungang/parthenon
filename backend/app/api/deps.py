@@ -645,6 +645,42 @@ async def identity_has_permission(
     return bool(auth.allowed)
 
 
+async def visible_builtin_kinds(request: Request, db: AsyncSession) -> set[str]:
+    """Which built-in component kinds the caller may see.
+
+    cc-assistant-sop-role-permission: seeded (built-in) components are
+    invisible by default.  ``system``-kind rows require
+    ``integration::system_mcp:read``; ``control_center``-kind rows require
+    ``integration::control_center:read``.  Super admin sees everything.
+    """
+    kinds: set[str] = set()
+    from app.core.resource_types import (
+        RT_INTEGRATION_CONTROL_CENTER,
+        RT_INTEGRATION_SYSTEM_MCP,
+    )
+
+    if await identity_has_permission(request, db, RT_INTEGRATION_SYSTEM_MCP, "read"):
+        kinds.add("system")
+    if await identity_has_permission(request, db, RT_INTEGRATION_CONTROL_CENTER, "read"):
+        kinds.add("control_center")
+    return kinds
+
+
+def filter_builtin_rows(rows: list[Any], kinds: set[str]) -> list[Any]:
+    """Drop rows whose ``builtin_kind`` is set but not in the visible kinds.
+
+    ``builtin_kind IS NULL`` (user-defined) rows always pass through.
+    """
+    visible: list[Any] = []
+    for row in rows:
+        kind = getattr(row, "builtin_kind", None)
+        kind_value = kind.value if hasattr(kind, "value") else kind
+        if kind_value is not None and kind_value not in kinds:
+            continue
+        visible.append(row)
+    return visible
+
+
 def require_permission(module: str, action: str) -> Callable:
     """Dependency factory: returns a FastAPI dependency that enforces permission-engine access.
 

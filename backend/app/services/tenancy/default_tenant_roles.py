@@ -61,6 +61,7 @@ from app.core.resource_types import (
     RT_AGENT_TRAILS,
     RT_API_KEYS,
     RT_INTEGRATION_MCP_HUB,
+    RT_INTEGRATION_SYSTEM_MCP,
     RT_INTEGRATION_NOTIFICATIONS,
     RT_SYSTEM_CONFIG,
     RT_SYSTEM_OBSERVABILITY,
@@ -173,8 +174,11 @@ AGENT_MANAGER_PRESET: Final[DefaultTenantRolePreset] = DefaultTenantRolePreset(
         RT_AGENT_OUTPUTS: frozenset({"read"}),
         RT_AGENT_SCRIPTS: frozenset({"read", "manage"}),
         # Reads needed to configure agents (MCP tool visibility) and to
-        # inspect the permission setup the agents rely on.
+        # inspect the permission setup the agents rely on.  Built-in
+        # system-kind MCP entities (Utility/Decision) are OPEN to managers
+        # by design: read to see them, execute to test their tools.
         RT_INTEGRATION_MCP_HUB: frozenset({"read"}),
+        RT_INTEGRATION_SYSTEM_MCP: frozenset({"read", "execute"}),
         RT_SYSTEM_PERMISSIONS: frozenset({"read"}),
     },
 )

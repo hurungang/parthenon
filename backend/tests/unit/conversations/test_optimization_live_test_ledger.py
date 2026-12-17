@@ -1165,13 +1165,13 @@ class TestSessionAudit:
 
         db_session.add_all(
             [
-                _call("system____execute_script"),
-                _call("system____execute_script"),
+                _call("utility____execute_script"),
+                _call("utility____execute_script"),
                 # Live calls the approved script made (ledger pointer set).
                 _call(f"crm____searchCustomers", live_id=created.request_id),
                 _call(f"crm____createOrder", live_id=created.request_id),
                 # An ordinary conversation tool call is neither replay nor live.
-                _call("system____save_data"),
+                _call("utility____save_data"),
             ]
         )
         await db_session.flush()

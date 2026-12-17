@@ -71,6 +71,7 @@ const AGENTS_CHILDREN = [
 
 const INTEGRATIONS_CHILDREN = [
   'nav.mcpHub',
+  'nav.apiIntegrations',
   'nav.apiKeys',
   'nav.agentClients',
   'nav.notifications',
@@ -139,14 +140,14 @@ describe('AppShell — sidebar structure', () => {
     expect(AGENTS_CHILDREN).toHaveLength(13)
   })
 
-  it('renders the Integrations group with exactly 4 children (in declaration order)', async () => {
+  it('renders the Integrations group with exactly 5 children (in declaration order)', async () => {
     mockPathname = '/mcp'
     const { AppShell } = await import('../app/AppShell')
     render(<AppShell />, { wrapper })
     for (const label of INTEGRATIONS_CHILDREN) {
       expect(screen.getAllByText(label).length).toBeGreaterThanOrEqual(1)
     }
-    expect(INTEGRATIONS_CHILDREN).toHaveLength(4)
+    expect(INTEGRATIONS_CHILDREN).toHaveLength(5)
   })
 
   it('renders the System group with exactly 4 children (in declaration order)', async () => {
@@ -293,6 +294,21 @@ describe('AppShell — sidebar interactions', () => {
       (btn) => btn.closest('.MuiListItemButton-root')?.classList.contains('Mui-selected') ?? false,
     )
     expect(anySelected).toBe(true)
+  })
+
+  it('marks API Integrations active and expands Integrations on a nested upgrade route', async () => {
+    mockPathname = '/api-integrations/int-1/upgrade'
+    const { AppShell } = await import('../app/AppShell')
+    render(<AppShell />, { wrapper })
+
+    const labels = screen.getAllByText('nav.apiIntegrations')
+    const anySelected = labels.some(
+      (btn) =>
+        btn.closest('.MuiListItemButton-root')?.classList.contains('Mui-selected') ?? false,
+    )
+    expect(anySelected).toBe(true)
+    // Group auto-expanded for the nested route
+    expect(screen.getAllByText('nav.mcpHub').length).toBeGreaterThanOrEqual(1)
   })
 
   it('marks the active group header as selected when any child is active', async () => {

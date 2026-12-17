@@ -60,7 +60,7 @@ def test_to_public_context_excludes_identity_token() -> None:
         initialized=True,
         identity_token="super-secret-token",
         agent_role_id="role-1",
-        permissions=["system____save_data"],
+        permissions=["utility____save_data"],
         skills=[{"name": "skill"}],
         api_key_name="my-key",
     )

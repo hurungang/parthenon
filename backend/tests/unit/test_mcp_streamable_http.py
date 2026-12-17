@@ -38,7 +38,7 @@ def _authed_state(**overrides: Any) -> SimpleNamespace:
         identity_token="server-side-token",
         api_key_agent_identity_id="identity-1",
         api_key_agent_role_id="role-1",
-        api_key_permissions=["system____save_data"],
+        api_key_permissions=["utility____save_data"],
         api_key_skills=[],
         api_key_name="test-key",
     )

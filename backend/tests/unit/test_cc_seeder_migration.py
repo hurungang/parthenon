@@ -1,17 +1,10 @@
-"""FIX-20261101-000319 — AssistantSeeder migration to the ``cc____`` namespace.
+"""Legacy cc-entity migration tests (FIX-20261101-000319 lineage).
 
-A tenant provisioned by the PREVIOUS seeder version has:
-  - per-tenant mirror ``McpTool`` rows named ``system____<mgmt>`` under the
-    per-tenant ``system`` server,
-  - the assistant management skill bound to those rows.
-
-After seeding with the new code the tenant must have:
-  - a per-tenant "Control Center" McpServer (slug ``cc``),
-  - per-tenant ``cc____<bare>`` McpTool rows for all management + meta tools,
-  - the management skill rebound to the NEW cc rows,
-  - the OLD ``system____<mgmt>`` rows retired (gone — not grantable/listed),
-  - general ``system____`` rows untouched.
-Idempotent across restarts.
+Simulates the pre-``cc____`` state — management/meta rows named
+``system____<bare>`` on the old per-tenant "system" server, bound to the
+legacy monolithic skill — and asserts the current AssistantSeeder migrates
+them onto the per-tenant Control Center entity, retires the legacy rows and
+the legacy skill, and provisions the module-skill split.
 """
 from __future__ import annotations
 
@@ -24,10 +17,11 @@ from app.db.models.mcp_hub import McpServer, McpTool
 from app.db.models.skills import Skill, SkillToolBinding
 from app.db.models.tenant import Tenant
 from app.services.agents.assistant_seeder import (
-    MANAGEMENT_SKILL_NAME,
+    LEGACY_MANAGEMENT_SKILL_NAME,
     AssistantSeeder,
     _tenant_cc_server_id,
 )
+from app.services.agents.cc_module_taxonomy import CC_MODULE_TOOLS
 from app.services.agents.system_tool_registry import SystemToolRegistry
 
 _MANAGEMENT = SystemToolRegistry.get_management_tool_names()
@@ -65,10 +59,21 @@ async def _seed_old_style(session, tenant_id) -> None:
     skill = (
         await session.execute(
             select(Skill).where(
-                Skill.name == MANAGEMENT_SKILL_NAME, Skill.tenant_id == tenant_id
+                Skill.name == LEGACY_MANAGEMENT_SKILL_NAME,
+                Skill.tenant_id == tenant_id,
             )
         )
-    ).scalar_one()
+    ).scalar_one_or_none()
+    if skill is None:
+        skill = Skill(
+            tenant_id=tenant_id,
+            name=LEGACY_MANAGEMENT_SKILL_NAME,
+            description="legacy monolithic management skill",
+            is_active=True,
+            is_system=True,
+        )
+        session.add(skill)
+        await session.flush()
     order = 0
     for bare in sorted(_SEEDED):
         row_id = uuid.uuid5(
@@ -93,15 +98,27 @@ async def _seed_old_style(session, tenant_id) -> None:
     await session.flush()
 
 
+async def _legacy_skill_rows(session, tenant_id):
+    return (
+        await session.execute(
+            select(McpTool).where(
+                McpTool.tenant_id == tenant_id,
+                McpTool.name.like("system____%"),
+                McpTool.original_name.in_(_SEEDED),
+            )
+        )
+    ).scalars().all()
+
+
 @pytest.mark.asyncio
 async def test_seeder_provisions_cc_entity_and_migrates_bindings(db_session) -> None:
     tenant = await _create_tenant(db_session, "cc-mig-a")
-    await AssistantSeeder().run(db_session)  # seed old-style (v1) rows first
+    await AssistantSeeder().run(db_session)
     await db_session.commit()
     await _seed_old_style(db_session, tenant.id)
     await db_session.commit()
 
-    # Now run the NEW seeder — must migrate.
+    # Now run the seeder again — must migrate the legacy state.
     await AssistantSeeder().run(db_session)
     await db_session.commit()
 
@@ -121,47 +138,27 @@ async def test_seeder_provisions_cc_entity_and_migrates_bindings(db_session) -> 
     ).scalars().all()
     by_original = {t.original_name: t for t in cc_rows}
     # cc rows = management + the 4 meta tools, PLUS human_intervene (a
-    # general meta tool that keeps its system____ name but needs a
-    # per-tenant row on the CC server so the skill can bind it).
+    # general meta tool that keeps its utility____ name but needs a
+    # per-tenant row on the CC server so the dispatch can resolve it).
     assert set(by_original) == _SEEDED | {"human_intervene"}
     for bare, row in by_original.items():
-        expected_prefix = "system____" if bare == "human_intervene" else "cc____"
+        expected_prefix = "utility____" if bare == "human_intervene" else "cc____"
         assert row.name == f"{expected_prefix}{bare}"
         assert row.is_active is True
 
     # Old system____ management rows are retired.
-    legacy_rows = (
+    assert await _legacy_skill_rows(db_session, tenant.id) == []
+
+    # The legacy monolithic skill is retired by the split.
+    legacy_skill = (
         await db_session.execute(
-            select(McpTool).where(
-                McpTool.tenant_id == tenant.id,
-                McpTool.name.like("system____%"),
-                McpTool.original_name.in_(_SEEDED),
-            )
-        )
-    ).scalars().all()
-    assert legacy_rows == []
-
-    # The management skill is bound ONLY to the new cc rows now.
-    skill = (
-        await session_exec_skill(db_session, tenant.id)
-    )
-    bindings = (
-        await db_session.execute(
-            select(SkillToolBinding).where(SkillToolBinding.skill_id == skill.id)
-        )
-    ).scalars().all()
-    bound_ids = {b.tool_id for b in bindings}
-    assert bound_ids == {t.id for t in cc_rows}
-
-
-async def session_exec_skill(session, tenant_id) -> Skill:
-    return (
-        await session.execute(
             select(Skill).where(
-                Skill.name == MANAGEMENT_SKILL_NAME, Skill.tenant_id == tenant_id
+                Skill.name == LEGACY_MANAGEMENT_SKILL_NAME,
+                Skill.tenant_id == tenant.id,
             )
         )
-    ).scalar_one()
+    ).scalar_one_or_none()
+    assert legacy_skill is None
 
 
 @pytest.mark.asyncio
@@ -185,24 +182,19 @@ async def test_seeder_migration_is_idempotent_across_restarts(db_session) -> Non
     ).scalars().all()
     assert len(cc_rows) == len(_SEEDED) + 1  # no duplicates (+ human_intervene)
 
-    skill = await session_exec_skill(db_session, tenant.id)
-    bindings = (
+    module_bindings = (
         await db_session.execute(
-            select(SkillToolBinding).where(SkillToolBinding.skill_id == skill.id)
-        )
-    ).scalars().all()
-    assert len(bindings) == len(_SEEDED) + 1  # no duplicates (+ human_intervene)
-
-    legacy_rows = (
-        await db_session.execute(
-            select(McpTool).where(
-                McpTool.tenant_id == tenant.id,
-                McpTool.name.like("system____%"),
-                McpTool.original_name.in_(_SEEDED),
+            select(SkillToolBinding)
+            .join(Skill, Skill.id == SkillToolBinding.skill_id)
+            .where(
+                Skill.tenant_id == tenant.id,
+                Skill.name.in_(CC_MODULE_TOOLS.keys()),
             )
         )
     ).scalars().all()
-    assert legacy_rows == []
+    assert len(module_bindings) == 109  # execution tools, bound exactly once
+
+    assert await _legacy_skill_rows(db_session, tenant.id) == []
 
 
 @pytest.mark.asyncio
@@ -211,47 +203,4 @@ async def test_seeder_fresh_tenant_has_no_legacy_rows(db_session) -> None:
     await AssistantSeeder().run(db_session)
     await db_session.commit()
 
-    legacy_rows = (
-        await db_session.execute(
-            select(McpTool).where(
-                McpTool.tenant_id == tenant.id,
-                McpTool.name.like("system____%"),
-                McpTool.original_name.in_(_SEEDED),
-            )
-        )
-    ).scalars().all()
-    assert legacy_rows == []
-
-    cc_server = await db_session.get(McpServer, _tenant_cc_server_id(tenant.id))
-    assert cc_server is not None
-    assert cc_server.slug == "cc"
-
-
-@pytest.mark.asyncio
-async def test_seeder_keeps_general_system_rows_intact(db_session) -> None:
-    """General tools bound to the management skill via system rows survive."""
-    tenant = await _create_tenant(db_session, "cc-mig-d")
-    await AssistantSeeder().run(db_session)
-    await db_session.commit()
-
-    # A general system tool row (e.g. system____save_data mirror) exists and
-    # stays after the migration runs.
-    general_row = McpTool(
-        id=uuid.uuid5(uuid.NAMESPACE_OID, f"parthenon:general:{tenant.id}"),
-        tenant_id=tenant.id,
-        server_id=uuid.uuid5(uuid.NAMESPACE_OID, f"parthenon:system-server:{tenant.id}"),
-        name="system____save_data",
-        original_name="save_data",
-        description="general",
-        input_schema={"type": "object", "properties": {}},
-        is_active=True,
-    )
-    db_session.add(general_row)
-    await db_session.commit()
-
-    await AssistantSeeder().run(db_session)
-    await db_session.commit()
-
-    still_there = await db_session.get(McpTool, general_row.id)
-    assert still_there is not None
-    assert still_there.name == "system____save_data"
+    assert await _legacy_skill_rows(db_session, tenant.id) == []

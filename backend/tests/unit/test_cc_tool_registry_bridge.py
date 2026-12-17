@@ -7,7 +7,7 @@ Bridge behavior:
   - ungranted direct calls are denied (structured for OAuth, PermissionError
     for API-key sessions),
   - delete-shaped cc calls are declined,
-  - ``system____`` routing is unchanged.
+  - ``utility____`` routing is unchanged.
 """
 from __future__ import annotations
 
@@ -54,11 +54,11 @@ def test_oauth_catalog_lists_granted_cc_tools(bridge: ToolRegistryBridge) -> Non
 
 
 def test_oauth_catalog_excludes_general_system_tools(bridge: ToolRegistryBridge) -> None:
-    session = _oauth_session(permissions=["cc____create_skill", "system____save_data"])
+    session = _oauth_session(permissions=["cc____create_skill", "utility____save_data"])
     catalog = asyncio.run(bridge.build_catalog(session))
     names = [t["name"] for t in catalog]
     assert "cc____create_skill" in names
-    assert "system____save_data" not in names
+    assert "utility____save_data" not in names
 
 
 def test_oauth_catalog_omits_ungranted_cc_tools(bridge: ToolRegistryBridge) -> None:

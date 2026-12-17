@@ -32,6 +32,7 @@ from app.core.resource_types import (
     RT_AGENT_SOPS,
     RT_AGENT_TRAILS,
     RT_API_KEYS,
+    RT_INTEGRATION_API_INTEGRATION,
     RT_INTEGRATION_MCP_HUB,
     RT_INTEGRATION_NOTIFICATIONS,
     RT_SYSTEM_DECISION_TOOLS,
@@ -48,13 +49,13 @@ TOOL_SEPARATOR = "____"
 
 #: Server slug of the dedicated Control Center management entity.  Management
 #: tools surface canonically as ``cc____<bare>`` (FIX-20261101-000319);
-#: general tools remain ``system____<bare>``.
+#: general tools surface as ``utility____<bare>`` (renamed from ``system____``).
 CC_SERVER_SLUG = "cc"
-SYSTEM_SERVER_SLUG = "system"
+UTILITY_SERVER_SLUG = "utility"
 
 #: Tool categories.  ``management`` tools belong to the dedicated Control
 #: Center MCP entity (``cc____`` namespace); ``general`` tools stay in the
-#: generic System entity (``system____`` namespace).
+#: generic Utility entity (``utility____`` namespace).
 TOOL_CATEGORIES = frozenset({"general", "management"})
 
 
@@ -94,7 +95,7 @@ class SystemTool:
         ``"general"`` (default) or ``"management"``.  Management-category
         tools surface canonically as ``cc____<bare>`` under the dedicated
         per-tenant Control Center MCP entity; general tools surface as
-        ``system____<bare>`` under the generic System entity
+        ``utility____<bare>`` under the generic Utility entity
         (FIX-20261101-000319).
     """
 
@@ -148,7 +149,7 @@ class SystemTool:
     @property
     def server_slug(self) -> str:
         """Server slug of the entity this tool belongs to (``cc`` or ``system``)."""
-        return CC_SERVER_SLUG if self.category == "management" else SYSTEM_SERVER_SLUG
+        return CC_SERVER_SLUG if self.category == "management" else UTILITY_SERVER_SLUG
 
     @property
     def openai_schema(self) -> dict[str, Any]:
@@ -164,7 +165,7 @@ class SystemTool:
 
     @property
     def canonical_name(self) -> str:
-        """Full canonical name — category-aware ``cc____<name>`` / ``system____<name>``."""
+        """Full canonical name — category-aware ``cc____<name>`` / ``utility____<name>``."""
         return f"{self.server_slug}{TOOL_SEPARATOR}{self.name}"
 
 
@@ -247,7 +248,7 @@ class SystemToolRegistry:
         into the generic System entity; they belong to the dedicated
         Control Center entity (see :meth:`get_cc_mcp_hub_entries`).
 
-        Each dict contains ``id``, ``name`` (canonical ``system____<bare>``),
+        Each dict contains ``id``, ``name`` (canonical ``utility____<bare>``),
         ``original_name``, ``description``, and ``input_schema``.
         Consumers use these to build framework-specific objects without
         importing this module's dependencies.
@@ -255,7 +256,7 @@ class SystemToolRegistry:
         return [
             {
                 "id": tool.mcp_hub_id,
-                "name": f"system{TOOL_SEPARATOR}{tool.name}",
+                "name": f"{UTILITY_SERVER_SLUG}{TOOL_SEPARATOR}{tool.name}",
                 "original_name": tool.name,
                 "description": tool.description,
                 "input_schema": tool.parameters,
@@ -323,7 +324,7 @@ class SystemToolRegistry:
         bare = name
         for prefix in (
             CC_SERVER_SLUG + TOOL_SEPARATOR,
-            SYSTEM_SERVER_SLUG + TOOL_SEPARATOR,
+            UTILITY_SERVER_SLUG + TOOL_SEPARATOR,
         ):
             if name.startswith(prefix):
                 bare = name[len(prefix):]
@@ -373,23 +374,17 @@ class SystemToolRegistry:
 
         Accepts all supported naming formats (both namespaces — used for
         ROUTING decisions, not for canonical display):
-        - Canonical ``system____save_result`` / ``cc____create_skill``
+        - Canonical ``utility____save_result`` / ``cc____create_skill``
         - Bare ``save_result`` / ``create_skill``
-        - Old display ``system/save_result``
-        - Old sanitised ``system_save_result``
         """
         if name in cls._tools:
             return True
         for prefix in (
-            SYSTEM_SERVER_SLUG + TOOL_SEPARATOR,
+            UTILITY_SERVER_SLUG + TOOL_SEPARATOR,
             CC_SERVER_SLUG + TOOL_SEPARATOR,
         ):
             if name.startswith(prefix):
                 return name[len(prefix):] in cls._tools
-        if name.startswith("system/"):
-            return name[len("system/"):] in cls._tools
-        if name.startswith("system_"):
-            return name[len("system_"):] in cls._tools
         return False
 
     @classmethod
@@ -397,15 +392,15 @@ class SystemToolRegistry:
         """Parse a tool name into ``(server, bare_tool)``.
 
         Returns the CATEGORY-AWARE server slug (``"cc"`` for management
-        tools, ``"system"`` for general tools) if the name refers to a
+        tools, ``"utility"`` for general tools) if the name refers to a
         registered built-in tool in any supported format, or ``None``
         otherwise.
         """
         if TOOL_SEPARATOR in name:
             parts = name.split(TOOL_SEPARATOR)
-            if len(parts) == 2 and parts[0] in (SYSTEM_SERVER_SLUG, CC_SERVER_SLUG):
+            if len(parts) == 2 and parts[0] in (UTILITY_SERVER_SLUG, CC_SERVER_SLUG):
                 if parts[1] in cls._tools:
-                    # Category-aware: a system____ prefix over a management
+                    # Category-aware: a utility____ prefix over a management
                     # tool canonicalizes to cc (legacy tolerance).
                     tool = cls._tools[parts[1]]
                     return (tool.server_slug, parts[1])
@@ -417,7 +412,7 @@ class SystemToolRegistry:
     def canonicalize_name(cls, name: str) -> str | None:
         """Convert *name* to its canonical category-aware ``server____<bare>`` form.
 
-        Management tools → ``cc____<bare>``; general tools → ``system____<bare>``.
+        Management tools → ``cc____<bare>``; general tools → ``utility____<bare>``.
         Returns ``None`` for names that do not match any registered tool.
         """
         parsed = cls.parse_name(name)
@@ -1225,6 +1220,9 @@ _PARENT_USER_ROLE = _ParentScope(
     family="user_role", reference_fields=("role_id", "role")
 )
 _PARENT_TENANT = _ParentScope(family="tenant", reference_fields=())
+_PARENT_API_INTEGRATION = _ParentScope(
+    family="api_integration", reference_fields=("integration_id", "integration")
+)
 
 #: The family table — the single source of truth for the management toolset.
 #: The first ten families are the original Agents-menu set; their order and
@@ -1403,6 +1401,22 @@ _MANAGEMENT_RESOURCES: tuple[_ManagementFamilySpec, ...] = (
         RT_TENANT_IDENTITY_PROVIDERS,
         create_action="manage",
         update_action="manage",
+    ),
+    # ── Integrations: API integrations (shared tool registry, kind=api) ────
+    _spec(
+        "api_integration",
+        "api_integrations",
+        RT_INTEGRATION_API_INTEGRATION,
+        create_action="manage",
+        update_action="manage",
+    ),
+    _spec(
+        "api_session",
+        "api_sessions",
+        RT_INTEGRATION_API_INTEGRATION,
+        create_action="manage",
+        update_action="manage",
+        parent=_PARENT_API_INTEGRATION,
     ),
 )
 
@@ -1790,6 +1804,13 @@ _MCP_SESSION_AUTH_TYPES: tuple[str, ...] = (
     "none",
     "passthrough",
 )  # McpSessionAuthType
+#: API-session auth subset (oauth2 and passthrough remain MCP-only).
+_API_SESSION_AUTH_TYPES: tuple[str, ...] = (
+    "api_key",
+    "bearer_token",
+    "basic_auth",
+    "none",
+)
 _CREDENTIAL_REQUIREMENTS: tuple[str, ...] = (
     "platform_held",
     "per_identity",
@@ -2783,6 +2804,221 @@ _MANAGEMENT_DATA_FIELDS: dict[str, dict[str, Any]] = {
             "subject to the tenant's users quota."
         ),
     },
+    "api_integration": {
+        "fields": {
+            "description": _s("Short description of the API integration."),
+            "slug": _s(
+                "URL-safe slug, unique per tenant across MCP servers and API "
+                "integrations (REQUIRED at create; editable only while the "
+                "integration has no specification or projected tools — immutable once "
+                f"a specification is imported). Pattern: {_SLUG_PATTERN_HINT}. "
+                "Reserved: system, decision, cc and their '-' prefixes."
+            ),
+            "spec_content": _s(
+                "Initial OpenAPI 3.x JSON or YAML specification text (create, or "
+                "update only while no version exists yet). Creates draft version 1 "
+                "with the FULL operation catalogue, all operations unexposed. Invalid "
+                "specs create nothing. Provide either spec_content or spec_source_url."
+            ),
+            "spec_format": _enum_field(
+                ("json", "yaml"),
+                "Format of spec_content/spec_source_url (optional; auto-detected when omitted).",
+            ),
+            "spec_source_url": _s(
+                "Optional URL of an OpenAPI 3.x JSON/YAML specification to retrieve "
+                "for the initial import (create, or update only while no version "
+                "exists yet). Requires an absolute http/https URL with no embedded "
+                "credentials; the URL is saved with version 1 so future upgrades can "
+                "retrieve the latest specification from it. Provide either "
+                "spec_content or spec_source_url."
+            ),
+            "operation_curation": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "version": _s(
+                            "Version id or version_number to curate; defaults to the "
+                            "latest editable version."
+                        ),
+                        "operation_key": _s(
+                            "REQUIRED operation_key from the version catalogue."
+                        ),
+                        "is_selected": _bool_field(
+                            "Expose (true) or hide (false) this operation in place — "
+                            "never creates a version."
+                        ),
+                        "curated_description": _s(
+                            "Curated tool description override (empty string clears "
+                            "it). Omit to leave unchanged."
+                        ),
+                    },
+                    "required": ["operation_key"],
+                    "additionalProperties": False,
+                },
+                "description": (
+                    "In-place curation/exposure edits (update only). Active-version "
+                    "toggles project/unproject tools immediately; draft/inactive "
+                    "versions store catalogue only; view-only inactive versions are "
+                    "rejected."
+                ),
+            },
+            "candidate_spec_content": _s(
+                "Upgraded OpenAPI 3.x spec content (update only). Compared against the "
+                "active version; saves a NEW non-active draft version ONLY when "
+                "something changed, else returns 'No changes' and creates nothing. "
+                "Invalid specs/collisions create nothing. Never activates automatically."
+            ),
+            "candidate_spec_format": _enum_field(
+                ("json", "yaml"),
+                "Format of candidate_spec_content/candidate_spec_source_url "
+                "(optional; auto-detected when omitted).",
+            ),
+            "candidate_spec_source_url": _s(
+                "Optional URL of an upgraded OpenAPI 3.x specification to retrieve "
+                "(update only). Requires an absolute http/https URL with no embedded "
+                "credentials; the URL is saved on the new version and inherited on "
+                "later upgrades unless changed. Provide either candidate_spec_content "
+                "or candidate_spec_source_url; never activates automatically."
+            ),
+            "candidate_curation": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "operation_key": _s("REQUIRED candidate operation_key."),
+                        "is_selected": _bool_field(
+                            "Expose the candidate operation (added operations default unexposed)."
+                        ),
+                        "curated_description": _s(
+                            "Curated description override for the candidate version."
+                        ),
+                    },
+                    "required": ["operation_key"],
+                    "additionalProperties": False,
+                },
+                "description": (
+                    "Candidate operation curation for the upgraded version; matching "
+                    "operations copy forward exposure/descriptions, added operations "
+                    "default unexposed."
+                ),
+            },
+            "activate_version": _s(
+                "Explicitly activate (or rollback to) a version by version id or "
+                "version_number (update only). Requires at least one exposed operation "
+                "with a description and an active usable session; demotes the current "
+                "active version; never automatic."
+            ),
+            "discard_version": _s(
+                "Discard an unactivated draft version by version id or version_number "
+                "(update only). The active version can never be discarded."
+            ),
+            "activate_integration": _bool_field(
+                "Activate the integration by activating its current version (update "
+                "only) — equivalent to the UI Activate/Reactivate integration action; "
+                "explicit only, never automatic."
+            ),
+            "deactivate_integration": _bool_field(
+                "Deactivate the integration (update only): hide projected tools while "
+                "preserving versions, grants and skill bindings. Reactivate with "
+                "activate_integration or activate_version."
+            ),
+        },
+        "get_fields": {
+            "test_operation": {
+                "type": "object",
+                "properties": {
+                    "version": _s(
+                        "Version id or version_number to test; defaults to the active "
+                        "version (else the latest version)."
+                    ),
+                    "operation_key": _s("REQUIRED operation_key from the version catalogue."),
+                    "session_id": _s(
+                        "Optional session id; defaults to the integration's default or "
+                        "sole active session."
+                    ),
+                    "tool_input": _obj_field(
+                        "Arguments matching the operation input schema."
+                    ),
+                },
+                "required": ["operation_key"],
+                "additionalProperties": False,
+                "description": (
+                    "Test one operation (draft, active or historical version) against "
+                    "the configured API session and return the result/error in "
+                    "'test_result'. Read-only diagnostic; creates no version and "
+                    "requires no approval."
+                ),
+            },
+        },
+        "required_create": ("slug",),
+        "create_only": (),
+        "update_only": (
+            "operation_curation",
+            "candidate_spec_content",
+            "candidate_spec_format",
+            "candidate_spec_source_url",
+            "candidate_curation",
+            "activate_version",
+            "discard_version",
+            "activate_integration",
+            "deactivate_integration",
+        ),
+        "merge": (),
+        "note": (
+            "API integration tools share the MCP tool registry under "
+            "`<slug>____<operation>`. Initial import and upgrade save accept inline "
+            "spec content OR a specification URL (spec_source_url / "
+            "candidate_spec_source_url); the URL is saved on the version and inherited "
+            "on later upgrades. `get_api_integration` accepts `test_operation` to try "
+            "an operation (draft/active/historical) against the configured session "
+            "and returns the result/error in `test_result`. Curation edits update a "
+            "version IN PLACE and never create a version; a new version is created "
+            "only when an upgraded spec actually changed; activation is the ONLY "
+            "cutover and rollback is activating an older version; "
+            "`activate_integration` / `deactivate_integration` mirror the UI "
+            "lifecycle buttons; grants, bindings and sessions survive version "
+            "switches. Session credential values are UI-only (configured indicators "
+            "only). Deletion is not exposed. Every write requires the canonical "
+            "preview + approval first: the preview must enumerate operation changes, "
+            "the new-version summary (or 'No changes'), and for activation the "
+            "version, exposed counts and the preserved bindings/sessions note."
+        ),
+    },
+    "api_session": {
+        "fields": {
+            "description": _s("Short description of what this session is for."),
+            "auth_type": _enum_field(
+                _API_SESSION_AUTH_TYPES,
+                "Authentication method (default api_key). oauth2 and passthrough are "
+                "MCP-only and rejected for API sessions.",
+            ),
+            "credential_config": _obj_field(
+                "Non-secret carrier metadata only. Presets: "
+                "{in:'header', name:'Authorization', as_bearer:true} (Bearer — default "
+                "UI preset), {in:'header', name:'X-API-Key'}, {in:'query', "
+                "name:'api_key'}, or Advanced {in:'header', name:'<header>', "
+                "value_template:'<text with {api_key}>'} (value_template MUST include "
+                "{api_key} and never contains the secret). Also supports "
+                "{in:'cookie', name:...}. Never put credential values here."
+            ),
+            "is_default": _bool_field(
+                "Designate this as the integration's default session (at most one; a "
+                "sole session is automatically default)."
+            ),
+            "is_active": _bool_field("Whether the session is active (default true)."),
+        },
+        "required_create": (),
+        "merge": (),
+        "note": (
+            "Sessions belong to ONE API integration and are shared across all versions. "
+            "CREDENTIAL VALUES ARE NOT ACCEPTED OR ECHOED — they are entered and rotated "
+            "in the API Integrations UI and results report a configured indicator only. "
+            "Omitting a credential on update preserves the stored value. Activation "
+            "requires at least one active usable session with its required credentials "
+            "configured."
+        ),
+    },
     "tenant_identity_provider": {
         "fields": {
             "provider_scope": _enum_field(
@@ -2871,6 +3107,7 @@ def _apply_read_schemas(
     parent_props = _parent_reference_properties(spec)
     filters: dict[str, Any] = dict(decl.get("filters") or {})
     read_only_fields: dict[str, Any] = dict(decl.get("read_only_fields") or {})
+    get_fields: dict[str, Any] = dict(decl.get("get_fields") or {})
     extra = {**parent_props, **filters, **read_only_fields}
     read_note = decl.get("read_note") or ""
     if parent_props and spec.parent is not None:
@@ -2878,13 +3115,16 @@ def _apply_read_schemas(
             f" Scoped to the given {spec.parent.display}; omit it to read across "
             "every parent in the workspace."
         )
-    if not extra and not read_note and not family_note:
+    if not extra and not get_fields and not read_note and not family_note:
         return
     for verb, name in (("list", f"list_{spec.plural}"), ("get", f"get_{spec.singular}")):
         tool = SystemToolRegistry.get(name)
         if tool is None:
             continue
-        tool.parameters.setdefault("properties", {}).update(extra)
+        props = dict(extra)
+        if verb == "get":
+            props.update(get_fields)
+        tool.parameters.setdefault("properties", {}).update(props)
         if read_note:
             tool.description = f"{tool.description} {read_note}"
         if family_note and family_note not in tool.description:

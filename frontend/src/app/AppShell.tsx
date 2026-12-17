@@ -28,6 +28,7 @@ import {
 import MenuIcon from '@mui/icons-material/Menu'
 import DashboardIcon from '@mui/icons-material/Dashboard'
 import HubIcon from '@mui/icons-material/Hub'
+import ApiIcon from '@mui/icons-material/Api'
 import BuildIcon from '@mui/icons-material/Build'
 import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
@@ -142,6 +143,7 @@ const NAV_GROUPS: NavGroup[] = [
     icon: <HubIcon />,
     children: [
       { labelKey: 'nav.mcpHub', path: '/mcp', icon: <HubIcon /> },
+      { labelKey: 'nav.apiIntegrations', path: '/api-integrations', icon: <ApiIcon /> },
       { labelKey: 'nav.apiKeys', path: '/api-keys', icon: <SecurityIcon /> },
       { labelKey: 'nav.agentClients', path: '/clients', icon: <SecurityIcon /> },
       { labelKey: 'nav.notifications', path: '/notifications', icon: <NotificationsIcon /> },
@@ -209,6 +211,16 @@ const DEFAULT_EXPANDED_GROUPS: Record<string, boolean> = {
   agents: false,
   integrations: false,
   system: false,
+}
+
+/**
+ * A nav child is active on an exact path match, plus nested sub-routes for
+ * entries that own a route subtree (e.g. /api-integrations/new, /edit, /upgrade).
+ */
+function isNavPathActive(navPath: string, pathname: string): boolean {
+  if (pathname === navPath) return true
+  if (navPath === '/api-integrations') return pathname.startsWith('/api-integrations/')
+  return false
 }
 
 // Shared sx for standalone and child items — subtle grey active state with 8px radius.
@@ -394,7 +406,7 @@ export function AppShell() {
 
   useEffect(() => {
     const activeGroup = navGroups.find((group) =>
-      group.children.some((child) => child.path === location.pathname),
+      group.children.some((child) => isNavPathActive(child.path, location.pathname)),
     )
     setExpandedGroups(() => {
       const next: Record<string, boolean> = {}
@@ -444,7 +456,7 @@ export function AppShell() {
           // the body, regardless of the user's prior collapsed preference — supports
           // deep-link / direct-URL navigation per PRD AC #14 and test plan §4.1.
           const isGroupActive = group.children.some(
-            (child) => child.path === location.pathname,
+            (child) => isNavPathActive(child.path, location.pathname),
           )
           const isExpanded = expandedGroups[group.groupKey] ?? true
           const showChildren = isExpanded || isGroupActive
@@ -471,7 +483,7 @@ export function AppShell() {
                   {group.children.map((child) => (
                     <ListItem key={child.path} disablePadding>
                       <ListItemButton
-                        selected={location.pathname === child.path}
+                        selected={isNavPathActive(child.path, location.pathname)}
                         onClick={() => { navigate(child.path); setMobileOpen(false) }}
                         sx={childItemButtonSx}
                       >

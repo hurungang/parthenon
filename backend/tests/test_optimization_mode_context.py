@@ -645,8 +645,8 @@ class TestIdentityParity:
             for bare in get_optimization_mode_tool_names()
         } | {
             # Phase 9: the always-available skill dispatcher tools.
-            "system____load_skill",
-            "system____use_skill_tool",
+            "utility____load_skill",
+            "utility____use_skill_tool",
         }
         assert set(optimization_ctx.allowed_tools) <= expected_tools
 

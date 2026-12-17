@@ -3,9 +3,9 @@
 All tool names use the canonical ``server____tool`` format with four underscores
 as the separator:
 
-  - System tools: ``system____save_data``, ``system____send_notification``,
-                  ``system____get_recipient_group``, ``system____get_data``,
-                  ``system____get_output``
+  - Utility tools: ``utility____save_data``, ``utility____send_notification``,
+                  ``utility____get_recipient_group``, ``utility____get_data``,
+                  ``utility____get_output``
   - MCP tools:    ``hello-world____helloWorld``, ``github____list_prs``, etc.
 
 The OpenAI API requires tool names to match ``^[a-zA-Z0-9_-]+$``.  The ``____``
@@ -27,8 +27,9 @@ TOOL_SEPARATOR = "____"
 #: ``decision`` is reserved for user-defined decision tools surfaced as
 #: ``decision____<name>``.  ``cc`` is reserved for the Control Center
 #: management entity — its tools surface as ``cc____<name>``
-#: (FIX-20261101-000319).
-RESERVED_SERVER_NAMES: frozenset[str] = frozenset({"system", "decision", "cc"})
+#: (FIX-20261101-000319).  ``utility`` is reserved for the built-in Utility
+#: entity (formerly the "System" entity).
+RESERVED_SERVER_NAMES: frozenset[str] = frozenset({"utility", "decision", "cc"})
 
 #: Server slug of the dedicated Control Center management entity.
 CC_SERVER_SLUG = "cc"
@@ -96,13 +97,9 @@ def parse_tool_name(name: str) -> tuple[str, str]:
         return server, tool
 
     # Legacy bare-name fallback — resolve via the registry's category-aware
-    # server slug (management tools → "cc", general tools → "system").
+    # server slug (management tools → "cc", general tools → "utility").
     if name in SystemToolRegistry.get_names():
         return SystemToolRegistry.parse_name(name)  # type: ignore[return-value]
-    if name.startswith("system/"):
-        return "system", name[len("system/"):]
-    if name.startswith("system_"):
-        return "system", name[len("system_"):]
     raise ValueError(
         f"Tool name '{name}' has no '{TOOL_SEPARATOR}' separator and is not a known "
         "legacy system tool name."

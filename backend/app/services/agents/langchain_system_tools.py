@@ -245,7 +245,7 @@ class LangChainHumanInterveneTool(BaseTool):
                         route_type="system",
                         status=_call_status,
                         duration_ms=int((time.monotonic() - _started) * 1000),
-                        mcp_slug="system",
+                        mcp_slug="utility",
                         error=_call_error,
                     )
                 except Exception as exc:
@@ -384,7 +384,7 @@ class LangChainRequestLiveTestTool(BaseTool):
                         route_type="system",
                         status=_call_status,
                         duration_ms=int((time.monotonic() - _started) * 1000),
-                        mcp_slug="system",
+                        mcp_slug="utility",
                         error=_call_error,
                     )
                 except Exception as exc:

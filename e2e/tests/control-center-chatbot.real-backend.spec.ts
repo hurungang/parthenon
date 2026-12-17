@@ -138,10 +138,10 @@ test.describe('Real Backend Integration - Control Center Assistant', () => {
 
     // OAuth catalog = management tools only. Management families now live on
     // the per-tenant `cc` entity (`cc____…`); reserved meta tools keep the
-    // `system____…` prefix.
+    // `utility____…` prefix.
     for (const name of names) {
       expect(
-        name.startsWith('cc____') || name.startsWith('system____'),
+        name.startsWith('cc____') || name.startsWith('utility____'),
         `unexpected tool namespace: ${name}`,
       ).toBe(true)
     }

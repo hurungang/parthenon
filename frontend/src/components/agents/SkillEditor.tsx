@@ -20,7 +20,6 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material'
-import Autocomplete from '@mui/material/Autocomplete'
 import CloseIcon from '@mui/icons-material/Close'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
@@ -30,9 +29,12 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import apiClient from '../../api/apiClient'
 import { useAllTools, useMcpServers } from '../../hooks/useMcpServers'
+import { useApiIntegrations } from '../../hooks/useApiIntegrations'
 import { useSkillRoles } from '../../hooks/useSkills'
 import PermissionDeniedAlert from '../../components/permissions/PermissionDeniedAlert'
 import { HelpPopover } from '../common/HelpPopover'
+import { SkillToolPickerDialog } from './SkillToolPickerDialog'
+import { buildOwnerMetadata, buildPickerTools } from './skillToolPickerModel'
 import type {
   AgentRole,
   CreateAndAssignResult,
@@ -195,7 +197,6 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
   const [generating, setGenerating] = useState(false)
   const [rolesOpen, setRolesOpen] = useState(false)
   const [toolRefOpen, setToolRefOpen] = useState(false)
-  const [filterServerSlugs, setFilterServerSlugs] = useState<string[]>([])
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewContent, setPreviewContent] = useState('')
   const [previewModelId, setPreviewModelId] = useState<string | null>(null)
@@ -205,6 +206,7 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
 
   const { data: allTools } = useAllTools()
   const { data: servers } = useMcpServers()
+  const { data: apiIntegrations } = useApiIntegrations()
   const { data: currentRoleIds } = useSkillRoles(skill?.id ?? '')
 
   // Fetch full skill detail (includes instructions + instructions_with_tools) when editing
@@ -243,7 +245,6 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
     setEditorError(null)
     setToolRefOpen(false)
     setRolesOpen(false)
-    setFilterServerSlugs([])
     setToolSelectorOpen(false)
     setPendingToolIds([])
     setGenerateAfterSelect(false)
@@ -274,33 +275,6 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
       setSelectedRoleIds(currentRoleIds)
     }
   }, [currentRoleIds])
-
-  const serverMap = useMemo(() => {
-    const m: Record<string, string> = {}
-    for (const s of servers ?? []) m[s.id] = s.slug
-    return m
-  }, [servers])
-
-  // Group tools by server slug (prefer the tool's own server_slug so
-  // virtual servers like `system`/`decision` group correctly even when the
-  // server list is not readable).
-  const toolsByServer = useMemo(() => {
-    const groups: Record<string, McpTool[]> = {}
-    for (const tool of allTools ?? []) {
-      const slug = tool.server_slug ?? serverMap[tool.server_id] ?? tool.server_id
-      if (!groups[slug]) groups[slug] = []
-      groups[slug].push(tool)
-    }
-    return groups
-  }, [allTools, serverMap])
-
-  // Filter tool groups by selected server slugs
-  const filteredToolsByServer = useMemo(() => {
-    if (filterServerSlugs.length === 0) return toolsByServer
-    return Object.fromEntries(
-      Object.entries(toolsByServer).filter(([slug]) => filterServerSlugs.includes(slug)),
-    )
-  }, [toolsByServer, filterServerSlugs])
 
   const toggleRole = (roleId: string) => {
     setSelectedRoleIds((prev) =>
@@ -397,12 +371,11 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
     setToolSelectorOpen(true)
   }
 
-  const pendingToggleTool = (toolId: string) => {
-    // Read-only (referenced, unbrowsable) tools can never be toggled off.
-    if (lockedToolIds.has(toolId)) return
-    setPendingToolIds((prev) =>
-      prev.includes(toolId) ? prev.filter((id) => id !== toolId) : [...prev, toolId],
-    )
+  const handlePickerSelectionChange = (nextIds: string[]) => {
+    // Read-only referenced tools can never be dropped from the selection.
+    const next = new Set(nextIds)
+    for (const entry of lockedToolEntries) next.add(entry.id)
+    setPendingToolIds(Array.from(next))
   }
 
   const handleToolSelectorConfirm = () => {
@@ -470,11 +443,38 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
     () => toolEntries.filter((entry) => entry.readOnly),
     [toolEntries],
   )
-  const lockedToolIds = useMemo(
-    () => new Set(lockedToolEntries.map((entry) => entry.id)),
-    [lockedToolEntries],
-  )
   const hasReferencedCcTool = lockedToolEntries.some((entry) => entry.readOnlyCc)
+
+  const ownerMetadata = useMemo(
+    () =>
+      buildOwnerMetadata(servers ?? [], (apiIntegrations ?? []).map((integration) => ({
+        id: integration.id,
+        slug: integration.slug,
+        name: integration.name,
+        kind: 'api' as const,
+        status: integration.status,
+      }))),
+    [servers, apiIntegrations],
+  )
+
+  const pickerTools = useMemo(
+    () =>
+      buildPickerTools({
+        catalogueTools: allTools ?? [],
+        selectedIds: selectedToolIds,
+        boundEntries: toolEntries.map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          originalName: entry.originalName,
+          serverSlug: entry.serverSlug,
+          serverName: entry.serverName,
+          readOnly: entry.readOnly,
+          readOnlyCc: entry.readOnlyCc,
+        })),
+        owners: ownerMetadata,
+      }),
+    [allTools, selectedToolIds, toolEntries, ownerMetadata],
+  )
 
   // Live preview from current selections so the reference refreshes immediately
   // when tools are checked/unchecked, before saving.
@@ -525,7 +525,17 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
         {/* Basic Info */}
         <Card variant="outlined">
           <CardContent>
-            <Typography variant="subtitle2" mb={1}>{t('skills.editor.basicInfo')}</Typography>
+            <Box display="flex" alignItems="center" gap={0.5} mb={1}>
+              <Typography variant="subtitle2">{t('skills.editor.basicInfo')}</Typography>
+              <HelpPopover
+                ariaLabel={t('skills.editor.basicInfoHelpTitle')}
+                title={t('skills.editor.basicInfoHelpTitle')}
+                testId="skill-editor-basic-info-help"
+              >
+                <p>{t('skills.editor.nameHint')}</p>
+                <p>{t('skills.editor.workflowHint')}</p>
+              </HelpPopover>
+            </Box>
             <Stack spacing={2}>
               <TextField
                 label={t('app.name')}
@@ -539,7 +549,7 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
                 required
                 size="small"
                 error={!!nameError}
-                helperText={nameError ?? t('skills.editor.nameHint')}
+                helperText={nameError ?? undefined}
               />
               <TextField
                 label={t('app.description')}
@@ -560,7 +570,6 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
                 multiline
                 rows={8}
                 size="small"
-                helperText={t('skills.editor.workflowHint')}
               />
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                 <Button
@@ -680,6 +689,15 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
                     <Typography variant="caption" color="text.secondary" fontWeight={600} sx={{ flexGrow: 1 }}>
                       {t('skills.editor.generatedToolReference')}
                     </Typography>
+                    <Box onClick={(event) => event.stopPropagation()}>
+                      <HelpPopover
+                        ariaLabel={t('skills.editor.generatedToolReference')}
+                        title={t('skills.editor.generatedToolReference')}
+                        testId="generated-tool-reference-help"
+                      >
+                        <p>{t('skills.editor.generatedToolReferenceHint')}</p>
+                      </HelpPopover>
+                    </Box>
                     <IconButton size="small" tabIndex={-1}>
                       {toolRefOpen ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
                     </IconButton>
@@ -706,9 +724,6 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
                         : <Typography variant="caption" color="text.disabled" component="span">{t('skills.noTools')}</Typography>
                       }
                     </Box>
-                    <Typography variant="caption" color="text.disabled">
-                      {t('skills.editor.generatedToolReferenceHint')}
-                    </Typography>
                   </Collapse>
                 </Box>
               )}
@@ -794,141 +809,18 @@ export function SkillEditor({ open, skill, mode = 'create', onClose, onSaved }: 
         </DialogActions>
       </Dialog>
 
-      {/* Tool Selector Dialog */}
-      <Dialog
+      {/* Optimised Tool Picker Dialog */}
+      <SkillToolPickerDialog
         open={toolSelectorOpen}
-        onClose={handleToolSelectorCancel}
-        maxWidth="md"
-        fullWidth
-      >
-        <DialogTitle>{t('skills.editor.selectToolsDialogTitle')}</DialogTitle>
-        <DialogContent dividers>
-          {generateAfterSelect && (
-            <Box
-              sx={{
-                mb: 2,
-                p: 1.5,
-                bgcolor: 'info.main',
-                color: 'info.contrastText',
-                borderRadius: 1,
-              }}
-            >
-              <Typography variant="body2">{t('skills.editor.selectToolsHintForGenerate')}</Typography>
-            </Box>
-          )}
-          {!allTools ? (
-            <CircularProgress size={20} />
-          ) : allTools.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">
-              {t('skills.editor.noToolsAvailable')}
-            </Typography>
-          ) : (
-            <>
-              <Autocomplete
-                multiple
-                size="small"
-                options={Object.keys(toolsByServer)}
-                value={filterServerSlugs}
-                onChange={(_, newValue) => setFilterServerSlugs(newValue)}
-                renderInput={(params) => (
-                  <TextField {...params} label={t('skills.editor.filterByServer')} size="small" />
-                )}
-                renderTags={(value, getTagProps) =>
-                  value.map((option, index) => (
-                    <Chip {...getTagProps({ index })} key={option} label={option} size="small" />
-                  ))
-                }
-                sx={{ mb: 2 }}
-              />
-              {Object.entries(filteredToolsByServer).map(([slug, tools]) => (
-                <Box key={slug} mb={1}>
-                  <Chip label={slug} size="small" color="primary" variant="outlined" sx={{ mb: 0.5 }} />
-                  {tools.map((tool) => (
-                    <FormControlLabel
-                      key={tool.id}
-                      control={
-                        <Checkbox
-                          size="small"
-                          checked={pendingToolIds.includes(tool.id)}
-                          onChange={() => pendingToggleTool(tool.id)}
-                        />
-                      }
-                      label={
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                          <Typography variant="body2" component="span">
-                            <code>{tool.name}</code>
-                          </Typography>
-                          {tool.description && (
-                            <Box
-                              component="span"
-                              onClick={(event) => event.stopPropagation()}
-                              onMouseDown={(event) => event.stopPropagation()}
-                            >
-                              <HelpPopover
-                                ariaLabel={t('common.help')}
-                                title={tool.name}
-                                testId={`skill-tool-help-${tool.id}`}
-                              >
-                                <Typography variant="body2" component="div">
-                                  {tool.description}
-                                </Typography>
-                              </HelpPopover>
-                            </Box>
-                          )}
-                        </Box>
-                      }
-                      sx={{ display: 'flex', ml: 1 }}
-                    />
-                  ))}
-                </Box>
-              ))}
-              {/* FIX-20261102-062047: bound tools the caller cannot browse
-                  (referenced cc tools without the cc permission) stay visible
-                  — checked + disabled — so the dependency is never hidden. */}
-              {lockedToolEntries.length > 0 && (
-                <Box mb={1}>
-                  <Chip
-                    label={t('skills.editor.referencedTools')}
-                    size="small"
-                    color="warning"
-                    variant="outlined"
-                    sx={{ mb: 0.5 }}
-                  />
-                  {lockedToolEntries.map((entry) => (
-                    <FormControlLabel
-                      key={entry.id}
-                      control={<Checkbox size="small" checked disabled />}
-                      label={
-                        <Box display="flex" alignItems="center" gap={1}>
-                          <Typography variant="body2" component="span">
-                            <code>{entry.name}</code>
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary" component="span">
-                            {entry.serverName || entry.serverSlug}
-                          </Typography>
-                          <LockIcon fontSize="small" color="disabled" />
-                        </Box>
-                      }
-                      sx={{ display: 'flex', ml: 1 }}
-                    />
-                  ))}
-                  {hasReferencedCcTool && (
-                    <Typography variant="caption" color="text.secondary" display="block">
-                      {t('skills.editor.referencedToolReadOnlyNote')}
-                    </Typography>
-                  )}
-                </Box>
-              )}
-            </>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={handleToolSelectorCancel}>{t('app.cancel')}</Button>
-          <Button variant="contained" onClick={handleToolSelectorConfirm}>
-            {t('skills.editor.confirmSelection')}
-          </Button>
-        </DialogActions>
-      </Dialog>
+        tools={pickerTools}
+        selectedIds={pendingToolIds}
+        onSelectedIdsChange={handlePickerSelectionChange}
+        onConfirm={handleToolSelectorConfirm}
+        onCancel={handleToolSelectorCancel}
+        loading={!allTools}
+        generateAfterSelect={generateAfterSelect}
+        hasReferencedCcTool={hasReferencedCcTool}
+      />
     </Dialog>
   )
 }

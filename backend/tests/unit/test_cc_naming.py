@@ -4,7 +4,7 @@ The 40 management execution tools (create/update/list/get × 10 families) and
 the 4 management meta tools (invoke_management_tool, get_management_tool_schema,
 list_management_tools, search_assistant_knowledge) move to the dedicated
 ``cc____`` namespace (server slug ``cc``, the "Control Center" MCP entity).
-General system tools keep the ``system____`` namespace untouched, and decision
+General system tools keep the ``utility____`` namespace untouched, and decision
 tools keep ``decision____``.
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ _GENERAL_UNTOUCHED = [
 
 def test_cc_is_a_reserved_server_slug() -> None:
     assert "cc" in RESERVED_SERVER_NAMES
-    assert "system" in RESERVED_SERVER_NAMES
+    assert "utility" in RESERVED_SERVER_NAMES
     assert "decision" in RESERVED_SERVER_NAMES
 
 
@@ -80,14 +80,14 @@ def test_canonical_names_are_category_aware() -> None:
         "cc____invoke_management_tool"
     )
     for bare in _GENERAL_UNTOUCHED:
-        assert SystemToolRegistry.get(bare).canonical_name == f"system____{bare}"
+        assert SystemToolRegistry.get(bare).canonical_name == f"utility____{bare}"
 
 
 def test_is_cc_tool() -> None:
     assert is_cc_tool("cc____create_skill") is True
     assert is_cc_tool("cc____invoke_management_tool") is True
-    assert is_cc_tool("system____create_skill") is False  # legacy form rejected
-    assert is_cc_tool("system____save_data") is False
+    assert is_cc_tool("utility____create_skill") is False  # legacy form rejected
+    assert is_cc_tool("utility____save_data") is False
     assert is_cc_tool("save_data") is False
     assert is_cc_tool("decision____approve") is False
     assert is_cc_tool("cc____not_a_real_tool") is False
@@ -96,7 +96,7 @@ def test_is_cc_tool() -> None:
 def test_is_system_tool_accepts_cc_names_for_routing() -> None:
     """Routing treats built-in ``cc____`` tools on the internal system path."""
     assert is_system_tool("cc____create_skill") is True
-    assert is_system_tool("system____save_data") is True
+    assert is_system_tool("utility____save_data") is True
     assert is_system_tool("hello-world____ping") is False
 
 
@@ -108,8 +108,8 @@ def test_parse_tool_name_supports_cc() -> None:
     )
     # Legacy bare management names parse into the cc namespace.
     assert parse_tool_name("create_skill") == ("cc", "create_skill")
-    # General bare names still map to system.
-    assert parse_tool_name("save_data") == ("system", "save_data")
+    # General bare names still map to utility.
+    assert parse_tool_name("save_data") == ("utility", "save_data")
     assert get_server_name("cc____list_skills") == "cc"
     assert get_bare_tool_name("cc____list_skills") == "list_skills"
 
@@ -117,8 +117,8 @@ def test_parse_tool_name_supports_cc() -> None:
 def test_registry_canonicalize_is_category_aware() -> None:
     assert SystemToolRegistry.canonicalize_name("create_skill") == "cc____create_skill"
     assert SystemToolRegistry.canonicalize_name("cc____create_skill") == "cc____create_skill"
-    assert SystemToolRegistry.canonicalize_name("save_data") == "system____save_data"
-    assert SystemToolRegistry.canonicalize_name("system____save_data") == "system____save_data"
+    assert SystemToolRegistry.canonicalize_name("save_data") == "utility____save_data"
+    assert SystemToolRegistry.canonicalize_name("utility____save_data") == "utility____save_data"
 
 
 def test_mcp_hub_entries_exclude_management_tools() -> None:
@@ -130,7 +130,7 @@ def test_mcp_hub_entries_exclude_management_tools() -> None:
     for bare in _GENERAL_UNTOUCHED:
         assert bare in names
         entry = next(e for e in entries if e["original_name"] == bare)
-        assert entry["name"] == f"system____{bare}"
+        assert entry["name"] == f"utility____{bare}"
 
 
 def test_cc_mcp_hub_entries_cover_management_and_meta() -> None:

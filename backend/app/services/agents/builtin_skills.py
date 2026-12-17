@@ -249,8 +249,8 @@ def get_inherent_canonical_tool_names() -> frozenset[str]:
     canonical: set[str] = set()
     for bare in get_inherent_tool_names():
         tool = SystemToolRegistry.get(bare)
-        assert tool is not None and tool.server_slug == "system", bare
-        canonical.add(f"system____{bare}")
+        assert tool is not None and tool.server_slug == "utility", bare
+        canonical.add(f"utility____{bare}")
     return frozenset(canonical)
 
 
@@ -266,8 +266,8 @@ def get_inherent_canonical_tool_names_for(
     canonical: set[str] = set()
     for bare in get_inherent_tool_names_for(optimization_enabled):
         tool = SystemToolRegistry.get(bare)
-        assert tool is not None and tool.server_slug == "system", bare
-        canonical.add(f"system____{bare}")
+        assert tool is not None and tool.server_slug == "utility", bare
+        canonical.add(f"utility____{bare}")
     return frozenset(canonical)
 
 

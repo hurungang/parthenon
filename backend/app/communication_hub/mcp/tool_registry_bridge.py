@@ -248,7 +248,7 @@ class ToolRegistryBridge:
         :class:`PermissionError` for unauthorized tools and :class:`RuntimeError`
         for downstream failures (mapped to JSON-RPC errors by the protocol server).
         """
-        if tool_name in (LOAD_SKILLS_TOOL_NAME, f"system____{LOAD_SKILLS_TOOL_NAME}"):
+        if tool_name in (LOAD_SKILLS_TOOL_NAME, f"utility____{LOAD_SKILLS_TOOL_NAME}"):
             return await self._call_load_skills(request, session, arguments)
 
         # Decision tools: ``decision____<name>`` at the MCP surface. Tenant

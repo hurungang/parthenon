@@ -86,10 +86,9 @@ describe('SkillEditor — tool help', () => {
     await waitFor(() => {
       expect(screen.getByTestId('skill-tool-help-t1')).toBeDefined()
     })
-    const checkbox = screen
-      .getByText('supabase____run_sql')
-      .closest('label')
-      ?.querySelector('input') as HTMLInputElement
+    const checkbox = screen.getByRole('checkbox', {
+      name: 'supabase____run_sql',
+    }) as HTMLInputElement
     expect(checkbox.checked).toBe(false)
     fireEvent.click(screen.getByTestId('skill-tool-help-t1'))
     expect(checkbox.checked).toBe(false)

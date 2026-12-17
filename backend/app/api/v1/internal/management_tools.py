@@ -1383,6 +1383,9 @@ _MODELS = {
     "tenant_members": ("TenantUserMembership", "id"),
     "tenant_invitations": ("TenantInvitation", "id"),
     "tenant_identity_providers": ("IdentityProviderConfig", "display_name"),
+    # ── Integrations: API integrations & their shared sessions ─────────────
+    "api_integrations": ("McpServer", "slug"),
+    "api_sessions": ("McpSession", "name"),
 }
 
 #: Singular → plural resource key. The registry registers create/update/get
@@ -1419,6 +1422,9 @@ _SINGULAR_TO_PLURAL = {
     "tenant_member": "tenant_members",
     "tenant_invitation": "tenant_invitations",
     "tenant_identity_provider": "tenant_identity_providers",
+    # ── Integrations: API integrations & their shared sessions ─────────────
+    "api_integration": "api_integrations",
+    "api_session": "api_sessions",
 }
 
 
@@ -1541,6 +1547,14 @@ def _import_model(resource: str) -> tuple[Any, str]:
         from app.db.models.identity_provider_config import IdentityProviderConfig
 
         return IdentityProviderConfig, name_field
+    if resource == "api_integrations":
+        from app.db.models.mcp_hub import McpServer
+
+        return McpServer, name_field
+    if resource == "api_sessions":
+        from app.db.models.mcp_hub import McpSession
+
+        return McpSession, name_field
     raise HTTPException(status_code=404, detail=f"Unknown management resource: {resource}")
 
 
@@ -1648,6 +1662,23 @@ def _eager_load_options(resource: str) -> list[Any]:
         from app.db.models.tenant_membership import TenantUserMembership
 
         return [selectinload(TenantUserMembership.user)]
+    if resource == "api_integrations":
+        from app.db.models.api_integration import (
+            ApiIntegrationProfile,
+            ApiIntegrationVersion,
+        )
+        from app.db.models.mcp_hub import McpServer
+
+        return [
+            selectinload(McpServer.profile)
+            .selectinload(ApiIntegrationProfile.versions)
+            .selectinload(ApiIntegrationVersion.operations),
+            selectinload(McpServer.sessions),
+        ]
+    if resource == "api_sessions":
+        from app.db.models.mcp_hub import McpSession
+
+        return [selectinload(McpSession.server)]
     return []
 
 
@@ -1972,7 +2003,11 @@ async def _create_resource(
         db, applied_marker, verb="create", resource=resource, record=obj
     )
 
-    refreshed_stmt = select(model).where(model.id == obj.id)
+    refreshed_stmt = (
+        select(model)
+        .where(model.id == obj.id)
+        .execution_options(populate_existing=True)
+    )
     for option in _eager_load_options(resource):
         refreshed_stmt = refreshed_stmt.options(option)
     refreshed = (await db.execute(refreshed_stmt)).scalar_one()
@@ -3035,7 +3070,11 @@ async def _update_resource(
     await _commit_with_applied_marker(
         db, applied_marker, verb="update", resource=resource, record=obj
     )
-    refreshed_stmt = select(model).where(model.id == obj.id)
+    refreshed_stmt = (
+        select(model)
+        .where(model.id == obj.id)
+        .execution_options(populate_existing=True)
+    )
     for option in _eager_load_options(resource):
         refreshed_stmt = refreshed_stmt.options(option)
     refreshed = (await db.execute(refreshed_stmt)).scalar_one()
@@ -4139,7 +4178,9 @@ _READ_ONLY_FAMILY_PLURALS: frozenset[str] = frozenset(
 )
 
 #: Children scoped through their owning parent row (no direct ``tenant_id``).
-_TENANT_SCOPE_VIA_PARENT: frozenset[str] = frozenset({"mcp_sessions"})
+_TENANT_SCOPE_VIA_PARENT: frozenset[str] = frozenset(
+    {"mcp_sessions", "api_sessions"}
+)
 
 #: Default ordering column name for families whose identity is not a name.
 _LIST_ORDER_FIELDS: dict[str, str] = {
@@ -4276,6 +4317,7 @@ async def _is_permitted(
 #: reference id-or-name INSIDE the session tenant.
 _PARENT_LOOKUPS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "mcp_server": ("app.db.models.mcp_hub", "McpServer", ("slug", "name")),
+    "api_integration": ("app.db.models.mcp_hub", "McpServer", ("slug", "name")),
     "decision_model_provider": (
         "app.db.models.system_one_provider_config",
         "SystemOneProviderConfig",
@@ -4305,6 +4347,14 @@ async def _resolve_parent_row_id(
     text = str(raw).strip()
     parsed = _parse_uuid(text)
     stmt = select(model).where(model.tenant_id == tenant_id)
+    if parent_family == "api_integration":
+        from app.db.models.mcp_hub import McpServerKind
+
+        stmt = stmt.where(model.kind == McpServerKind.api)
+    elif parent_family == "mcp_server":
+        from app.db.models.mcp_hub import McpServerKind
+
+        stmt = stmt.where(model.kind == McpServerKind.mcp)
     if parsed is not None:
         stmt = stmt.where(model.id == parsed)
     else:
@@ -4379,6 +4429,10 @@ async def _parent_filter_criteria(
     if parent_id is None:
         return []
     if resource == "mcp_sessions":
+        from app.db.models.mcp_hub import McpSession
+
+        return [McpSession.server_id == parent_id]
+    if resource == "api_sessions":
         from app.db.models.mcp_hub import McpSession
 
         return [McpSession.server_id == parent_id]
@@ -4961,8 +5015,362 @@ def _serialize_execution_history(job: Any) -> dict[str, Any]:
     )
 
 
+def _api_error_http(exc: Exception) -> HTTPException:
+    """Map an API-integration service exception to a structured HTTPException."""
+    status_code = int(getattr(exc, "status_code", 422) or 422)
+    if hasattr(exc, "to_detail"):
+        detail = exc.to_detail()  # type: ignore[attr-defined]
+    else:
+        detail = {
+            "error": getattr(exc, "code", "api_integration_error"),
+            "message": str(exc),
+            "problems": [],
+        }
+    return HTTPException(status_code=status_code, detail=detail)
+
+
+def _serialize_api_integration(server: Any) -> dict[str, Any]:
+    """Full indicator-only API integration read (versions/catalogue/sessions)."""
+    from app.services.api_integration.service import serialize_integration_detail
+
+    return serialize_integration_detail(server)
+
+
+def _serialize_api_version(
+    version: Any,
+    *,
+    include_operations: bool = False,
+    profile: Any = None,
+    versions: list[Any] | None = None,
+    server: Any = None,
+    editable: bool | None = None,
+    is_active: bool | None = None,
+) -> dict[str, Any]:
+    """Version summary (or detail with catalogue) — traceability + counts."""
+    from app.services.api_integration.service import (
+        serialize_version_detail,
+        serialize_version_summary,
+    )
+
+    if include_operations and profile is not None and server is not None:
+        return serialize_version_detail(
+            version,
+            profile=profile,
+            versions=versions or [version],
+            server=server,
+            editable=bool(editable) if editable is not None else False,
+            is_active=bool(is_active) if is_active is not None else False,
+        )
+    return serialize_version_summary(
+        version,
+        profile=profile,
+        versions=versions,
+        editable=editable,
+        is_active=is_active,
+    )
+
+
+def _serialize_api_session(session: Any) -> dict[str, Any]:
+    """API session read — configured indicators only, never credentials."""
+    from app.services.api_integration.sessions import serialize_session
+
+    return serialize_session(session)
+
+
+async def _test_api_operation_for_assistant(
+    db: AsyncSession, server: Any, raw_request: Any
+) -> dict[str, Any]:
+    """Run one operation test for the assistant's get_api_integration read tool."""
+    from app.services.validation.mcp_input_validator import validate_mcp_tool_input
+
+    if not isinstance(raw_request, dict):
+        raise _validation_error(
+            structured_error(
+                "test_operation",
+                "must be an object",
+                "Provide test_operation as {operation_key, version?, session_id?, tool_input?}.",
+            )
+        )
+    operation_key = str(raw_request.get("operation_key") or "").strip()
+    if not operation_key:
+        raise _validation_error(
+            structured_error(
+                "test_operation.operation_key",
+                "is required",
+                "Provide the operation_key from the integration's version catalogue.",
+            )
+        )
+    tool_input = raw_request.get("tool_input") or {}
+    if not isinstance(tool_input, dict):
+        raise _validation_error(
+            structured_error(
+                "test_operation.tool_input",
+                "must be an object",
+                "Provide tool_input as a JSON object matching the operation input schema.",
+            )
+        )
+    raw_version = raw_request.get("version")
+    if raw_version in (None, ""):
+        profile, versions = await _load_api_versions(db, server)
+        if not versions:
+            raise _validation_error(
+                structured_error(
+                    "test_operation.version",
+                    "no version exists yet",
+                    "Import an OpenAPI specification first.",
+                )
+            )
+        active = next(
+            (v for v in versions if v.id == profile.active_version_id), None
+        )
+        version = active or max(versions, key=lambda v: v.version_number)
+    else:
+        version, _profile, _versions = await _resolve_api_version(
+            db, server, raw_version
+        )
+    operation = next(
+        (
+            op
+            for op in (getattr(version, "operations", None) or [])
+            if op.operation_key == operation_key
+        ),
+        None,
+    )
+    if operation is None:
+        raise _validation_error(
+            structured_error(
+                "test_operation.operation_key",
+                f"operation '{operation_key}' was not found in version {version.version_number}",
+                "Use an operation_key from get_api_integration's catalogue for that version.",
+            )
+        )
+    base = {
+        "version_id": str(version.id),
+        "version_number": version.version_number,
+        "operation_key": operation_key,
+    }
+    problems = validate_mcp_tool_input(
+        operation.tool_name, tool_input, operation.input_schema
+    )
+    if problems:
+        return {
+            **base,
+            "success": False,
+            "result": None,
+            "error": "Input validation failed: " + "; ".join(problems),
+        }
+    from app.services.api_integration.rest_executor import (
+        RestExecutor,
+        RestExecutorError,
+    )
+
+    session_id = raw_request.get("session_id")
+    try:
+        result = await RestExecutor().execute_operation(
+            operation=operation,
+            version=version,
+            server=server,
+            tool_input=tool_input,
+            db=db,
+            session_id=str(session_id) if session_id else None,
+        )
+        return {**base, "success": True, "result": result, "error": None}
+    except RestExecutorError as exc:
+        return {**base, "success": False, "result": None, "error": exc.message}
+
+
+async def _handle_api_integrations(
+    db: AsyncSession,
+    args: dict[str, Any],
+    tenant_id: Any,
+    *,
+    user_sub: str = "",
+    single: bool = False,
+) -> dict[str, Any]:
+    """Read handler for the ``api_integration`` management family."""
+    from app.db.models.api_integration import (
+        ApiIntegrationProfile,
+        ApiIntegrationVersion,
+    )
+    from app.db.models.mcp_hub import McpServer, McpServerKind
+    from app.services.api_integration.service import (
+        serialize_integration_detail,
+        serialize_integration_summary,
+        serialize_version_summary,
+    )
+    from app.services.api_integration.projector import is_version_editable
+    from app.services.api_integration.sessions import serialize_session
+
+    def _base_stmt():
+        stmt = (
+            select(McpServer)
+            .options(*_eager_load_options("api_integrations"))
+            .where(McpServer.kind == McpServerKind.api)
+            .execution_options(populate_existing=True)
+        )
+        if tenant_id is not None:
+            stmt = stmt.where(McpServer.tenant_id == tenant_id)
+        return stmt
+
+    if single:
+        raw_id = args.get("id")
+        raw_name = args.get("name")
+        obj_id = _parse_uuid(raw_id) if raw_id is not None else None
+        if obj_id is None and not raw_name:
+            raise _validation_error(
+                structured_error(
+                    "id",
+                    "or name is required",
+                    "Provide the API integration id, exact name, or slug.",
+                )
+            )
+        stmt = _base_stmt()
+        if obj_id is not None:
+            stmt = stmt.where(McpServer.id == obj_id)
+        else:
+            text = str(raw_name).strip()
+            parsed_name = _parse_uuid(text)
+            if parsed_name is not None:
+                stmt = stmt.where(McpServer.id == parsed_name)
+            else:
+                stmt = stmt.where(
+                    or_(McpServer.name == text, McpServer.slug == text)
+                )
+        server = (await db.execute(stmt)).scalars().first()
+        if server is None:
+            raise HTTPException(status_code=404, detail="api integration not found")
+        detail = serialize_integration_detail(server)
+        test_request = args.get("test_operation")
+        if test_request is not None:
+            test_result = await _test_api_operation_for_assistant(
+                db, server, test_request
+            )
+            return {"record": detail, "test_result": test_result}
+        return {"record": detail}
+
+    limit = int(args.get("limit", 50) or 50)
+    offset = int(args.get("offset", 0) or 0)
+    limit = max(1, min(limit, 100))
+    servers = (
+        await db.execute(_base_stmt().order_by(McpServer.name, McpServer.id))
+    ).scalars().all()
+    records: list[dict[str, Any]] = []
+    for server in servers:
+        summary = serialize_integration_summary(server)
+        profile = _loaded_attr(server, "profile")
+        versions = (
+            sorted(
+                _loaded_list(profile, "versions"),
+                key=lambda v: v.version_number,
+                reverse=True,
+            )
+            if profile is not None
+            else []
+        )
+        summary["versions"] = [
+            serialize_version_summary(
+                version,
+                profile=profile,
+                versions=versions,
+                editable=is_version_editable(profile, version, versions),
+                is_active=(
+                    profile is not None and profile.active_version_id == version.id
+                ),
+            )
+            for version in versions
+        ]
+        summary["sessions"] = [
+            serialize_session(session)
+            for session in sorted(
+                _loaded_list(server, "sessions"), key=lambda s: s.name
+            )
+        ]
+        records.append(summary)
+    return {"records": records[offset : offset + limit], "count": len(records)}
+
+
+async def _handle_api_sessions(
+    db: AsyncSession,
+    args: dict[str, Any],
+    tenant_id: Any,
+    *,
+    user_sub: str = "",
+    single: bool = False,
+) -> dict[str, Any]:
+    """Read handler for the parent-scoped ``api_session`` management family."""
+    from app.db.models.mcp_hub import McpServer, McpServerKind, McpSession
+    from app.services.api_integration.sessions import serialize_session
+
+    parent_ref = None
+    for field in ("integration_id", "integration"):
+        value = args.get(field)
+        if value in (None, "") and isinstance(args.get("data"), dict):
+            value = args["data"].get(field)
+        if value not in (None, ""):
+            parent_ref = await _resolve_parent_row_id(
+                db, "api_integration", value, field, tenant_id
+            )
+            break
+
+    def _base_stmt():
+        stmt = (
+            select(McpSession)
+            .join(McpServer, McpServer.id == McpSession.server_id)
+            .options(selectinload(McpSession.server))
+            .where(McpServer.kind == McpServerKind.api)
+        )
+        if tenant_id is not None:
+            stmt = stmt.where(McpServer.tenant_id == tenant_id)
+        if parent_ref is not None:
+            stmt = stmt.where(McpSession.server_id == parent_ref)
+        return stmt
+
+    if single:
+        raw_id = args.get("id")
+        raw_name = args.get("name")
+        obj_id = _parse_uuid(raw_id) if raw_id is not None else None
+        if obj_id is None and not raw_name:
+            raise _validation_error(
+                structured_error(
+                    "id",
+                    "or name is required",
+                    "Provide the API session id, or the parent integration plus the session name.",
+                )
+            )
+        stmt = _base_stmt()
+        if obj_id is not None:
+            stmt = stmt.where(McpSession.id == obj_id)
+        else:
+            if parent_ref is None:
+                raise _validation_error(
+                    structured_error(
+                        "integration_id",
+                        "is required to resolve a session by name",
+                        "Provide integration_id (or integration) — session names are unique per integration.",
+                    )
+                )
+            stmt = stmt.where(McpSession.name == str(raw_name).strip())
+        session = (await db.execute(stmt)).scalars().first()
+        if session is None:
+            raise HTTPException(status_code=404, detail="api session not found")
+        return {"record": serialize_session(session)}
+
+    limit = int(args.get("limit", 50) or 50)
+    offset = int(args.get("offset", 0) or 0)
+    limit = max(1, min(limit, 100))
+    sessions = (
+        await db.execute(
+            _base_stmt().order_by(McpSession.name, McpSession.id)
+        )
+    ).scalars().all()
+    records = [serialize_session(session) for session in sessions]
+    return {"records": records[offset : offset + limit], "count": len(records)}
+
+
 _SERIALIZERS.update(
     {
+        "api_integrations": _serialize_api_integration,
+        "api_sessions": _serialize_api_session,
         "notification_channels": _serialize_notification_channel,
         "notification_recipient_groups": _serialize_notification_recipient_group,
         "notification_logs": _serialize_notification_log,
@@ -5334,6 +5742,8 @@ _SPECIAL_READ_HANDLERS: dict[str, Any] = {
     "system_configurations": _handle_system_configuration,
     "dashboard_metrics": _handle_dashboard_metrics,
     "execution_history": _handle_execution_history,
+    "api_integrations": _handle_api_integrations,
+    "api_sessions": _handle_api_sessions,
 }
 
 
@@ -5656,6 +6066,352 @@ def _system_one_http_error(exc: Exception) -> HTTPException:
     raise exc
 
 
+async def _best_effort_user_id(
+    db: AsyncSession, user_sub: str | None
+) -> uuid.UUID | None:
+    """Resolve a PlatformUser id for traceability (None when unavailable)."""
+    if not user_sub:
+        return None
+    try:
+        return await _resolve_user_id(db, user_sub)
+    except HTTPException:
+        return None
+
+
+def _api_subaction_result(obj: Any, key: str, value: Any) -> None:
+    """Stash an API integration sub-action result for the write response."""
+    results = getattr(obj, "_api_subaction_results", None)
+    if not isinstance(results, dict):
+        results = {}
+        obj._api_subaction_results = results
+    results[key] = value
+
+
+async def _load_api_versions(
+    db: AsyncSession, server: Any
+) -> tuple[Any, list[Any]]:
+    """Load (profile, versions-with-operations) for an API integration server."""
+    from app.db.models.api_integration import (
+        ApiIntegrationProfile,
+        ApiIntegrationVersion,
+    )
+    from sqlalchemy.orm import selectinload as _selectinload
+
+    profile = (
+        await db.execute(
+            select(ApiIntegrationProfile).where(
+                ApiIntegrationProfile.tool_server_id == server.id
+            )
+        )
+    ).scalars().first()
+    if profile is None:
+        raise HTTPException(status_code=404, detail="api integration not found")
+    versions = list(
+        (
+            await db.execute(
+                select(ApiIntegrationVersion)
+                .options(_selectinload(ApiIntegrationVersion.operations))
+                .where(ApiIntegrationVersion.profile_id == profile.id)
+                .order_by(ApiIntegrationVersion.version_number.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return profile, versions
+
+
+async def _resolve_api_version(
+    db: AsyncSession, server: Any, raw: Any
+) -> tuple[Any, Any, list[Any]]:
+    """Resolve a version reference (UUID or version_number) on an integration."""
+    profile, versions = await _load_api_versions(db, server)
+    text = str(raw).strip()
+    target = None
+    parsed_uuid = _parse_uuid(text)
+    if parsed_uuid is not None:
+        target = next((v for v in versions if v.id == parsed_uuid), None)
+    if target is None:
+        try:
+            number = int(text)
+        except (TypeError, ValueError):
+            number = None
+        if number is not None:
+            target = next(
+                (v for v in versions if v.version_number == number), None
+            )
+    if target is None:
+        raise _validation_error(
+            structured_error(
+                "version",
+                f"version '{raw}' was not found for this integration",
+                "Use a version id or version_number from get_api_integration.",
+            )
+        )
+    return target, profile, versions
+
+
+async def _update_api_version_curation(
+    db: AsyncSession,
+    server: Any,
+    entries: Any,
+) -> dict[str, Any]:
+    """Apply ``operation_curation`` entries through the version/exposure service."""
+    from app.schemas.api_integration import ApiVersionOperationUpdateItem
+    from app.services.api_integration.versions import (
+        ApiIntegrationVersionService,
+        VersionConflictError,
+        VersionValidationError,
+    )
+
+    if not isinstance(entries, list):
+        raise _validation_error(
+            structured_error(
+                "operation_curation",
+                "must be an array",
+                "Provide a list of {version?, operation_key, is_selected?, curated_description?}.",
+            )
+        )
+    profile, versions = await _load_api_versions(db, server)
+    if not versions:
+        raise _validation_error(
+            structured_error(
+                "operation_curation",
+                "no version exists yet",
+                "Import an OpenAPI specification first.",
+            )
+        )
+    # Default target version: active version, else the latest draft, else latest.
+    active = next(
+        (v for v in versions if v.id == profile.active_version_id), None
+    )
+    drafts = [v for v in versions if _enum_value(v.status) == "draft"]
+    default_version = (
+        active
+        or (max(drafts, key=lambda v: v.version_number) if drafts else None)
+        or max(versions, key=lambda v: v.version_number)
+    )
+
+    grouped: dict[Any, list[dict[str, Any]]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise _validation_error(
+                structured_error(
+                    "operation_curation",
+                    "each entry must be an object",
+                    "Provide {version?, operation_key, is_selected?, curated_description?}.",
+                )
+            )
+        raw_version = entry.get("version")
+        if raw_version in (None, ""):
+            version = default_version
+        else:
+            version, _p, _vs = await _resolve_api_version(db, server, raw_version)
+        payload = {
+            k: v for k, v in entry.items() if k not in ("version",)
+        }
+        try:
+            parsed = ApiVersionOperationUpdateItem.model_validate(payload)
+        except Exception as exc:  # pydantic.ValidationError
+            raise _decision_payload_error(exc) from exc
+        grouped.setdefault(version.id, []).append(
+            parsed.model_dump(exclude_unset=True)
+        )
+
+    service = ApiIntegrationVersionService()
+    results: list[dict[str, Any]] = []
+    try:
+        for version_id, updates in grouped.items():
+            result = await service.update_version_operations(
+                db, server, version_id, updates
+            )
+            version = result["version"]
+            results.append(
+                {
+                    "version_id": str(version.id),
+                    "version_number": version.version_number,
+                    "exposed_count": int(result["exposed_count"]),
+                    "catalogue_count": int(result["catalogue_count"]),
+                    "updated": [
+                        {
+                            "operation_key": op.operation_key,
+                            "is_selected": bool(op.is_selected),
+                            "curated_description": op.curated_description,
+                        }
+                        for op in result["updated_operations"]
+                    ],
+                }
+            )
+    except (VersionValidationError, VersionConflictError) as exc:
+        raise _api_error_http(exc) from exc
+    return results[0] if len(results) == 1 else {"results": results}
+
+
+async def _handle_api_version_action(
+    db: AsyncSession,
+    server: Any,
+    data: dict[str, Any],
+    user_sub: str,
+) -> None:
+    """Dispatch upgrade save / version activation / version discard sub-actions."""
+    from app.services.api_integration.versions import (
+        ApiIntegrationVersionService,
+        VersionConflictError,
+        VersionValidationError,
+    )
+    from app.services.api_integration.projector import (
+        ActivationPrerequisiteError,
+    )
+    from app.services.api_integration.service import (
+        ApiIntegrationService,
+        serialize_version_summary,
+    )
+    from app.services.api_integration.spec_source import SpecFetchError
+    from app.schemas.api_integration import ApiVersionOperationUpdateItem
+
+    service = ApiIntegrationVersionService()
+
+    candidate_content = data.get("candidate_spec_content")
+    candidate_source_url = data.get("candidate_spec_source_url")
+    has_candidate = (
+        candidate_content not in (None, "")
+        or candidate_source_url not in (None, "")
+    )
+    if has_candidate:
+        candidate_format = data.get("candidate_spec_format")
+        raw_curation = data.get("candidate_curation") or []
+        if not isinstance(raw_curation, list):
+            raise _validation_error(
+                structured_error(
+                    "candidate_curation",
+                    "must be an array",
+                    "Provide a list of {operation_key, is_selected?, curated_description?}.",
+                )
+            )
+        curation_updates: list[dict[str, Any]] = []
+        for entry in raw_curation:
+            if not isinstance(entry, dict):
+                raise _validation_error(
+                    structured_error(
+                        "candidate_curation",
+                        "each entry must be an object",
+                        "Provide {operation_key, is_selected?, curated_description?}.",
+                    )
+                )
+            try:
+                parsed = ApiVersionOperationUpdateItem.model_validate(entry)
+            except Exception as exc:  # pydantic.ValidationError
+                raise _decision_payload_error(exc) from exc
+            curation_updates.append(parsed.model_dump(exclude_unset=True))
+        try:
+            (
+                resolved_content,
+                resolved_format,
+                clean_source_url,
+            ) = await ApiIntegrationService()._resolve_spec_input(
+                content=candidate_content or "",
+                source_format=candidate_format,
+                source_url=candidate_source_url,
+            )
+        except SpecFetchError as exc:
+            raise _api_error_http(exc) from exc
+        try:
+            save_result = await service.save_upgrade_version(
+                db,
+                server,
+                resolved_content,
+                resolved_format,
+                curation_updates=curation_updates,
+                created_by_id=await _best_effort_user_id(db, user_sub),
+                source_url=clean_source_url,
+            )
+        except (VersionValidationError, VersionConflictError) as exc:
+            raise _api_error_http(exc) from exc
+        version_summary = None
+        if save_result.version is not None:
+            profile, versions = await _load_api_versions(db, server)
+            version_summary = serialize_version_summary(
+                save_result.version,
+                profile=profile,
+                versions=versions,
+                editable=True,
+                is_active=False,
+            )
+        save_payload = save_result.to_response(version_summary=version_summary)
+        _api_subaction_result(server, "version_save", save_payload)
+    elif candidate_content is not None or candidate_source_url is not None:
+        raise _validation_error(
+            structured_error(
+                "candidate_spec_content",
+                "must not be empty",
+                "Provide the upgraded OpenAPI 3.x JSON/YAML document in "
+                "candidate_spec_content or a candidate_spec_source_url to retrieve it.",
+            )
+        )
+
+    raw_activate = data.get("activate_version")
+    if raw_activate not in (None, ""):
+        target, _profile, _versions = await _resolve_api_version(
+            db, server, raw_activate
+        )
+        try:
+            summary = await service.activate_version(
+                db,
+                server,
+                target.id,
+                activated_by_id=await _best_effort_user_id(db, user_sub),
+            )
+        except (
+            VersionValidationError,
+            VersionConflictError,
+            ActivationPrerequisiteError,
+        ) as exc:
+            raise _api_error_http(exc) from exc
+        profile, versions = await _load_api_versions(db, server)
+        activated = summary["version"]
+        demoted = summary.get("demoted_version")
+        payload = {
+            "integration_id": str(server.id),
+            "active_version_id": str(activated.id),
+            "active_version_number": activated.version_number,
+            "activated_version": serialize_version_summary(
+                activated, profile=profile, versions=versions
+            ),
+            "demoted_version": (
+                serialize_version_summary(
+                    demoted, profile=profile, versions=versions
+                )
+                if demoted is not None
+                else None
+            ),
+            "integration_status": _enum_value(server.status),
+            "exposed_count": summary.get("exposed_count", 0),
+            "catalogue_count": summary.get("catalogue_count", 0),
+            "tool_count": summary.get("tool_count", 0),
+            "message": f"Version {activated.version_number} activated.",
+        }
+        _api_subaction_result(server, "version_activation", payload)
+
+    raw_discard = data.get("discard_version")
+    if raw_discard not in (None, ""):
+        target, _profile, _versions = await _resolve_api_version(
+            db, server, raw_discard
+        )
+        try:
+            result = await service.discard_version(db, server, target.id)
+        except (VersionValidationError, VersionConflictError) as exc:
+            raise _api_error_http(exc) from exc
+        _api_subaction_result(
+            server,
+            "version_discard",
+            {
+                "discarded_version_id": str(result["discarded_version_id"]),
+                "version_number": result["version_number"],
+                "message": f"Version {result['version_number']} discarded.",
+            },
+        )
+
+
 async def _create_new_family(
     db: AsyncSession,
     resource: str,
@@ -5667,6 +6423,99 @@ async def _create_new_family(
 ) -> Any:
     """Build the ORM row for one Phase-3 family (resolve-before-write)."""
     validator = PayloadValidator(db, tenant_id)
+
+    if resource == "api_integrations":
+        from app.services.api_integration.service import (
+            ApiIntegrationError,
+            ApiIntegrationService,
+            ApiIntegrationValidationError,
+        )
+
+        service = ApiIntegrationService()
+        try:
+            server = await service.create_integration(
+                db,
+                tenant_id,
+                name=name,
+                slug=data.get("slug"),
+                description=data.get("description"),
+            )
+            spec_content = data.get("spec_content")
+            spec_source_url = data.get("spec_source_url")
+            if spec_content not in (None, "") or spec_source_url not in (None, ""):
+                from app.services.api_integration.spec_source import SpecFetchError
+                from app.services.api_integration.versions import (
+                    VersionConflictError,
+                    VersionValidationError,
+                )
+
+                try:
+                    import_result = await service.import_initial_spec(
+                        db,
+                        tenant_id,
+                        server.id,
+                        content=spec_content or "",
+                        source_format=data.get("spec_format"),
+                        source_url=spec_source_url,
+                        created_by_id=await _best_effort_user_id(db, user_sub),
+                    )
+                except ApiIntegrationError as exc:
+                    raise _api_error_http(exc) from exc
+                except SpecFetchError as exc:
+                    raise _api_error_http(exc) from exc
+                except (VersionValidationError, VersionConflictError) as exc:
+                    raise _api_error_http(exc) from exc
+                _api_subaction_result(
+                    server,
+                    "spec_import",
+                    {
+                        "version": import_result["version"],
+                        "catalogue_count": import_result["catalogue_count"],
+                        "exposed_count": import_result["exposed_count"],
+                        "warnings": import_result["warnings"],
+                    },
+                )
+            if "operation_curation" in data:
+                curation = await _update_api_version_curation(
+                    db, server, data.get("operation_curation")
+                )
+                _api_subaction_result(server, "operation_curation", curation)
+            return server
+        except ApiIntegrationValidationError as exc:
+            raise _api_error_http(exc) from exc
+        except ApiIntegrationError as exc:
+            raise _api_error_http(exc) from exc
+
+    if resource == "api_sessions":
+        from app.db.models.mcp_hub import McpServer
+        from app.services.api_integration.sessions import (
+            ApiSessionError,
+            ApiSessionService,
+        )
+
+        server_id = await _resolve_parent_reference(
+            db, resource, args, data, tenant_id, required=True
+        )
+        server = await db.get(McpServer, server_id)
+        if server is None:
+            raise ReferenceNotFoundError(
+                f"api integration not found in this workspace: '{server_id}'."
+            )
+        is_active_raw = validator.coerce_bool(data.get("is_active", True), "is_active")
+        try:
+            return await ApiSessionService().create_session(
+                db,
+                server,
+                name=name,
+                description=data.get("description"),
+                auth_type=data.get("auth_type", "api_key"),
+                credential_config=data.get("credential_config"),
+                is_default=data.get("is_default"),
+                is_active=True if is_active_raw is None else is_active_raw,
+                require_credentials=False,
+            )
+        except ApiSessionError as exc:
+            raise _api_error_http(exc) from exc
 
     if resource == "notification_channels":
         from app.api.v1.notifications import _property_context
@@ -6197,6 +7046,64 @@ async def _resolve_update_row(
         if obj is None:
             raise HTTPException(status_code=404, detail=f"{resource[:-1]} not found")
         return obj
+    if resource == "api_integrations":
+        from app.db.models.mcp_hub import McpServer, McpServerKind
+
+        stmt = _scoped_select(model, resource, tenant_id).where(
+            McpServer.kind == McpServerKind.api
+        )
+        if obj_id is not None:
+            stmt = stmt.where(model.id == obj_id)
+        else:
+            raw_name = str(args.get("name") or data.get("slug") or "").strip()
+            if not raw_name:
+                raise _validation_error(
+                    structured_error(
+                        "id",
+                        "or name is required",
+                        "Provide the API integration id, exact name, or slug.",
+                    )
+                )
+            stmt = stmt.where(
+                or_(model.name == raw_name, model.slug == raw_name)
+            )
+        obj = (await db.execute(stmt)).scalars().first()
+        if obj is None:
+            raise HTTPException(status_code=404, detail="api integration not found")
+        return obj
+    if resource == "api_sessions":
+        from app.db.models.mcp_hub import McpServer, McpServerKind, McpSession
+
+        stmt = (
+            select(McpSession)
+            .join(McpServer, McpServer.id == McpSession.server_id)
+            .where(McpServer.kind == McpServerKind.api)
+        )
+        if tenant_id is not None:
+            stmt = stmt.where(McpServer.tenant_id == tenant_id)
+        if obj_id is not None:
+            stmt = stmt.where(McpSession.id == obj_id)
+        else:
+            raw_name = str(args.get("name") or "").strip()
+            if not raw_name:
+                raise _validation_error(
+                    structured_error(
+                        "id",
+                        "or name is required",
+                        "Provide the API session id (or integration plus session name).",
+                    )
+                )
+            parent_ref = await _resolve_parent_reference(
+                db, resource, args, data, tenant_id, required=True
+            )
+            stmt = stmt.where(
+                McpSession.server_id == parent_ref,
+                McpSession.name == raw_name,
+            )
+        obj = (await db.execute(stmt)).scalars().first()
+        if obj is None:
+            raise HTTPException(status_code=404, detail="api session not found")
+        return obj
     if resource == "decision_model_availabilities":
         provider_id = await _resolve_parent_reference(
             db, resource, args, data, tenant_id, required=True
@@ -6263,6 +7170,148 @@ async def _apply_new_family_update(
     """
     validator = PayloadValidator(db, tenant_id)
     requested_name = str(args.get("name") or "").strip()
+
+    if resource == "api_integrations":
+        from app.services.api_integration.service import (
+            ApiIntegrationError,
+            ApiIntegrationService,
+        )
+
+        service = ApiIntegrationService()
+        if requested_name or "description" in data or "slug" in data:
+            try:
+                await service.update_integration(
+                    db,
+                    tenant_id,
+                    obj.id,
+                    name=requested_name or None,
+                    slug=data.get("slug") if "slug" in data else None,
+                    description=(
+                        data["description"]
+                        if "description" in data
+                        else "__unset__"
+                    ),
+                )
+            except ApiIntegrationError as exc:
+                raise _api_error_http(exc) from exc
+        if any(k in data for k in ("spec_content", "spec_source_url", "spec_format")):
+            spec_content = data.get("spec_content")
+            spec_source_url = data.get("spec_source_url")
+            if spec_content not in (None, "") or spec_source_url not in (None, ""):
+                from app.services.api_integration.spec_source import SpecFetchError
+                from app.services.api_integration.versions import (
+                    VersionConflictError,
+                    VersionValidationError,
+                )
+
+                try:
+                    import_result = await service.import_initial_spec(
+                        db,
+                        tenant_id,
+                        obj.id,
+                        content=spec_content or "",
+                        source_format=data.get("spec_format"),
+                        source_url=spec_source_url,
+                        created_by_id=await _best_effort_user_id(db, user_sub),
+                    )
+                except ApiIntegrationError as exc:
+                    raise _api_error_http(exc) from exc
+                except SpecFetchError as exc:
+                    raise _api_error_http(exc) from exc
+                except (VersionValidationError, VersionConflictError) as exc:
+                    raise _api_error_http(exc) from exc
+                _api_subaction_result(
+                    obj,
+                    "spec_import",
+                    {
+                        "version": import_result["version"],
+                        "catalogue_count": import_result["catalogue_count"],
+                        "exposed_count": import_result["exposed_count"],
+                        "warnings": import_result["warnings"],
+                    },
+                )
+        if data.get("activate_integration") and data.get("deactivate_integration"):
+            raise _validation_error(
+                structured_error(
+                    "activate_integration",
+                    "cannot combine activate_integration and deactivate_integration",
+                    "Provide at most one lifecycle flag per update.",
+                )
+            )
+        if data.get("deactivate_integration") is True:
+            try:
+                deactivated = await service.deactivate_integration(
+                    db, tenant_id, obj.id
+                )
+            except ApiIntegrationError as exc:
+                raise _api_error_http(exc) from exc
+            _api_subaction_result(obj, "deactivate_integration", deactivated)
+        if data.get("activate_integration") is True:
+            from app.services.api_integration.projector import (
+                ActivationPrerequisiteError,
+            )
+            from app.services.api_integration.versions import (
+                VersionConflictError,
+                VersionValidationError,
+            )
+
+            try:
+                activated = await service.activate_integration(
+                    db,
+                    tenant_id,
+                    obj.id,
+                    activated_by_id=await _best_effort_user_id(db, user_sub),
+                )
+            except ApiIntegrationError as exc:
+                raise _api_error_http(exc) from exc
+            except (
+                VersionValidationError,
+                VersionConflictError,
+                ActivationPrerequisiteError,
+            ) as exc:
+                raise _api_error_http(exc) from exc
+            _api_subaction_result(obj, "activate_integration", activated)
+        if "operation_curation" in data:
+            curation = await _update_api_version_curation(
+                db, obj, data.get("operation_curation")
+            )
+            _api_subaction_result(obj, "operation_curation", curation)
+        await _handle_api_version_action(db, obj, data, user_sub)
+        return
+
+    if resource == "api_sessions":
+        from app.db.models.mcp_hub import McpServer
+        from app.services.api_integration.sessions import (
+            ApiSessionError,
+            ApiSessionService,
+        )
+
+        server_stmt = select(McpServer).where(McpServer.id == obj.server_id)
+        if tenant_id is not None:
+            server_stmt = server_stmt.where(McpServer.tenant_id == tenant_id)
+        server = (await db.execute(server_stmt)).scalars().first()
+        if server is None:
+            raise HTTPException(status_code=404, detail="api integration not found")
+        kwargs: dict[str, Any] = {}
+        if requested_name:
+            kwargs["name"] = requested_name
+        if "description" in data:
+            kwargs["description"] = data["description"]
+        if "auth_type" in data:
+            kwargs["auth_type"] = data["auth_type"]
+        if "credential_config" in data:
+            kwargs["credential_config"] = data["credential_config"]
+        if "is_default" in data:
+            kwargs["is_default"] = data["is_default"]
+        if "is_active" in data:
+            kwargs["is_active"] = data["is_active"]
+        try:
+            await ApiSessionService().update_session(
+                db, server, obj.id, **kwargs
+            )
+        except ApiSessionError as exc:
+            raise _api_error_http(exc) from exc
+        return
 
     if resource == "notification_channels":
         from app.api.v1.notifications import _property_context
@@ -7100,6 +8149,11 @@ def _attach_new_family_result_extras(
     delivery = getattr(obj, "_credential_delivery", None)
     if delivery:
         result["credential_delivery"] = delivery
+    api_subactions = getattr(obj, "_api_subaction_results", None)
+    if isinstance(api_subactions, dict) and api_subactions:
+        for key, value in api_subactions.items():
+            result[key] = value
+        result["subactions"] = api_subactions
     if resource == "agent_clients" and record.get("key_prefix"):
         result["key_prefix"] = record["key_prefix"]
     if resource == "agent_api_keys" and record.get("key_prefix"):

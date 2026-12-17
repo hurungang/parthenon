@@ -43,6 +43,11 @@ from app.api.v1.internal.management_tools import (
 from app.api.v1.internal.token_health import InternalTokenHealthRouter
 from app.api.v1.intervene import InterveneRouter
 from app.api.v1.mcp_hub import McpOAuthRouter, McpServerRouter, McpSessionRouter, McpToolRouter
+from app.api.v1.api_integrations import (
+    ApiIntegrationRouter,
+    ApiIntegrationSessionRouter,
+    ApiIntegrationVersionRouter,
+)
 from app.api.v1.notifications import NotificationRouter
 from app.api.v1.platform_users import PlatformUsersRouter
 from app.api.v1.policy import PolicyRouter
@@ -167,6 +172,11 @@ router.include_router(McpServerRouter)
 router.include_router(McpSessionRouter)
 router.include_router(McpOAuthRouter)
 router.include_router(McpToolRouter)
+
+# API Integrations (shared tool registry — kind=api)
+router.include_router(ApiIntegrationRouter)
+router.include_router(ApiIntegrationVersionRouter)
+router.include_router(ApiIntegrationSessionRouter)
 
 # Skills & SOPs
 router.include_router(SkillRouter)

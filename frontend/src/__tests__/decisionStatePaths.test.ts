@@ -91,9 +91,9 @@ describe('resolveStateMapping (state maps from the input only)', () => {
 })
 
 describe('toolNaming reserved server names (round 2)', () => {
-  it('reserves "decision" alongside "system"', () => {
+  it('reserves "decision" alongside "utility"', () => {
     expect(RESERVED_SERVER_NAMES).toContain('decision')
-    expect(RESERVED_SERVER_NAMES).toContain('system')
+    expect(RESERVED_SERVER_NAMES).toContain('utility')
   })
 
   it('exposes decision as the reserved decision server slug', () => {

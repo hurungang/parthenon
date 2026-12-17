@@ -4,18 +4,23 @@ import os
 import uuid
 import logging
 from datetime import datetime, timezone
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import require_permission, identity_has_permission
-from app.core.resource_types import RT_INTEGRATION_MCP_HUB, RT_INTEGRATION_CONTROL_CENTER
+from app.core.resource_types import (
+    RT_INTEGRATION_MCP_HUB,
+    RT_INTEGRATION_CONTROL_CENTER,
+    RT_INTEGRATION_SYSTEM_MCP,
+)
 from app.schemas.errors import PermissionDeniedDetail, RequiredPermission
 from app.db.session import DbSession
-from app.db.models.mcp_hub import McpServer, McpSession, McpTool, ToolPermission, CredentialRequirement, McpSessionAuthType, McpServerStatus
+from app.db.models.mcp_hub import McpServer, McpServerKind, McpSession, McpTool, ToolPermission, CredentialRequirement, McpSessionAuthType, McpServerStatus
 from app.db.models.skills import Skill, SkillToolBinding
 from app.schemas.mcp_hub import (
     McpServerCreate,
@@ -118,9 +123,9 @@ def _system_server_read() -> McpServerRead:
     now = datetime.now(timezone.utc)
     return McpServerRead(
         id=SYSTEM_SERVER_ID,
-        name="system",
-        slug="system",
-        description="Built-in system tools available to all agents",
+        name="Utility",
+        slug="utility",
+        description="Built-in utility tools available to all agents",
         base_url="",
         oauth_config=None,
         status=McpServerStatus.active,
@@ -142,8 +147,8 @@ def _system_tool_reads() -> list[McpToolRead]:
         McpToolRead(
             id=entry["id"],
             server_id=SYSTEM_SERVER_ID,
-            server_slug="system",
-            server_name="system",
+            server_slug="utility",
+            server_name="Utility",
             name=entry["name"],
             original_name=entry["original_name"],
             description=entry["description"],
@@ -243,9 +248,9 @@ async def seed_system_tools(db: "AsyncSession") -> None:
         system_server = McpServer(
             id=SYSTEM_SERVER_ID,
             tenant_id=root_tenant_id,
-            name="system",
-            slug="system",
-            description="Built-in system tools available to all agents",
+            name="Utility",
+            slug="utility",
+            description="Built-in utility tools available to all agents",
             base_url="",
             status=McpServerStatus.active,
         )
@@ -260,7 +265,7 @@ async def seed_system_tools(db: "AsyncSession") -> None:
     save_data_id = uuid.UUID("00000000-0000-0000-0000-000000000002")
     legacy_row = await db.get(McpTool, save_data_id)
     if legacy_row and legacy_row.original_name == "save_result":
-        legacy_row.name = "system____save_data"
+        legacy_row.name = "utility____save_data"
         legacy_row.original_name = "save_data"
         legacy_row.description = "Save named intermediate data during execution for later retrieval."
         await db.flush()
@@ -351,6 +356,58 @@ def _is_cc_server(server: McpServer) -> bool:
     return getattr(server, "slug", None) == "cc"
 
 
+def _server_builtin_kind(server: Any) -> str | None:
+    """The server's built-in classification (``system``/``control_center``/None)."""
+    kind = getattr(server, "builtin_kind", None)
+    if kind is None:
+        return None
+    return kind.value if hasattr(kind, "value") else str(kind)
+
+
+async def _system_kind_visible(request: Request, db: AsyncSession) -> bool:
+    """May the calling identity SEE the built-in system-kind entities?"""
+    return await identity_has_permission(
+        request, db, RT_INTEGRATION_SYSTEM_MCP, "read"
+    )
+
+
+async def _require_system_kind_permission(
+    request: Request, db: AsyncSession, action: str
+) -> None:
+    """Raise a structured 403 unless the caller holds the system-kind action."""
+    if await identity_has_permission(request, db, RT_INTEGRATION_SYSTEM_MCP, action):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail=PermissionDeniedDetail(
+            detail=(
+                f"Built-in system MCP integrations require "
+                f"integration::system_mcp:{action}."
+            ),
+            required_permission=RequiredPermission(
+                resource_type=RT_INTEGRATION_SYSTEM_MCP,
+                action=action,
+                resource_id=None,
+            ),
+        ).model_dump(),
+    )
+
+
+def _is_api_kind_server(server: Any) -> bool:
+    """True when the tool server is an API integration (``kind=api``)."""
+    kind = getattr(server, "kind", McpServerKind.mcp)
+    if isinstance(kind, McpServerKind):
+        return kind == McpServerKind.api
+    value = getattr(kind, "value", kind)
+    return value == "api"
+
+
+def _require_mcp_kind_server(server: Any) -> None:
+    """Guard MCP Hub server routes to ``kind=mcp`` (API rows are 404 here)."""
+    if _is_api_kind_server(server):
+        raise HTTPException(status_code=404, detail="MCP server not found")
+
+
 async def _cc_visible(request: Request, db: AsyncSession) -> bool:
     """May the calling identity SEE the Control Center entity?"""
     return await identity_has_permission(
@@ -387,18 +444,54 @@ async def _gate_cc_server(
     *,
     mutation: bool = False,
 ) -> None:
-    """Enforce entity-view permission when *server* is the cc entity.
+    """Enforce entity-view permission when *server* is a built-in entity.
 
-    Visibility (read): 404-without-leak for callers without ``read``.
-    Mutations: structured 403 for callers without ``manage``.  Non-cc
-    servers pass through untouched.
+    system-kind (Utility/Decision mirror rows): 404-without-leak without
+    ``integration::system_mcp:read``; mutations are rejected outright
+    (system-managed).  control_center: 404-without-leak without ``read``,
+    structured 403 without ``manage``.  User-defined servers pass through.
     """
+    kind = _server_builtin_kind(server)
+    if kind == "system":
+        if mutation:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "system_managed_integration",
+                    "detail": (
+                        "Built-in system MCP integrations are system-managed "
+                        "and cannot be modified."
+                    ),
+                },
+            )
+        if not await _system_kind_visible(request, db):
+            raise HTTPException(status_code=404, detail="MCP server not found")
+        return
     if not _is_cc_server(server):
         return
     if mutation:
         await _require_cc_permission(request, db, "manage")
     elif not await _cc_visible(request, db):
         raise HTTPException(status_code=404, detail="MCP server not found")
+
+
+async def _require_builtin_execute(
+    request: Request,
+    db: AsyncSession,
+    server: Any,
+) -> None:
+    """Require the kind-matching ``execute`` action for built-in tool calls.
+
+    control_center tools need ``integration::control_center:execute``;
+    system-kind tools need ``integration::system_mcp:execute``.  User-defined
+    servers pass through (the route-level mcp_hub execute dependency covers
+    them).
+    """
+    kind = _server_builtin_kind(server)
+    if kind == "control_center":
+        await _require_cc_permission(request, db, "execute")
+    elif kind == "system":
+        await _require_system_kind_permission(request, db, "execute")
 
 
 def _reject_cc_mutation(server: McpServer, *, sessions: bool = False) -> None:
@@ -452,17 +545,27 @@ async def list_mcp_servers(
     total of that ordering.
     """
     cc_visible = await _cc_visible(request, db)
+    system_visible = await _system_kind_visible(request, db)
 
-    filters = [McpServer.id.notin_((SYSTEM_SERVER_ID, DECISION_SERVER_ID))]
+    filters = [
+        McpServer.id.notin_((SYSTEM_SERVER_ID, DECISION_SERVER_ID)),
+        # API integrations are served by /api-integrations, never MCP Hub.
+        McpServer.kind != McpServerKind.api,
+    ]
     if not cc_visible:
         # Filter in the query — never post-slice (that shortens pages and
         # skips rows on the next offset).
         filters.append(McpServer.slug != "cc")
+    if not system_visible:
+        filters.append(McpServer.builtin_kind.is_(None))
 
     db_total = (
         await db.execute(select(func.count()).select_from(McpServer).where(*filters))
     ).scalar_one()
-    virtual: list[McpServerRead] = [_system_server_read(), _decision_server_read()]
+    virtual: list[McpServerRead] = []
+    if system_visible:
+        virtual.append(_system_server_read())
+        virtual.append(_decision_server_read())
     total = int(db_total) + len(virtual)
     response.headers["X-Total-Count"] = str(total)
 
@@ -536,6 +639,7 @@ async def create_mcp_server(
         oauth_config = strip_client_secret(oauth_config)
 
     server = McpServer(**fields)
+    server.kind = McpServerKind.mcp
     server.oauth_config = oauth_config
     if tenant_id is not None:
         # Explicit stamping (defense in depth — the flush listener also stamps).
@@ -561,6 +665,7 @@ async def get_mcp_server(
     server = await db.get(McpServer, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(server)
     await _gate_cc_server(request, db, server)
     return McpServerRead.from_model(server)
 
@@ -576,6 +681,7 @@ async def update_mcp_server(
     server = await db.get(McpServer, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(server)
     _reject_cc_mutation(server)
     await _gate_cc_server(request, db, server, mutation=True)
     # Write-only secret handling: an explicit field wins; a legacy
@@ -630,6 +736,7 @@ async def delete_mcp_server(
     server = await db.get(McpServer, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(server)
     _reject_cc_mutation(server)
     await _gate_cc_server(request, db, server, mutation=True)
     await db.delete(server)
@@ -645,6 +752,7 @@ async def sync_mcp_server(
     server = await db.get(McpServer, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(server)
     _reject_cc_mutation(server)
     await _gate_cc_server(request, db, server, mutation=True)
 
@@ -704,6 +812,7 @@ async def list_server_tools(
     server = await db.get(McpServer, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(server)
     await _gate_cc_server(request, db, server)
     result = await db.execute(
         select(McpTool)
@@ -767,6 +876,7 @@ async def get_oauth_authorization_url(
     server = await db.get(McpServer, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(server)
     _reject_cc_mutation(server)
     await _gate_cc_server(request, db, server, mutation=True)
     if manual_config is None:
@@ -823,6 +933,7 @@ async def list_mcp_sessions(
     server = await db.get(McpServer, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(server)
     await _gate_cc_server(request, db, server)
     result = await db.execute(
         select(McpSession).where(McpSession.server_id == server_id).order_by(McpSession.name)
@@ -882,6 +993,7 @@ async def create_mcp_session(
     server = await db.get(McpServer, server_id)
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(server)
     _reject_cc_mutation(server, sessions=True)
     await _gate_cc_server(request, db, server, mutation=True)
 
@@ -984,6 +1096,7 @@ async def update_mcp_session(
     parent_server = await db.get(McpServer, server_id)
     if not parent_server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(parent_server)
     _reject_cc_mutation(parent_server, sessions=True)
     await _gate_cc_server(request, db, parent_server, mutation=True)
     update_data = body.model_dump(exclude_unset=True, exclude={"credentials", "is_default"})
@@ -1058,6 +1171,7 @@ async def delete_mcp_session(
     parent_server = await db.get(McpServer, server_id)
     if not parent_server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(parent_server)
     _reject_cc_mutation(parent_server, sessions=True)
     await _gate_cc_server(request, db, parent_server, mutation=True)
     # Parent-scoped table: join the tenant-scoped McpServer parent so a
@@ -1112,6 +1226,7 @@ async def refresh_oauth_token(
     parent_server = await db.get(McpServer, server_id)
     if not parent_server:
         raise HTTPException(status_code=404, detail="MCP server not found")
+    _require_mcp_kind_server(parent_server)
     _reject_cc_mutation(parent_server, sessions=True)
     await _gate_cc_server(request, db, parent_server, mutation=True)
     # Parent-scoped table: join the tenant-scoped McpServer parent so a
@@ -1202,12 +1317,31 @@ async def list_all_tools(
     tenant_id = context.tenant_id if context.is_set else None
     result = await db.execute(
         select(McpTool)
-        .options(selectinload(McpTool.server))
+        .options(
+            selectinload(McpTool.server),
+            selectinload(McpTool.api_operation),
+        )
         .join(McpServer, McpTool.server_id == McpServer.id)
-        .where(McpTool.is_active == True)  # noqa: E712
+        .where(
+            McpTool.is_active == True,  # noqa: E712
+            # Visible projected API tools require an active integration; MCP
+            # servers keep their existing (unchanged) visibility rules.
+            or_(
+                McpServer.kind != McpServerKind.api,
+                and_(
+                    McpServer.kind == McpServerKind.api,
+                    McpServer.status == McpServerStatus.active,
+                ),
+            ),
+        )
         .order_by(McpServer.name, McpTool.name)
     )
     tools = result.scalars().all()
+    system_visible = await _system_kind_visible(request, db)
+    if not system_visible:
+        # Built-in system-kind rows (utility mirrors) are invisible without
+        # integration::system_mcp:read.
+        tools = [t for t in tools if _server_builtin_kind(t.server) is None]
     db_tool_reads: list[McpToolRead] = []
     for tool in tools:
         tool_read = McpToolRead.from_orm_with_server(tool)
@@ -1216,7 +1350,11 @@ async def list_all_tools(
             _, bare_name = tool_read.name.split("/", 1)
             tool_read.name = build_tool_name(tool_read.server_slug, bare_name)
         db_tool_reads.append(tool_read)
-    all_tools = _system_tool_reads() + await _decision_tool_reads(db, tenant_id) + db_tool_reads
+    all_tools: list[McpToolRead] = []
+    if system_visible:
+        all_tools.extend(_system_tool_reads())
+        all_tools.extend(await _decision_tool_reads(db, tenant_id))
+    all_tools.extend(db_tool_reads)
     # NOTE: when the handler is invoked directly (unit tests), ``server_id`` is
     # the raw ``Query`` default object rather than ``None`` — resolve it.
     filter_server_id = server_id if isinstance(server_id, uuid.UUID) else None
@@ -1255,7 +1393,10 @@ async def get_mcp_tool(
     """
     result = await db.execute(
         select(McpTool)
-        .options(selectinload(McpTool.server))
+        .options(
+            selectinload(McpTool.server),
+            selectinload(McpTool.api_operation),
+        )
         .where(McpTool.id == tool_id)
     )
     tool = result.scalar_one_or_none()
@@ -1421,29 +1562,71 @@ async def test_mcp_tool(
     http_request: Request,
     _: dict = Depends(require_permission(RT_INTEGRATION_MCP_HUB, "read")),
 ) -> TestToolResponse:
-    """Test an MCP tool invocation with a specific session."""
-    from app.services.mcp.proxy import McpProxyEngine, McpProxyError
-    
+    """Test an MCP or projected API tool through the shared dispatch path."""
+    from app.services.mcp.tool_dispatch import (
+        ToolDispatchError,
+        ToolDispatchService,
+    )
+
     # Load the tool — parent-scoped table (mcp_tools inherits scope via
     # mcp_servers), so the McpServer join constrains resolution to the
     # request's tenant; a foreign tool id 404s in tenant context.
     tool_result = await db.execute(
         select(McpTool)
         .join(McpServer, McpServer.id == McpTool.server_id)
+        .options(
+            selectinload(McpTool.server),
+            selectinload(McpTool.api_operation),
+        )
         .where(McpTool.id == tool_id)
     )
     tool = tool_result.scalar_one_or_none()
     if not tool:
         raise HTTPException(status_code=404, detail="Tool not found")
 
-    # Load server relationship
-    await db.refresh(tool, ["server"])
+    if tool.server is None:
+        await db.refresh(tool, ["server"])
 
-    # Determine which session to use and whether it is passthrough
+    # Built-in kind gates: a tool of a built-in entity the caller cannot
+    # even see 404s; invoking one requires the kind's ``execute`` action.
+    kind = _server_builtin_kind(tool.server)
+    if kind == "control_center":
+        if not await _cc_visible(http_request, db):
+            raise HTTPException(status_code=404, detail="Tool not found")
+        await _require_cc_permission(http_request, db, "execute")
+    elif kind == "system":
+        if not await _system_kind_visible(http_request, db):
+            raise HTTPException(status_code=404, detail="Tool not found")
+        await _require_system_kind_permission(http_request, db, "execute")
+
+    is_api = _is_api_kind_server(tool.server)
+
+    if is_api:
+        if not tool.is_active or tool.server.status != McpServerStatus.active:
+            return TestToolResponse(success=False, error="API tool is not available")
+        try:
+            result = await ToolDispatchService().execute_tool(
+                tool_name=tool.name,
+                tool_args=body.tool_input,
+                db=db,
+                session_id=str(body.session_id) if body.session_id else None,
+            )
+            return TestToolResponse(
+                success=True,
+                result=result,
+                raw_response=result,
+            )
+        except ToolDispatchError as exc:
+            return TestToolResponse(success=False, error=exc.message)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Unexpected error testing API tool %s", tool_id)
+            return TestToolResponse(
+                success=False,
+                error=f"Unexpected error: {type(exc).__name__}",
+            )
+
+    # ── MCP tools: preserve the existing session/passthrough selection ──────
     if body.session_id is not None:
-        # Parent-scoped table: the McpServer join prevents resolving a
-        # foreign tenant's session id (which would otherwise leak its
-        # server binding via the mismatch error).
         session_result = await db.execute(
             select(McpSession)
             .join(McpServer, McpServer.id == McpSession.server_id)
@@ -1458,12 +1641,11 @@ async def test_mcp_tool(
                 detail=f"Session belongs to a different server. Tool server: {tool.server_id}, Session server: {session.server_id}",
             )
     else:
-        # No session_id provided — resolve the default session for this server
         try:
             session = await _resolve_default_session(tool.server_id, db)
         except HTTPException:
-            # If no default is configured, fall back to passthrough auto-selection
             from sqlalchemy import select as _select
+
             result = await db.execute(
                 _select(McpSession).where(
                     McpSession.server_id == tool.server_id,
@@ -1472,8 +1654,10 @@ async def test_mcp_tool(
             )
             session = result.scalar_one_or_none()
             if not session:
-                raise HTTPException(status_code=404, detail="No active session found for this tool's server")
-            # Only auto-use if passthrough
+                raise HTTPException(
+                    status_code=404,
+                    detail="No active session found for this tool's server",
+                )
             if session.auth_type != McpSessionAuthType.passthrough:
                 raise HTTPException(
                     status_code=400,
@@ -1481,8 +1665,6 @@ async def test_mcp_tool(
                 )
 
     is_passthrough = session.auth_type == McpSessionAuthType.passthrough
-
-    # For passthrough: get the agent identity token
     agent_jwt: str | None = None
     if is_passthrough:
         if not body.agent_subject:
@@ -1490,35 +1672,33 @@ async def test_mcp_tool(
                 status_code=400,
                 detail="Passthrough tool test requires an agent_subject (agent identity ID or username)",
             )
-        
-        # Load the agent identity by ID (UUID) or username (realm_username)
         from app.db.models.agents import AgentIdentity
-        from app.services.agents.identity_service import AgentIdentityService, AgentIdentityNotFoundError, AgentOAuthError
+        from app.services.agents.identity_service import (
+            AgentIdentityService,
+            AgentIdentityNotFoundError,
+            AgentOAuthError,
+        )
         from app.core.credential_vault import get_vault
         from datetime import datetime, timezone
-        
-        # Try parsing as UUID first
+
         identity: AgentIdentity | None = None
         try:
             identity_id = uuid.UUID(body.agent_subject)
             identity = await db.get(AgentIdentity, identity_id)
         except ValueError:
-            # Not a UUID, try looking up by realm_username
             from sqlalchemy import select as _select
+
             result = await db.execute(
                 _select(AgentIdentity).where(
                     AgentIdentity.realm_username == body.agent_subject
                 )
             )
             identity = result.scalar_one_or_none()
-        
         if not identity:
             raise HTTPException(
                 status_code=404,
                 detail=f"Agent identity '{body.agent_subject}' not found",
             )
-        
-        # Check if token needs refresh (expired or within 5 minutes of expiration)
         vault = get_vault()
         now = datetime.now(timezone.utc)
         needs_refresh = (
@@ -1526,9 +1706,11 @@ async def test_mcp_tool(
             or not identity.token_expires_at
             or (identity.token_expires_at - now).total_seconds() < 300
         )
-        
         if needs_refresh:
-            logger.info("Refreshing token for agent identity %s before tool test", identity.id)
+            logger.info(
+                "Refreshing token for agent identity %s before tool test",
+                identity.id,
+            )
             identity_service = AgentIdentityService()
             try:
                 identity = await identity_service.refresh_token(identity.id, db)
@@ -1537,8 +1719,6 @@ async def test_mcp_tool(
                     status_code=400,
                     detail=f"Failed to refresh agent identity token: {str(exc)}",
                 )
-        
-        # Decrypt and use the agent's access token
         from app.core.secret_registry import build_secret_context
 
         agent_jwt = await vault.decrypt_scoped(
@@ -1551,14 +1731,16 @@ async def test_mcp_tool(
             ),
             db,
         )
-        logger.info("Using agent identity %s (%s) token for passthrough tool test", identity.id, identity.realm_username)
-    
-    # Invoke the tool via proxy
-    proxy = McpProxyEngine()
+        logger.info(
+            "Using agent identity %s (%s) token for passthrough tool test",
+            identity.id,
+            identity.realm_username,
+        )
+
     try:
-        result = await proxy.call_tool(
-            tool=tool,
-            tool_input=body.tool_input,
+        result = await ToolDispatchService().execute_tool(
+            tool_name=tool.name,
+            tool_args=body.tool_input,
             db=db,
             session_id=str(session.id),
             agent_jwt=agent_jwt,
@@ -1568,16 +1750,13 @@ async def test_mcp_tool(
             result=result,
             raw_response=result,
         )
-    except McpProxyError as exc:
-        return TestToolResponse(
-            success=False,
-            error=str(exc),
-        )
-    except Exception as exc:
+    except ToolDispatchError as exc:
+        return TestToolResponse(success=False, error=exc.message)
+    except Exception as exc:  # noqa: BLE001
         logger.exception("Unexpected error testing tool %s", tool_id)
         return TestToolResponse(
             success=False,
-            error=f"Unexpected error: {str(exc)}",
+            error=f"Unexpected error: {type(exc).__name__}",
         )
 
 

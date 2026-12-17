@@ -59,6 +59,14 @@ def _cc_gate(visible: bool):
     return patch("app.api.v1.mcp_hub._cc_visible", new=AsyncMock(return_value=visible))
 
 
+def _system_gate(visible: bool = True):
+    """Built-in system-kind visibility gate — open by default in these tests."""
+    return patch(
+        "app.api.v1.mcp_hub._system_kind_visible",
+        new=AsyncMock(return_value=visible),
+    )
+
+
 def _declared_default(fn, name: str) -> int:
     """The numeric default declared on a FastAPI handler parameter."""
     import inspect
@@ -116,7 +124,7 @@ async def _walk_tools(db, visible: bool, page_size: int) -> tuple[list, int]:
         guard += 1
         assert guard < 100, "pagination did not terminate"
         response = Response()
-        with _cc_gate(visible):
+        with _cc_gate(visible), _system_gate():
             page = await list_all_tools(
                 _request(), db, response, {}, limit=page_size, offset=offset
             )
@@ -142,7 +150,7 @@ async def test_tools_default_window_is_not_truncated_at_50(db_session) -> None:
     default_limit = _declared_default(list_all_tools, "limit")
     assert default_limit >= 200
     response = Response()
-    with _cc_gate(True):
+    with _cc_gate(True), _system_gate():
         page = await list_all_tools(
             _request(),
             db_session,
@@ -189,7 +197,7 @@ async def test_tools_ordering_is_stable_across_requests(db_session) -> None:
     await _seed_server(db_session, f"supabase-{marker}", 5)
     await _seed_server(db_session, f"mapdemo-{marker}", 5)
 
-    with _cc_gate(True):
+    with _cc_gate(True), _system_gate():
         a = await list_all_tools(_request(), db_session, Response(), {}, limit=200, offset=0)
         b = await list_all_tools(_request(), db_session, Response(), {}, limit=200, offset=0)
     assert [_key(t) for t in a] == [_key(t) for t in b]
@@ -206,7 +214,7 @@ async def test_cc_tools_hidden_without_control_center_read(db_session) -> None:
     await _seed_server(db_session, f"supabase-{marker}", 3)
 
     response = Response()
-    with _cc_gate(False):
+    with _cc_gate(False), _system_gate():
         page = await list_all_tools(_request(), db_session, response, {}, limit=200, offset=0)
 
     assert all(tool.server_slug != "cc" for tool in page)
@@ -220,7 +228,7 @@ async def test_cc_tools_listed_with_control_center_read(db_session) -> None:
     await _seed_server(db_session, f"supabase-{marker}", 3)
     seeded_names = {tool.name for tool in await _tools_of(db_session, cc_server)}
 
-    with _cc_gate(True):
+    with _cc_gate(True), _system_gate():
         page = await list_all_tools(_request(), db_session, Response(), {}, limit=200, offset=0)
     visible_names = {tool.name for tool in page if tool.server_slug == "cc"}
     # The shared test database may already contain other cc rows; assert this
@@ -242,7 +250,7 @@ async def test_referenced_cc_tool_is_individually_resolvable(db_session) -> None
     db_session.add(SkillToolBinding(skill_id=skill.id, tool_id=tool.id, order=0))
     await db_session.flush()
 
-    with _cc_gate(False):
+    with _cc_gate(False), _system_gate():
         read = await get_mcp_tool(
             tool.id, _request(f"/api/v1/mcp/tools/{tool.id}"), db_session, {}
         )
@@ -255,7 +263,7 @@ async def test_unreferenced_cc_tool_is_not_resolvable_without_read(db_session) -
     server = await _seed_server(db_session, "cc", 3)
     unbound = (await _tools_of(db_session, server))[-1]
 
-    with _cc_gate(False):
+    with _cc_gate(False), _system_gate():
         with pytest.raises(HTTPException) as exc:
             await get_mcp_tool(
                 unbound.id, _request(f"/api/v1/mcp/tools/{unbound.id}"), db_session, {}
@@ -269,7 +277,7 @@ async def test_non_cc_tool_is_resolvable(db_session) -> None:
     server = await _seed_server(db_session, f"supabase-{marker}", 1)
     tool = (await _tools_of(db_session, server))[0]
 
-    with _cc_gate(False):
+    with _cc_gate(False), _system_gate():
         read = await get_mcp_tool(
             tool.id, _request(f"/api/v1/mcp/tools/{tool.id}"), db_session, {}
         )
@@ -285,7 +293,7 @@ async def test_decision_tools_appear_in_the_complete_listing(db_session) -> None
     db_session.add(DecisionTool(tenant_id=None, name=name, description="d", enabled=True))
     await db_session.flush()
 
-    with _cc_gate(False):
+    with _cc_gate(False), _system_gate():
         page = await list_all_tools(_request(), db_session, Response(), {}, limit=200, offset=0)
     decision = [tool for tool in page if tool.server_slug == "decision"]
     assert any(tool.name == f"decision____{name}" for tool in decision)
@@ -303,7 +311,7 @@ async def _walk_servers(db, visible: bool, page_size: int):
         guard += 1
         assert guard < 100
         response = Response()
-        with _cc_gate(visible):
+        with _cc_gate(visible), _system_gate():
             page = await list_mcp_servers(
                 _request("/api/v1/mcp/servers"), db, response, limit=page_size, offset=offset
             )

@@ -669,7 +669,7 @@ async def get_agent_context(
             for tool_name in allowed_tools:
                 try:
                     server, bare = parse_tool_name(tool_name)
-                    if server in ("system", "cc", "agent"):
+                    if server in ("utility", "cc", "agent"):
                         continue
                 except ValueError:
                     pass
@@ -828,15 +828,6 @@ async def get_agent_context(
         allowed_tools = {
             name for name in allowed_tools if _bare_of(name) not in management_names
         }
-        for meta_name in sorted(SystemToolRegistry.get_meta_tool_names()):
-            # Category-aware canonical names: the 4 management meta tools
-            # surface as cc____<name> (FIX-20261101-000319);
-            # human_intervene stays system____<name>.
-            meta_tool = SystemToolRegistry.get(meta_name)
-            if meta_tool is not None:
-                allowed_tools.add(meta_tool.canonical_name)
-            else:
-                allowed_tools.add(build_tool_name("system", meta_name))
 
         # ── Decision tools (virtual bindings — no mcp_tools row) ─────────────
         if skill_ids:
@@ -944,7 +935,7 @@ async def get_agent_context(
         )
 
         for bare_tool in get_optimization_mode_tool_names():
-            allowed_tools.add(build_tool_name("system", bare_tool))
+            allowed_tools.add(build_tool_name("utility", bare_tool))
 
     # ── Skill dispatcher tools (Phase 9 — lazy tool loading) ─────────────
     # ``load_skill`` / ``use_skill_tool`` are ALWAYS in the toolset (both
@@ -954,7 +945,36 @@ async def get_agent_context(
     from app.services.agents.system_tool_registry import SKILL_DISPATCHER_TOOL_NAMES
 
     for dispatcher_bare in SKILL_DISPATCHER_TOOL_NAMES:
-        allowed_tools.add(build_tool_name("system", dispatcher_bare))
+        allowed_tools.add(build_tool_name("utility", dispatcher_bare))
+
+    # ── Progressive management-tool disclosure (O(1) context, both branches) ─
+    # Management EXECUTION tools (``cc____``, bound to the cc-<module>
+    # skills) are NEVER preloaded into the toolset: they load with their
+    # module skill via ``load_skill`` and are invoked through
+    # ``use_skill_tool``.  The constant meta tools (invoke_management_tool +
+    # companions + human_intervene) stay always-injected for every agent
+    # type — the stable progressive-disclosure surface.
+    _management_names = SystemToolRegistry.get_management_tool_names()
+
+    def _bare_of(canonical_or_raw: str) -> str:
+        try:
+            _server, _bare = parse_tool_name(canonical_or_raw)
+            return _bare
+        except ValueError:
+            return canonical_or_raw
+
+    resolved_tool_names_raw = {
+        name for name in resolved_tool_names_raw if _bare_of(name) not in _management_names
+    }
+    allowed_tools = {
+        name for name in allowed_tools if _bare_of(name) not in _management_names
+    }
+    for meta_name in sorted(SystemToolRegistry.get_meta_tool_names()):
+        meta_tool = SystemToolRegistry.get(meta_name)
+        if meta_tool is not None:
+            allowed_tools.add(meta_tool.canonical_name)
+        else:
+            allowed_tools.add(build_tool_name("utility", meta_name))
 
     # ── Skill-bound tools: lazy (Phase 9) ──────────────────────────────────
     # Skill-bound MCP tools are removed from the preload above; they are
@@ -1040,7 +1060,7 @@ async def get_agent_context(
             server, bare_tool = parse_tool_name(tool_name)
         except ValueError:
             continue
-        if server not in ("system", "cc"):
+        if server not in ("utility", "cc"):
             continue
         if bare_tool in SystemToolRegistry.get_names():
             schema = SystemToolRegistry.get_schema(bare_tool)
@@ -1121,8 +1141,8 @@ async def get_agent_context(
                 skill_bound_names.add(row.name.replace("____", "__"))
 
     for bare_tool in get_inherent_tool_names():
-        skill_bound_names.add(f"system____{bare_tool}")
-        skill_bound_names.add(f"system__{bare_tool}")
+        skill_bound_names.add(f"utility____{bare_tool}")
+        skill_bound_names.add(f"utility__{bare_tool}")
 
     if skill_bound_names:
         for i, td in enumerate(tool_definitions):
@@ -1395,36 +1415,36 @@ async def get_agent_context(
 def _is_lazy_skill_bound_tool(tool_identifier: str) -> bool:
     """True for an MCP tool hidden from preload by skill-scoped lazy loading.
 
-    ``system``/``cc`` (inherent, meta and management tools), ``agent``
-    (delegation targets) and ``decision`` (virtual, schema built from its
-    questions) are exempt: they keep their existing progressive-disclosure
-    surface. Every other namespace is a skill-bound MCP tool — it is reached
-    through ``load_skill`` / ``use_skill_tool``, never preloaded.
+    ``utility`` (inherent + dispatcher tools, always preloaded by name),
+    ``agent`` (delegation targets) and ``decision`` (virtual, schema built
+    from its questions) are exempt.  ``cc`` management META tools keep their
+    always-injected progressive-disclosure surface; ``cc`` EXECUTION tools
+    load with their ``cc-<module>`` skill via ``load_skill`` /
+    ``use_skill_tool`` and are never preloaded.  Every other namespace is a
+    skill-bound MCP tool — also lazy.
     """
     try:
-        server, _bare = parse_tool_name(tool_identifier)
+        server, bare = parse_tool_name(tool_identifier)
     except ValueError:
         return False
-    return server not in ("system", "cc", "agent", "decision")
+    if server in ("utility", "agent", "decision"):
+        return False
+    if server == "cc":
+        return bare not in SystemToolRegistry.get_meta_tool_names()
+    return True
 
 
 def _canonicalize_tool_identifier(tool_identifier: str) -> str:
     """Normalize legacy and display formats to canonical ``server____tool`` form."""
-    if tool_identifier.startswith("system____"):
+    if tool_identifier.startswith("utility____"):
         return tool_identifier
-
-    if tool_identifier.startswith("system__"):
-        return build_tool_name("system", tool_identifier[len("system__"):])
-
-    if tool_identifier.startswith("system/"):
-        return build_tool_name("system", tool_identifier[len("system/"):])
 
     if is_system_tool(tool_identifier):
         try:
             server, tool = parse_tool_name(tool_identifier)
             return build_tool_name(server, tool)
         except ValueError:
-            return build_tool_name("system", tool_identifier)
+            return build_tool_name("utility", tool_identifier)
 
     try:
         server, tool = parse_tool_name(tool_identifier)
@@ -1830,6 +1850,14 @@ async def get_mcp_session_for_tool_routing(
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
 
+class _RoleSopShim:
+    """Minimal binding-shaped wrapper for a role-granted SOP (order-stable)."""
+
+    def __init__(self, sop: Any, order: int) -> None:
+        self.sop = sop
+        self.order = order
+
+
 async def _build_binding_content(agent_type: Any, db: Any) -> str | None:
     """Load bound SOPs and skills for an agent type and format as ordered instruction text.
 
@@ -1839,7 +1867,12 @@ async def _build_binding_content(agent_type: Any, db: Any) -> str | None:
     from sqlalchemy import select
     from sqlalchemy.orm import selectinload
 
-    from app.db.models.agents import AgentTypeSopBinding, AgentTypeSkillBinding
+    from app.db.models.agents import (
+        AgentRoleSkill,
+        AgentRoleSOP,
+        AgentTypeSopBinding,
+        AgentTypeSkillBinding,
+    )
     from app.db.models.skills import Sop, Skill
 
     try:
@@ -1851,6 +1884,24 @@ async def _build_binding_content(agent_type: Any, db: Any) -> str | None:
             .order_by(AgentTypeSopBinding.order)
         )
         sop_bindings = list(sop_result.scalars().all())
+        seen_sop_ids = {b.sop_id for b in sop_bindings if b.sop}
+
+        # Role-granted SOPs are also injected (the assistant's routing SOP is
+        # role-granted, not directly bound — role→SOP is the standard path).
+        if agent_type.role_id:
+            role_sop_result = await db.execute(
+                select(Sop)
+                .join(AgentRoleSOP, AgentRoleSOP.sop_id == Sop.id)
+                .where(AgentRoleSOP.role_id == agent_type.role_id)
+                .options(selectinload(Sop.steps))
+            )
+            for offset, role_sop in enumerate(role_sop_result.scalars().all()):
+                if role_sop.id in seen_sop_ids:
+                    continue
+                seen_sop_ids.add(role_sop.id)
+                sop_bindings.append(
+                    _RoleSopShim(role_sop, 5_000 + offset)
+                )
 
         # Load Skill bindings with their Skill relationships
         skill_result = await db.execute(
@@ -1914,10 +1965,39 @@ async def _build_binding_content(agent_type: Any, db: Any) -> str | None:
             )
             entries.append((binding.order, "skill", summary))
 
+        # Role-granted skills and role-SOP step skills join the catalog too —
+        # they are loadable via load_skill (role → SOP → skill visibility),
+        # mirroring the skills_summary the context build resolves.
+        if agent_type.role_id:
+            from app.db.models.skills import SopStep, SopStepType
+
+            role_skill_rows = await db.execute(
+                select(Skill.name, Skill.description)
+                .join(AgentRoleSkill, AgentRoleSkill.skill_id == Skill.id)
+                .where(AgentRoleSkill.role_id == agent_type.role_id)
+            )
+            for s_name, s_desc in role_skill_rows.fetchall():
+                catalog.append((s_name, s_desc or ""))
+            step_skill_rows = await db.execute(
+                select(Skill.name, Skill.description)
+                .join(SopStep, SopStep.skill_id == Skill.id)
+                .join(AgentRoleSOP, AgentRoleSOP.sop_id == SopStep.sop_id)
+                .where(
+                    AgentRoleSOP.role_id == agent_type.role_id,
+                    SopStep.step_type == SopStepType.skill_invocation,
+                    SopStep.skill_id.isnot(None),
+                )
+            )
+            for s_name, s_desc in step_skill_rows.fetchall():
+                catalog.append((s_name, s_desc or ""))
+
         # Skills catalog: every bound skill + the inherent skills (available
         # to every agent), one summary line each. SOP content stays FULL —
         # procedures are injected, capabilities (skills) are lazy.
         from app.services.agents.builtin_skills import INHERENT_SKILL_DEFINITIONS
+
+        # Dedupe (direct bindings, role grants and SOP steps can overlap).
+        catalog = list(dict.fromkeys(catalog))
 
         existing_catalog_names = {name for name, _ in catalog}
         for definition in INHERENT_SKILL_DEFINITIONS:

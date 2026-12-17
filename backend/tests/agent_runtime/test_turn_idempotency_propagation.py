@@ -58,14 +58,14 @@ async def test_call_tool_sends_the_same_key_on_retries() -> None:
 
     with _patched_client(recorder):
         await client.call_tool(
-            "system____invoke_management_tool",
+            "utility____invoke_management_tool",
             {"tool_name": "create_skill"},
             session_id=str(uuid.uuid4()),
             agent_type_id=str(uuid.uuid4()),
         )
         # A retried / duplicated dispatch of the same tool call.
         await client.call_tool(
-            "system____invoke_management_tool",
+            "utility____invoke_management_tool",
             {"tool_name": "create_skill"},
             session_id=str(uuid.uuid4()),
             agent_type_id=str(uuid.uuid4()),
@@ -84,7 +84,7 @@ async def test_call_tool_sends_no_key_outside_a_paused_turn() -> None:
 
     with _patched_client(recorder):
         await client.call_tool(
-            "system____save_data",
+            "utility____save_data",
             {"data_name": "x", "data_value": {}},
             session_id=str(uuid.uuid4()),
             agent_type_id=str(uuid.uuid4()),
@@ -102,7 +102,7 @@ async def test_call_tool_explicit_key_overrides_the_bound_key() -> None:
 
     with _patched_client(recorder):
         await client.call_tool(
-            "system____save_data",
+            "utility____save_data",
             {},
             session_id=str(uuid.uuid4()),
             agent_type_id=str(uuid.uuid4()),
@@ -151,7 +151,7 @@ async def test_ch_tool_route_forwards_the_key_as_a_header_to_cc() -> None:
         headers={"X-Turn-Idempotency-Key": "turn-key-3"},
     )
     body = tool_routing.ToolCallRequest(
-        tool_name="system____invoke_management_tool",
+        tool_name="utility____invoke_management_tool",
         tool_args={"tool_name": "create_skill"},
         session_id=str(uuid.uuid4()),
         agent_type_id=str(uuid.uuid4()),
@@ -195,7 +195,7 @@ async def test_ch_tool_route_forwards_no_key_outside_a_paused_turn() -> None:
         headers={},
     )
     body = tool_routing.ToolCallRequest(
-        tool_name="system____save_data",
+        tool_name="utility____save_data",
         tool_args={},
         session_id=str(uuid.uuid4()),
         agent_type_id=str(uuid.uuid4()),

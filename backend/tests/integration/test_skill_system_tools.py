@@ -135,7 +135,7 @@ async def test_seed_system_tools_creates_save_data_tool(db_session: AsyncSession
 
     tool = await db_session.get(McpTool, SYSTEM_TOOL_SAVE_DATA_ID)
     assert tool is not None
-    assert tool.name == "system____save_data"
+    assert tool.name == "utility____save_data"
     assert tool.original_name == "save_data"
     assert tool.server_id == SYSTEM_SERVER_ID
     assert tool.is_active is True
@@ -148,7 +148,7 @@ async def test_seed_system_tools_creates_send_notification_tool(db_session: Asyn
 
     tool = await db_session.get(McpTool, SYSTEM_TOOL_SEND_NOTIFICATION_ID)
     assert tool is not None
-    assert tool.name == "system____send_notification"
+    assert tool.name == "utility____send_notification"
     assert tool.original_name == "send_notification"
     assert tool.server_id == SYSTEM_SERVER_ID
     assert tool.is_active is True
@@ -161,7 +161,7 @@ async def test_seed_system_tools_creates_get_recipient_group_tool(db_session: As
 
     tool = await db_session.get(McpTool, SYSTEM_TOOL_GET_RECIPIENT_GROUP_ID)
     assert tool is not None
-    assert tool.name == "system____get_recipient_group"
+    assert tool.name == "utility____get_recipient_group"
     assert tool.server_id == SYSTEM_SERVER_ID
 
 
@@ -363,7 +363,7 @@ async def test_get_skill_detail_includes_system_tool_info(authed_client: AsyncCl
     assert get_resp.status_code == 200, get_resp.text
     data = get_resp.json()
     assert data["instructions_with_tools"] is not None
-    assert "system____save_data" in data["instructions_with_tools"]
+    assert "utility____save_data" in data["instructions_with_tools"]
     assert "Save the final result of agent execution" in data["instructions_with_tools"]
 
 
@@ -387,8 +387,8 @@ async def test_get_skill_detail_all_system_tools_in_instructions(authed_client: 
     get_resp = await authed_client.get(f"/api/v1/skills/{skill_id}")
     assert get_resp.status_code == 200, get_resp.text
     instructions = get_resp.json()["instructions_with_tools"]
-    assert "system____save_data" in instructions
-    assert "system____send_notification" in instructions
+    assert "utility____save_data" in instructions
+    assert "utility____send_notification" in instructions
 
 
 @pytest.mark.asyncio
@@ -492,7 +492,7 @@ async def test_system_tools_appear_once_in_mcp_tools_endpoint(
     assert len(names) == len(set(names)), f"Duplicate system tools found: {names}"
 
     # Verify each expected system tool is present exactly once
-    expected_names = {"system____save_data", "system____send_notification", "system____get_recipient_group"}
+    expected_names = {"utility____save_data", "utility____send_notification", "utility____get_recipient_group"}
     found_names = set(names)
     for expected in expected_names:
         assert expected in found_names, f"System tool '{expected}' not found in /mcp/tools response"

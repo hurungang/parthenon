@@ -232,7 +232,7 @@ class TestOptimizationLiveTestEntity:
         call = RuntimeToolCall(
             session_id=session.id,
             session_kind=RuntimeToolCallSessionKind.conversation,
-            tool_name="system____save_data",
+            tool_name="utility____save_data",
             route_type=RuntimeToolCallRouteType.system,
             status=RuntimeToolCallStatus.success,
         )

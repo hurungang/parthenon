@@ -348,7 +348,7 @@ def test_system_tool_registry_endpoints_are_ch_allowlisted():
 
 def test_optimizer_live_test_request_endpoint_is_ch_allowlisted():
     """The optimization live-test proposal reaches CC through CH
-    (``system____request_live_test`` → CH tool route → CC), so the CC endpoint
+    (``utility____request_live_test`` → CH tool route → CC), so the CC endpoint
     must be CH-allowlisted."""
     allowlisted = {(m, _canon(p)) for m, p in deps._CH_ALLOWLIST}
     assert (

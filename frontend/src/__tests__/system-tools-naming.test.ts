@@ -4,7 +4,7 @@ import { canonicalizeToolName } from '../utils/toolNaming'
 
 describe('system tool naming', () => {
   it('keeps legacy save_result canonicalization for backward compatibility', () => {
-    expect(canonicalizeToolName('save_result')).toBe('system____save_result')
+    expect(canonicalizeToolName('save_result')).toBe('utility____save_result')
   })
 
   it('does not remap save_data/get_data/get_output in frontend naming helper', () => {

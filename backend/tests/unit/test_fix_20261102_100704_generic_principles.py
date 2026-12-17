@@ -19,7 +19,7 @@ from app.services.agents.assistant_knowledge import (
 )
 from app.services.agents.assistant_seeder import (
     ASSISTANT_SYSTEM_INSTRUCTION,
-    MANAGEMENT_SKILL_INSTRUCTIONS,
+    ROUTING_SOP_INSTRUCTIONS,
 )
 
 # ── Principle entries exist and are retrievable ─────────────────────────────
@@ -98,29 +98,24 @@ def test_no_entry_encodes_a_fixed_sequence(entry) -> None:
         assert phrase not in text, f"{entry['id']} encodes a fixed sequence: {phrase!r}"
 
 
-# ── Instruction: generic principles, fixed sequence removed ─────────────────
+# ── Instruction: progressive-disclosure flow, facts in the corpus ───────────
 
 
-def test_instruction_has_generic_principles() -> None:
+def test_instruction_carries_the_route_then_load_flow() -> None:
     text = ASSISTANT_SYSTEM_INSTRUCTION
     lowered = text.lower()
-    for marker in (
-        "completeness principle",
-        "prerequisite ordering",
-        "grant at the right level",
-        "reuse-first",
-        "derive",
-    ):
-        assert marker in lowered, f"instruction missing generic principle {marker!r}"
+    for marker in ("load_skill", "use_skill_tool", "search_assistant_knowledge",
+                   "routing table"):
+        assert marker in lowered, f"instruction missing {marker!r}"
 
 
 def test_instruction_has_discovery_pointers() -> None:
     text = ASSISTANT_SYSTEM_INSTRUCTION
     for tool in (
         "list_management_tools",
-        "get_mcp_server",
         "search_assistant_knowledge",
         "get_management_tool_schema",
+        "human_intervene",
     ):
         assert tool in text, f"instruction missing discovery pointer {tool!r}"
 
@@ -138,37 +133,32 @@ def test_instruction_no_longer_scripts_the_sequence(fixed_sequence: str) -> None
     assert fixed_sequence not in ASSISTANT_SYSTEM_INSTRUCTION.lower()
 
 
-def test_instruction_keeps_key_platform_facts() -> None:
-    """Facts stay accurate — they are reference facts, not a workflow."""
+def test_instruction_keeps_the_confirmation_and_credential_rules() -> None:
     text = ASSISTANT_SYSTEM_INSTRUCTION
     lowered = text.lower()
     for fact in (
-        "never raw mcp tools",
-        "model config",
-        "enabled models",
-        "conversational",
-        "unique per tenant",
-        "cc____",
-        "system____",
-        "non-functional",
-        "human_intervene",
         "| field | value |",
+        "human_intervene",
+        "never",
+        "secret",
+        "non-destructive state change",
+        "on behalf of the authenticated user",
     ):
-        assert fact in lowered, f"instruction lost reference fact {fact!r}"
+        assert fact in lowered, f"instruction lost rule {fact!r}"
 
 
-def test_management_skill_digest_is_generic_and_complete() -> None:
-    text = MANAGEMENT_SKILL_INSTRUCTIONS
+def test_routing_sop_digest_is_generic_and_complete() -> None:
+    text = ROUTING_SOP_INSTRUCTIONS
     lowered = text.lower()
-    assert "principle" in lowered
+    assert "routing table" in lowered
     # Facts stay.
     for fact in (
         "skills wrap mcp tools",
         "roles grant skills",
         "agent types bind skills/sops",
-        "model config",
+        "model configurations",
         "human_intervene",
-        "| field | value |",
+        "use_skill_tool",
     ):
         assert fact in lowered, f"digest lost reference fact {fact!r}"
     # No scripted sequence.

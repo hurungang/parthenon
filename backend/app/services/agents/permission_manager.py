@@ -455,7 +455,14 @@ class AgentPermissionManager:
 
         # Same-tenant containment (defense in depth): a binding resolved
         # for a role can only surface tools of the role's own tenant.
-        tool_stmt = select(McpTool).where(McpTool.id.in_(tool_ids_in_bindings))
+        # Hidden/deactivated tools (is_active=False — including API operations
+        # disabled or absent in the active version, or a deactivated
+        # integration) resolve no callable/listed tool; their rows, grants and
+        # skill bindings remain stored and are restored on re-enable/rollback.
+        tool_stmt = select(McpTool).where(
+            McpTool.id.in_(tool_ids_in_bindings),
+            McpTool.is_active.is_(True),
+        )
         _tenant_id = scope_for_session(db)
         if _tenant_id is not None:
             tool_stmt = tool_stmt.where(McpTool.tenant_id == _tenant_id)
@@ -469,6 +476,15 @@ class AgentPermissionManager:
             # Use canonical server____tool identifiers for both system and MCP tools.
             if is_system_tool(tool.name):
                 allowed.add(self._canonicalize_tool_identifier(tool.name))
+            elif (
+                tool.server is not None
+                and isinstance(tool.name, str)
+                and tool.name.startswith(f"{tool.server.slug}____")
+            ):
+                # Canonical already-namespaced name (projected API tools derive
+                # the sanitised tool_name from the stable identity; never
+                # rebuild it from the raw operation key).
+                allowed.add(tool.name)
             else:
                 original_name = getattr(tool, "original_name", None)
                 if tool.server is not None and isinstance(original_name, str) and original_name:
@@ -509,21 +525,15 @@ class AgentPermissionManager:
 
     def _canonicalize_tool_identifier(self, tool_identifier: str) -> str:
         """Normalize legacy and display formats to canonical ``server____tool`` form."""
-        if tool_identifier.startswith("system____"):
+        if tool_identifier.startswith("utility____"):
             return tool_identifier
-
-        if tool_identifier.startswith("system__"):
-            return build_tool_name("system", tool_identifier[len("system__"):])
-
-        if tool_identifier.startswith("system/"):
-            return build_tool_name("system", tool_identifier[len("system/"):])
 
         if is_system_tool(tool_identifier):
             try:
                 server, tool = parse_tool_name(tool_identifier)
                 return build_tool_name(server, tool)
             except ValueError:
-                return build_tool_name("system", tool_identifier)
+                return build_tool_name("utility", tool_identifier)
 
         try:
             server, tool = parse_tool_name(tool_identifier)

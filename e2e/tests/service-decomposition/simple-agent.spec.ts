@@ -13,11 +13,11 @@
  *    tool IDs in the skill editor.
  *
  * Behaviour verified here:
- *  - The tool picker lists exactly one `system____save_data` entry (no duplicates)
+ *  - The tool picker lists exactly one `utility____save_data` entry (no duplicates)
  *  - A skill binding only that tool renders it in the bound-tools preview
  *  - Triggering the agent produces a session whose execution completes
  *
- * Note: `save_data` is exposed canonically as `system____save_data` (the wire
+ * Note: `save_data` is exposed canonically as `utility____save_data` (the wire
  * format `server____tool`); the harness renders it verbatim in the tool picker.
  */
 import { test, expect } from '@playwright/test'
@@ -27,7 +27,7 @@ import { standardSetup } from '../_helpers'
 
 const SYSTEM_SERVER_ID = '00000000-0000-0000-0000-000000000001'
 const SYSTEM_TOOL_SAVE_DATA_ID = '00000000-0000-0000-0000-000000000002'
-const SAVE_DATA_TOOL_NAME = 'system____save_data'
+const SAVE_DATA_TOOL_NAME = 'utility____save_data'
 
 // ── Mock payloads ─────────────────────────────────────────────────────────────
 
@@ -46,7 +46,7 @@ const MOCK_SYSTEM_SERVER = {
 }
 
 // The API returns only the virtual copy (no DB-seeded duplicate). The DB row is
-// named `system____save_data` (4 underscores, internal wire format).
+// named `utility____save_data` (4 underscores, internal wire format).
 const MOCK_TOOLS_RESPONSE = [
   {
     id: SYSTEM_TOOL_SAVE_DATA_ID,
@@ -81,7 +81,7 @@ const MOCK_SKILL_SAVE_DATA = {
   ],
   instructions: 'Always persist intermediate data using save_data.',
   instructions_with_tools:
-    'Always persist intermediate data using save_data.\n\n## Tools\n\n### `system____save_data`\nSave named intermediate data during execution for later retrieval.',
+    'Always persist intermediate data using save_data.\n\n## Tools\n\n### `utility____save_data`\nSave named intermediate data during execution for later retrieval.',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 }
@@ -142,7 +142,7 @@ test.describe('Issue 5 — Simple Agent E2E: save_data System Tool Only (FIX-202
    * trigger agent → verify completion.
    *
    * Historically this asserted `save_result`; the system tool was replaced by
-   * `save_data`, so the picker now lists `system____save_data`.
+   * `save_data`, so the picker now lists `utility____save_data`.
    */
   test('creates a skill with only the save_data system tool — no duplicate tools in picker', async ({ page }) => {
     await standardSetup(page)
@@ -313,7 +313,7 @@ test.describe('Issue 5 — Simple Agent E2E: save_data System Tool Only (FIX-202
     await viewBtn.click()
 
     // The Bound Tools preview lists the tool's bare name in <code> plus its
-    // canonical wire name — the picker/API expose `system____save_data`.
+    // canonical wire name — the picker/API expose `utility____save_data`.
     const editor = page.getByRole('dialog').filter({ hasText: 'View Skill' })
     await expect(editor).toBeVisible({ timeout: 5000 })
     await expect(editor.locator('code').filter({ hasText: 'save_data' }).first()).toBeVisible({ timeout: 5000 })

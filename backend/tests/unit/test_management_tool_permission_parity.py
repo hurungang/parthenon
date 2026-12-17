@@ -181,7 +181,7 @@ def test_is_management_tool_accepts_bare_and_canonical_names() -> None:
     assert SystemToolRegistry.is_management_tool("create_skill") is True
     assert SystemToolRegistry.is_management_tool("cc____create_skill") is True
     assert SystemToolRegistry.is_management_tool("save_data") is False
-    assert SystemToolRegistry.is_management_tool("system____save_data") is False
+    assert SystemToolRegistry.is_management_tool("utility____save_data") is False
     assert SystemToolRegistry.is_management_tool("does_not_exist") is False
 
 
@@ -268,6 +268,14 @@ _NEW_FAMILY_PARITY: dict[str, tuple] = {
         "tenant_identity_providers", "tenant::identity_providers",
         "manage", "manage", "read", ("create", "update", "list", "get"),
     ),
+    "api_integration": (
+        "api_integrations", "integration::api_integration",
+        "manage", "manage", "read", ("create", "update", "list", "get"),
+    ),
+    "api_session": (
+        "api_sessions", "integration::api_integration",
+        "manage", "manage", "read", ("create", "update", "list", "get"),
+    ),
 }
 
 
@@ -285,10 +293,10 @@ def _tool_name(singular: str, plural: str, verb: str) -> str:
 
 
 def test_parity_map_has_exactly_one_entry_per_registered_tool() -> None:
-    """S3/S6 — 40 original + 61 new = 101 parity entries, no orphans."""
+    """S3/S6 — 40 original + 69 new = 109 parity entries, no orphans."""
     parity = SystemToolRegistry.get_parity_map()
     names = SystemToolRegistry.get_management_tool_names()
-    assert len(parity) == len(names) == 101
+    assert len(parity) == len(names) == 109
     assert set(parity) == set(names)
     # No meta tool ever carries parity.
     assert not (set(parity) & SystemToolRegistry.get_meta_tool_names())
@@ -311,7 +319,7 @@ def test_new_family_parity_entry_count_is_sixty_one() -> None:
         for singular, family in _NEW_FAMILY_PARITY.items()
         for verb in family[5]
     }
-    assert len(expected) == 61
+    assert len(expected) == 69
     assert expected <= set(SystemToolRegistry.get_parity_map())
 
 
@@ -383,7 +391,7 @@ def test_dispatch_family_metadata_is_derived_from_the_registry() -> None:
     assert management_tools._SINGULAR_TO_PLURAL == {
         spec.singular: spec.plural for spec in specs.values()
     }
-    assert len(management_tools._NEW_FAMILY_PLURALS) == 18
+    assert len(management_tools._NEW_FAMILY_PLURALS) == 20
 
 
 def test_new_family_plurals_are_exactly_the_eighteen_added() -> None:

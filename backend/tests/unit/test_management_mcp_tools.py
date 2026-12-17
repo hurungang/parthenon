@@ -5,7 +5,7 @@ The Control Center Assistant exposes the Agents-menu management operations
 OAuth-authenticated MCP tools.  These tests lock down the tool surface:
 
 - exactly 40 management tools (10 families x 4 verbs), all in the ``cc____``
-  canonical namespace (the docstring below historically said ``system____``);
+  canonical namespace (the docstring below historically said ``utility____``);
 - NO delete verb registered (defense-in-depth: destructive ops are declined in
   band by the tool-registry bridge);
 - stable ``mcp_hub_id`` UUIDs (documented reserved block 019..054 plus the
@@ -99,7 +99,9 @@ def test_no_delete_tool_is_registered() -> None:
 def test_every_management_tool_is_system_tool() -> None:
     for name in SystemToolRegistry.get_management_tool_names():
         assert SystemToolRegistry.is_system_tool(name)
-        assert SystemToolRegistry.is_system_tool(f"system{TOOL_SEPARATOR}{name}")
+        assert SystemToolRegistry.is_system_tool(f"utility{TOOL_SEPARATOR}{name}")
+        # Hard rename: the legacy system____ form is no longer recognised.
+        assert not SystemToolRegistry.is_system_tool(f"system{TOOL_SEPARATOR}{name}")
 
 
 def test_every_management_tool_carries_parity() -> None:
@@ -456,8 +458,8 @@ def test_sop_tool_uuids_unchanged_with_steps_schema() -> None:
                 continue
             hub = int(tool.mcp_hub_id)
             # Management allocation block: 0x19.. up to the newest family
-            # (0163..0123 rendered); the reserved meta ids are skipped.
-            assert 0x19 <= hub <= 0x123, (name, tool.mcp_hub_id)
+            # (0163..0131 rendered); the reserved meta ids are skipped.
+            assert 0x19 <= hub <= 0x131, (name, tool.mcp_hub_id)
 
 
 def test_management_tool_schemas_stay_bounded() -> None:
@@ -632,6 +634,15 @@ _EXPECTED_FAMILIES: dict[str, tuple] = {
         "tenant_identity_providers", _FULL, False, None,
         "tenant::identity_providers", "manage", "manage", "read",
     ),
+    # ── integrations: API integrations (shared tool registry) ─────────────
+    "api_integration": (
+        "api_integrations", _FULL, False, None,
+        "integration::api_integration", "manage", "manage", "read",
+    ),
+    "api_session": (
+        "api_sessions", _FULL, False, "api_integration",
+        "integration::api_integration", "manage", "manage", "read",
+    ),
 }
 
 _REVOKING_FAMILIES = {"agent_api_key", "agent_client", "tenant_invitation"}
@@ -659,11 +670,11 @@ def _expected_parity(singular: str, verb: str) -> tuple[str, str]:
 
 
 def test_registry_declares_exactly_28_families() -> None:
-    """S1 — the family table has exactly 28 families (10 + 18)."""
+    """S1 — the family table has exactly 30 families (10 + 18 + 2 API)."""
     from app.services.agents.system_tool_registry import _MANAGEMENT_RESOURCES
 
     pieces = [spec.singular for spec in _MANAGEMENT_RESOURCES]
-    assert len(pieces) == len(set(pieces)) == 28
+    assert len(pieces) == len(set(pieces)) == 30
     assert set(pieces) == set(_EXPECTED_FAMILIES)
 
 
@@ -687,13 +698,13 @@ def test_every_family_declares_its_exact_verb_subset() -> None:
 
 
 def test_total_management_tool_count_matches_the_families() -> None:
-    """S1 — the registered tool set is exactly the 28 families' verb union."""
+    """S1 — the registered tool set is exactly the 30 families' verb union."""
     expected_names = {
         _expected_tool_name(singular, verb)
         for singular, spec in _EXPECTED_FAMILIES.items()
         for verb in spec[1]
     }
-    assert len(expected_names) == 101
+    assert len(expected_names) == 109
     assert SystemToolRegistry.get_management_tool_names() == expected_names
 
 
@@ -816,7 +827,7 @@ def test_registration_raises_when_a_verb_has_no_builder(monkeypatch) -> None:
 
 
 def test_exactly_five_families_declare_a_parent_scope() -> None:
-    """S5 — five parent descriptors, no more, no fewer."""
+    """S5 — six parent descriptors, no more, no fewer (incl. api_session)."""
     from app.services.agents.system_tool_registry import (
         _MANAGEMENT_RESOURCES,
         _PARENT_SCOPED_MANAGEMENT_RESOURCES,
@@ -831,6 +842,7 @@ def test_exactly_five_families_declare_a_parent_scope() -> None:
         "permission_policy",
         "tenant_member",
         "tenant_invitation",
+        "api_session",
     }
     assert _PARENT_SCOPED_MANAGEMENT_RESOURCES == frozenset(parents)
     assert parents["mcp_session"].family == "mcp_server"
@@ -838,6 +850,7 @@ def test_exactly_five_families_declare_a_parent_scope() -> None:
     assert parents["permission_policy"].family == "user_role"
     assert parents["tenant_member"].family == "tenant"
     assert parents["tenant_invitation"].family == "tenant"
+    assert parents["api_session"].family == "api_integration"
     # Tenant-scoped families are self-addressed: no tenant argument is accepted.
     assert parents["tenant_member"].reference_fields == ()
     assert parents["tenant_invitation"].reference_fields == ()
@@ -847,6 +860,10 @@ def test_exactly_five_families_declare_a_parent_scope() -> None:
         "provider_id", "provider",
     }
     assert set(parents["permission_policy"].reference_fields) == {"role_id", "role"}
+    assert set(parents["api_session"].reference_fields) == {
+        "integration_id",
+        "integration",
+    }
 
 
 def test_parent_reference_fields_appear_on_the_child_write_schema() -> None:
@@ -1134,26 +1151,26 @@ def test_new_family_ids_are_unique_and_outside_the_reserved_meta_block() -> None
         if singular not in list(_EXPECTED_FAMILIES)[:10]
         for verb in spec[1]
     }
-    assert len(new_names) == 61
+    assert len(new_names) == 69
     for name in new_names:
         value = _decimal_suffix(SystemToolRegistry.get(name).mcp_hub_id)
         assert value >= 63, (name, value)
-    assert max(_decimal_suffix(i) for i in ids) == 123
+    assert max(_decimal_suffix(i) for i in ids) == 131
 
 
 def test_cc_hub_entries_cover_every_management_and_meta_tool() -> None:
     """S6 — the cc entity rows are derived from the registry (28 families)."""
     entries = SystemToolRegistry.get_cc_mcp_hub_entries()
     by_name = {e["original_name"]: e for e in entries}
-    # ``human_intervene`` is a GENERAL meta tool and stays ``system____``-named,
+    # ``human_intervene`` is a GENERAL meta tool and stays ``utility____``-named,
     # so the cc entity carries the management tools plus the four cc meta tools.
     cc_meta = set(SystemToolRegistry.get_meta_tool_names()) - {"human_intervene"}
     assert set(by_name) == (set(SystemToolRegistry.get_management_tool_names()) | cc_meta)
     for name, entry in by_name.items():
         assert entry["name"] == f"cc____{name}"
         assert entry["input_schema"]
-    # 101 execution tools + the 4 cc meta tools.
-    assert len(entries) == 105
+    # 109 execution tools + the 4 cc meta tools.
+    assert len(entries) == 113
 
 
 def test_meta_tool_set_is_constant() -> None:

@@ -338,6 +338,7 @@ export function extractErrorMessage(error: unknown, fallback: string): string {
     if (typeof axiosDetail === 'object' && axiosDetail) {
       const obj = axiosDetail as Record<string, unknown>
       if (typeof obj.summary === 'string' && obj.summary) return obj.summary
+      if (typeof obj.message === 'string' && obj.message) return obj.message
       if (typeof obj.error === 'string' && obj.error) return obj.error
       return JSON.stringify(obj)
     }

@@ -5,10 +5,10 @@ in tool_definitions when the tools are explicitly assigned via a skill bound to 
 
 Key changes in Phase 10:
 - System tool canonical names changed from ``save_data`` / ``system/save_data``
-  to ``system____save_data`` (4-underscore separator).
+  to ``utility____save_data`` (4-underscore separator).
 - System tools are NO LONGER auto-injected into allowed_tools. They must be explicitly
   assigned via a Skill → SkillToolBinding → AgentRoleSkill chain.
-- The agent context endpoint returns ``system____save_data`` in allowed_tools and
+- The agent context endpoint returns ``utility____save_data`` in allowed_tools and
   ``system__save_data`` (2-underscore, OpenAI-compatible) in tool_definitions.
 
 These tests verify the FIXED behaviour: context endpoint includes system tool schemas.
@@ -54,9 +54,9 @@ from app.middleware.auth import JWTAuthMiddleware
 # Canonical Phase 10 system tool names (4-underscore separator).
 # OpenAI tool_definitions use 2-underscore form: system__save_data, etc.
 _SYSTEM_TOOL_NAMES = {
-    "system____save_data",
-    "system____send_notification",
-    "system____get_recipient_group",
+    "utility____save_data",
+    "utility____send_notification",
+    "utility____get_recipient_group",
 }
 
 _REQUIRED_OPENAI_FIELDS = {"type", "function"}
@@ -221,7 +221,7 @@ async def test_context_endpoint_includes_save_data_schema(
     """GET /internal/data/agent-types/{id}/context includes system__save_data schema.
 
     Phase 10 fix: when save_data is explicitly assigned to the role via a Skill,
-    the context endpoint returns ``system____save_data`` in allowed_tools and
+    the context endpoint returns ``utility____save_data`` in allowed_tools and
     a schema with function.name ``system__save_data`` in tool_definitions.
     """
     agent_type = await _create_agent_type_with_system_skill(
@@ -240,8 +240,8 @@ async def test_context_endpoint_includes_save_data_schema(
     allowed_tools: list[str] = data.get("allowed_tools", [])
 
     # Phase 10: canonical name uses 4-underscore separator.
-    assert "system____save_data" in allowed_tools, (
-        f"system____save_data not in allowed_tools={allowed_tools}. "
+    assert "utility____save_data" in allowed_tools, (
+        f"utility____save_data not in allowed_tools={allowed_tools}. "
         f"Ensure the skill with SYSTEM_TOOL_SAVE_DATA_ID is assigned to the role."
     )
 
@@ -271,7 +271,7 @@ async def test_context_endpoint_includes_send_notification_schema(
     """GET /internal/data/agent-types/{id}/context includes system__send_notification schema.
 
     Phase 10 fix: when send_notification is explicitly assigned to the role via a Skill,
-    the context endpoint returns ``system____send_notification`` in allowed_tools and
+    the context endpoint returns ``utility____send_notification`` in allowed_tools and
     a schema with function.name ``system__send_notification`` in tool_definitions.
     """
     agent_type = await _create_agent_type_with_system_skill(
@@ -289,8 +289,8 @@ async def test_context_endpoint_includes_send_notification_schema(
     tool_definitions: list[dict] = data.get("tool_definitions", [])
     allowed_tools: list[str] = data.get("allowed_tools", [])
 
-    assert "system____send_notification" in allowed_tools, (
-        f"system____send_notification not in allowed_tools={allowed_tools}."
+    assert "utility____send_notification" in allowed_tools, (
+        f"utility____send_notification not in allowed_tools={allowed_tools}."
     )
 
     tool_def = _find_tool_def(tool_definitions, "system__send_notification")
@@ -318,7 +318,7 @@ async def test_context_endpoint_includes_get_recipient_group_schema(
     """GET /internal/data/agent-types/{id}/context includes system__get_recipient_group schema.
 
     Phase 10 fix: when get_recipient_group is explicitly assigned to the role via a Skill,
-    the context endpoint returns ``system____get_recipient_group`` in allowed_tools and
+    the context endpoint returns ``utility____get_recipient_group`` in allowed_tools and
     a schema with function.name ``system__get_recipient_group`` in tool_definitions.
     """
     agent_type = await _create_agent_type_with_system_skill(
@@ -336,8 +336,8 @@ async def test_context_endpoint_includes_get_recipient_group_schema(
     tool_definitions: list[dict] = data.get("tool_definitions", [])
     allowed_tools: list[str] = data.get("allowed_tools", [])
 
-    assert "system____get_recipient_group" in allowed_tools, (
-        f"system____get_recipient_group not in allowed_tools={allowed_tools}."
+    assert "utility____get_recipient_group" in allowed_tools, (
+        f"utility____get_recipient_group not in allowed_tools={allowed_tools}."
     )
 
     tool_def = _find_tool_def(tool_definitions, "system__get_recipient_group")
@@ -403,7 +403,7 @@ async def test_all_system_tool_schemas_present_with_openai_format(
     allowed_tools: set[str] = set(data.get("allowed_tools", []))
 
     # Determine which system tools are allowed (should be all three).
-    # allowed_tools uses the canonical 4-underscore form (system____save_data).
+    # allowed_tools uses the canonical 4-underscore form (utility____save_data).
     system_canonical_in_allowed = _SYSTEM_TOOL_NAMES & allowed_tools
     assert system_canonical_in_allowed, (
         f"Pre-condition failed: none of {_SYSTEM_TOOL_NAMES} are in "

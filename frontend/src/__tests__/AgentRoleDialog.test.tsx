@@ -786,7 +786,7 @@ describe('AgentRoleDialog', () => {
       if (String(url).includes('/mcp/tools')) {
         return Promise.resolve({
           data: [
-            { id: 'tool-sys', server_id: 'server-sys', name: 'system____save_result', original_name: 'save_result', description: null, input_schema: null, is_active: true, created_at: '', updated_at: '' },
+            { id: 'tool-sys', server_id: 'server-sys', name: 'utility____save_result', original_name: 'save_result', description: null, input_schema: null, is_active: true, created_at: '', updated_at: '' },
           ],
         })
       }

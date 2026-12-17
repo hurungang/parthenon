@@ -2,7 +2,7 @@
 
 Covers:
   1. System tools are NOT auto-injected into allowed_tools (task 10.3).
-  2. agent_data context API returns system____* canonical names when system tools
+  2. agent_data context API returns utility____* canonical names when system tools
      are explicitly bound to a skill assigned to the agent's role.
 
 Database:
@@ -46,11 +46,11 @@ async def _get_all_tool_names(db: AsyncSession) -> list[str]:
     return [r[0] for r in rows.fetchall()]
 
 
-# ── Task 10.2: system tool DB names use system____ separator ─────────────────
+# ── Task 10.2: system tool DB names use utility____ separator ─────────────────
 
 
 class TestSystemToolDbNames:
-    """System tools stored in DB should use system____ naming after seed."""
+    """System tools stored in DB should use utility____ naming after seed."""
 
     @pytest.mark.asyncio
     async def test_seeded_system_tools_use_canonical_names(
@@ -61,11 +61,11 @@ class TestSystemToolDbNames:
         tool_names = await _get_all_tool_names(db_session)
         system_names = [n for n in tool_names if is_system_tool(n)]
 
-        assert "system____save_data" in system_names, (
-            "save_data must be stored as system____save_data"
+        assert "utility____save_data" in system_names, (
+            "save_data must be stored as utility____save_data"
         )
-        assert "system____send_notification" in system_names
-        assert "system____get_recipient_group" in system_names
+        assert "utility____send_notification" in system_names
+        assert "utility____get_recipient_group" in system_names
 
     @pytest.mark.asyncio
     async def test_seeded_system_tools_have_original_name(
@@ -75,7 +75,7 @@ class TestSystemToolDbNames:
 
         save_tool = await db_session.get(McpTool, SYSTEM_TOOL_SAVE_DATA_ID)
         assert save_tool is not None
-        assert save_tool.name == "system____save_data"
+        assert save_tool.name == "utility____save_data"
         assert save_tool.original_name == "save_data"
 
 
@@ -157,7 +157,7 @@ class TestNoAutoInjection:
 
         await seed_system_tools(db_session)
 
-        # Create skill bound to system____save_data
+        # Create skill bound to utility____save_data
         skill = Skill(name="result-skill", description="Save result skill")
         db_session.add(skill)
         await db_session.flush()
@@ -189,22 +189,22 @@ class TestNoAutoInjection:
 
         context = await get_agent_context(agent_type_id=agent_type.id, db=db_session)
 
-        assert "system____save_data" in context.allowed_tools, (
-            "system____save_data must appear in allowed_tools when explicitly bound"
+        assert "utility____save_data" in context.allowed_tools, (
+            "utility____save_data must appear in allowed_tools when explicitly bound"
         )
         # send_notification and get_recipient_group were NOT bound — should be
         # absent (the FIX-20261101-120618 inherent skill tools aside).
         from app.services.agents.builtin_skills import get_inherent_tool_names
 
-        assert "system____send_notification" not in context.allowed_tools
-        assert "system____get_recipient_group" not in context.allowed_tools
+        assert "utility____send_notification" not in context.allowed_tools
+        assert "utility____get_recipient_group" not in context.allowed_tools
         # The inherent (gated default) set is present for every agent.
         from app.services.agents.builtin_skills import (
             get_inherent_tool_names_for,
         )
 
         for bare in get_inherent_tool_names_for(optimization_enabled=False):
-            assert f"system____{bare}" in context.allowed_tools
+            assert f"utility____{bare}" in context.allowed_tools
 
 
 class TestSendNotificationSystemTool:

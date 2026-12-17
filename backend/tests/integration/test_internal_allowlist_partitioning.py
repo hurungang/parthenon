@@ -75,7 +75,7 @@ async def test_agent_runtime_denied_for_communication_hub_only_endpoint(
         headers={"X-Client-Certificate": ar_service_cert.certificate_pem},
         json={
             "certificate_serial_number": "nonexistent-serial",
-            "tool_name": "system____save_result",
+            "tool_name": "utility____save_result",
         },
     )
 
@@ -97,7 +97,7 @@ async def test_communication_hub_allowed_for_authorize_endpoint(
         headers={"X-Client-Certificate": ch_service_cert.certificate_pem},
         json={
             "certificate_serial_number": "nonexistent-serial",
-            "tool_name": "system____save_result",
+            "tool_name": "utility____save_result",
         },
     )
 
@@ -138,7 +138,7 @@ async def test_policy_denial_emits_structured_audit_event(
         headers={"X-Client-Certificate": ar_service_cert.certificate_pem},
         json={
             "certificate_serial_number": "nonexistent-serial",
-            "tool_name": "system____save_result",
+            "tool_name": "utility____save_result",
         },
     )
 

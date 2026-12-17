@@ -47,11 +47,13 @@ def test_manifest_structure():
 
 
 def test_manifest_has_31_entries():
-    """Manifest should contain exactly 31 resource types
-    (30 namespaced + bare 'agent'). FIX-20261101-014511 added
+    """Manifest should contain exactly 33 resource types
+    (32 namespaced + bare 'agent'). FIX-20261101-014511 added
     integration::control_center; expand-cc-assistant-tool-coverage added
-    agent::clients and tenant::identity_providers."""
-    assert len(ResourceTypeManifest) == 31
+    agent::clients and tenant::identity_providers; api-to-mcp-integration
+    added integration::api_integration; cc-assistant-sop-role-permission
+    added integration::system_mcp."""
+    assert len(ResourceTypeManifest) == 33
 
 
 def test_all_resource_type_constants_exist():
@@ -126,8 +128,9 @@ def test_agent_module_has_16_submodules():
 
 
 def test_integration_module_has_3_submodules():
-    """Integration module should have 3 submodules (incl. control_center)."""
-    assert len(MODULE_GROUPS["integration"]) == 3
+    """Integration module should have 5 submodules (incl. api_integration,
+    control_center and system_mcp)."""
+    assert len(MODULE_GROUPS["integration"]) == 5
 
 
 def test_system_module_has_5_submodules():
@@ -237,7 +240,9 @@ _MANIFEST_SNAPSHOT = {
     "agent::clients": ["read", "manage"],
     "integration::mcp_hub": ["create", "read", "update", "delete", "execute", "manage"],
     "integration::notifications": ["read", "manage"],
-    "integration::control_center": ["read", "manage"],
+    "integration::api_integration": ["read", "manage"],
+    "integration::control_center": ["read", "manage", "execute"],
+    "integration::system_mcp": ["read", "execute"],
     "system::observability": ["read"],
     "system::permissions": [
         "create", "read", "update", "delete", "manage", "approve", "reject",
@@ -278,6 +283,17 @@ def test_tenant_identity_providers_submodule_declared():
         "manage",
     ]
     assert RT_TENANT_IDENTITY_PROVIDERS in MODULE_GROUPS["tenant"]
+
+
+def test_api_integration_submodule_declared():
+    from app.core.resource_types import RT_INTEGRATION_API_INTEGRATION
+
+    assert RT_INTEGRATION_API_INTEGRATION == "integration::api_integration"
+    assert ResourceTypeManifest[RT_INTEGRATION_API_INTEGRATION]["actions"] == [
+        "read",
+        "manage",
+    ]
+    assert RT_INTEGRATION_API_INTEGRATION in MODULE_GROUPS["integration"]
 
 
 def test_every_submodule_appears_in_exactly_one_module_group():

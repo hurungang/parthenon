@@ -97,7 +97,7 @@ test.describe('External MCP client parity - Control Center Assistant', () => {
       data: {
         id: 3,
         method: 'tools/call',
-        params: { name: 'system____delete_skill', arguments: {} },
+        params: { name: 'utility____delete_skill', arguments: {} },
       },
     })
     expect(deleteCall.status()).toBe(200)
@@ -113,7 +113,7 @@ test.describe('External MCP client parity - Control Center Assistant', () => {
       data: {
         id: 4,
         method: 'tools/call',
-        params: { name: 'system____create_nonexistent', arguments: {} },
+        params: { name: 'utility____create_nonexistent', arguments: {} },
       },
     })
     const scopeText = ((await outOfScope.json()) as {
